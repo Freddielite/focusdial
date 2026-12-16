@@ -51,9 +51,15 @@ if ("serviceWorker" in navigator) {
   // when the controller actually changes (i.e. once per deploy that
   // lands while a tab's open), so this reloads exactly when it needs to
   // and not on every ordinary load.
+  //
+  // Only when an older worker was already in control, though: on a
+  // first-ever visit the initial install also fires controllerchange,
+  // and reloading then was pointless - and lost any ?tab= deep link,
+  // which the app has already stripped from the URL by that point.
+  const hadController = Boolean(navigator.serviceWorker.controller);
   let refreshedForUpdate = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (refreshedForUpdate) return;
+    if (!hadController || refreshedForUpdate) return;
     refreshedForUpdate = true;
     window.location.reload();
   });

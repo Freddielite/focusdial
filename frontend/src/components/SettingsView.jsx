@@ -1,3 +1,4 @@
+import { ACCENTS } from "../hooks/useAccent.js";
 import AccountSecurity from "./AccountSecurity.jsx";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
@@ -538,6 +539,8 @@ export default function SettingsView({
   onUpdateSettings,
   theme,
   onThemeChange,
+  accent,
+  onAccentChange,
   tags,
   budgets,
   onDataChanged,
@@ -817,6 +820,33 @@ export default function SettingsView({
             <span className="fd-theme-row__label">{THEME_LABEL[theme] || "Auto"}</span>
           </div>
         </Row>
+        <div className="fd-accent-picker">
+          <div className="fd-accent-picker__head">
+            <span className="fd-set-row__title">Accent colour</span>
+            <span className="fd-set-row__desc">Buttons, highlights and the tint of every background.</span>
+          </div>
+          <div className="fd-accent-picker__options" role="radiogroup" aria-label="Accent colour">
+            {ACCENTS.map((a) => (
+              <button
+                key={a.id}
+                type="button"
+                role="radio"
+                aria-checked={accent === a.id}
+                className={`fd-accent-option ${accent === a.id ? "fd-accent-option--on" : ""}`}
+                onClick={() => onAccentChange?.(a.id)}
+              >
+                <span className="fd-accent-option__swatch" style={{ "--swatch": a.swatch }} aria-hidden="true">
+                  {accent === a.id && (
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M5 12.5l4.5 4.5L19 7.5" />
+                    </svg>
+                  )}
+                </span>
+                <span className="fd-accent-option__name">{a.name}</span>
+              </button>
+            ))}
+          </div>
+        </div>
         <Row title="Time zone" desc="Detected automatically and used for evening streak checks.">
           <span className="fd-set-static">{tz} · {offsetLabel}</span>
         </Row>

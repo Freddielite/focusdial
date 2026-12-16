@@ -3896,3 +3896,30 @@ dismissed "budget is behind" reminder was recreated on the next open.
 
 **Bell.** Repeats of the same notice merge into one entry with a count,
 and entries carry a `tab` - tapping one opens that screen.
+
+## Accent colours (Dec 2026)
+
+Settings -> Appearance -> Accent colour: Ember (default orange), Cobalt,
+Moss, Plum, Rose. Stored per device like the theme (`focusdial-accent`
+in localStorage, `hooks/useAccent.js`) and applied as
+`<html data-accent="...">`. `public/boot-theme.js` (a file, not inline -
+the CSP only allows same-origin scripts) applies the saved theme and
+accent before first paint, so there's no flash of the default colours.
+
+The palettes live in App.css under "Accent colors". An accent changes
+more than buttons: each one has its own light and dark surface tints
+(page, chips, raised fields, the near-black ink cards and the focus
+room), so the whole app leans toward it the way the cream page leans
+toward Ember. `--on-accent` is the text colour on accent fills (white for
+Cobalt and Plum, near-black for the rest); `--blue` is each accent's
+contrasting second colour (the "Do this next" card, the focus-rate tile).
+Heatmap steps are `color-mix`ed from the accent. Rules in the redesign
+layers use these tokens instead of literal oranges - keep it that way when
+adding styles, or new UI will stay orange under other accents.
+`useStatusBarColor` keeps `<meta name="theme-color">` matched to the
+resolved page colour.
+
+Also fixed: `main.jsx` reloaded the page on a first-ever visit (the
+service worker's initial install fires `controllerchange`), which lost
+`?tab=` deep links. It now reloads only when an older worker was in
+control, i.e. on an actual update.

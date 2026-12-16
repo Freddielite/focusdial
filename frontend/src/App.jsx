@@ -8,6 +8,7 @@ import { useNotifications } from "./hooks/useNotifications.js";
 import FocusMark from "./components/FocusMark.jsx";
 import NotificationBell from "./components/NotificationBell.jsx";
 import { useTheme } from "./hooks/useTheme.js";
+import { useAccent, useStatusBarColor } from "./hooks/useAccent.js";
 import { useToast } from "./components/Toast.jsx";
 import TodayView from "./components/TodayView.jsx";
 import TodaySkeleton from "./components/TodaySkeleton.jsx";
@@ -168,6 +169,8 @@ export default function App({ user, onLogout, onUserUpdated }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab]);
   const [theme, setTheme] = useTheme();
+  const [accent, setAccent] = useAccent();
+  useStatusBarColor(theme, accent);
   const [nowTick, setNowTick] = useState(Date.now());
   const toast = useToast();
   const notifications = useNotifications();
@@ -1175,6 +1178,8 @@ export default function App({ user, onLogout, onUserUpdated }) {
                     onUpdateSettings={updateSettingsBatch}
                     theme={theme}
                     onThemeChange={setTheme}
+                    accent={accent}
+                    onAccentChange={setAccent}
                     tags={tags}
                     budgets={budgetsWithProgress}
                     onDataChanged={loadAll}
