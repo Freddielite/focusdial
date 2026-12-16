@@ -391,18 +391,22 @@ function DeletePanel({ user, onDeleted }) {
   );
 }
 
-export default function AccountSecurity({ user, onSignedOut }) {
+// `showDataDownload` lets Settings show the full-account download under
+// "Your data" instead, next to export and reset, rather than here.
+export default function AccountSecurity({ user, onSignedOut, showDataDownload = true }) {
   return (
     <div className="fd-sec">
       <PasswordPanel user={user} />
       <MfaPanel user={user} />
       <DevicesPanel onSignedOutEverywhere={onSignedOut} />
       <ActivityPanel />
-      <Panel title="Download all my data" desc="Everything stored for your account, as one JSON file.">
-        <a className="fd-btn fd-btn--sm fd-btn--stop" href={accountExportUrl()} download>
-          Download
-        </a>
-      </Panel>
+      {showDataDownload && (
+        <Panel title="Download all my data" desc="Everything stored for your account, as one JSON file.">
+          <a className="fd-btn fd-btn--sm fd-btn--stop" href={accountExportUrl()} download>
+            Download
+          </a>
+        </Panel>
+      )}
       <DeletePanel user={user} onDeleted={onSignedOut} />
     </div>
   );

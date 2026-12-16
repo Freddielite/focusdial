@@ -9038,3 +9038,174 @@ input[type="checkbox"] {
   background: transparent;
   color: #fff;
 }
+
+/* ---------- Settings: ordered, collapsible sections ---------- */
+
+.fd-settings__list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fd-set-section {
+  padding: 0;
+  overflow: hidden;
+  scroll-margin-top: 16px;
+}
+
+.fd-set-section--static {
+  padding: 20px 22px 8px;
+}
+
+.fd-set-section__header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 78px;
+  padding: 18px 20px 18px 22px;
+  border: 0;
+  background: transparent;
+  color: var(--parchment);
+  text-align: left;
+}
+
+.fd-set-section__header:active {
+  transform: none !important;
+  background: var(--walnut-raised);
+}
+
+.fd-set-section__titles {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.fd-set-section__titles .fd-set-card__head {
+  margin: 0;
+}
+
+.fd-set-section__summary,
+.fd-set-group__summary {
+  font: 500 14px/1.3 var(--font-body);
+  color: var(--parchment-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fd-set-section__chevron {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--chip);
+  color: var(--parchment);
+  transition: transform 0.24s ease, background-color 0.2s ease;
+}
+
+.fd-set-section--open > .fd-set-section__header .fd-set-section__chevron,
+.fd-set-group--open > .fd-set-group__header .fd-set-section__chevron {
+  transform: rotate(180deg);
+}
+
+.fd-set-section__body {
+  overflow: hidden;
+}
+
+.fd-set-section__inner {
+  padding: 0 22px 14px;
+  border-top: 1px solid var(--line);
+}
+
+.fd-set-section__inner > :last-child,
+.fd-set-section__inner .fd-set-row:last-child {
+  border-bottom: 0;
+}
+
+.fd-set-group {
+  margin: 6px 0;
+  border-radius: 20px;
+  background: var(--walnut-raised);
+}
+
+.fd-set-group__header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 62px;
+  padding: 12px 12px 12px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--parchment);
+  text-align: left;
+}
+
+.fd-set-group__header:active {
+  transform: none !important;
+}
+
+.fd-set-group__titles {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.fd-set-group__title {
+  font: 600 16px/1.2 var(--font-body);
+}
+
+.fd-set-group .fd-set-section__chevron {
+  width: 32px;
+  height: 32px;
+  background: var(--card);
+}
+
+.fd-set-group__body {
+  overflow: hidden;
+}
+
+.fd-set-group__body > .fd-set-row {
+  margin: 0 16px;
+}
+
+.fd-set-group__body > .fd-set-row:last-child {
+  border-bottom: 0;
+}
+
+.fd-set-section .fd-set-card__notice {
+  margin: 8px 0;
+}
+
+.fd-set-card--highlight {
+  box-shadow: 0 0 0 3px var(--orange);
+}
+
+/* Rows whose control is wide (two dropdowns, a long value) put it under
+   the text on narrow screens instead of squeezing the text column. */
+.fd-set-row {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+
+.fd-set-row__text {
+  flex: 1 1 190px;
+  min-width: 0;
+}
+
+.fd-set-row__control {
+  margin-left: auto;
+  max-width: 100%;
+}
+
+.fd-set-static {
+  white-space: normal;
+  text-align: right;
+}

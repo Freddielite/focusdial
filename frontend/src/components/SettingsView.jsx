@@ -1,16 +1,16 @@
 import { ACCENTS } from "../hooks/useAccent.js";
 import AccountSecurity from "./AccountSecurity.jsx";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import TagManager from "./TagManager.jsx";
 import BudgetManager from "./BudgetManager.jsx";
 import ThemeToggle from "./ThemeToggle.jsx";
 import Dropdown from "./Dropdown.jsx";
-import { resetData, sessionsExportUrl, getGoogleAuthStatus, googleAuthStartUrl, disconnectGoogleAccount, updateProfile } from "../api.js";
+import { resetData, sessionsExportUrl, getGoogleAuthStatus, googleAuthStartUrl, disconnectGoogleAccount, updateProfile, accountExportUrl } from "../api.js";
 import { isPushSupported, getPushStatus, enablePush, disablePush } from "../push.js";
 import { useDeviceName } from "../hooks/useDeviceName.js";
 import { useToast } from "./Toast.jsx";
-import { formatHour } from "../format.js";
+import { formatDuration, formatHour } from "../format.js";
 
 const THEME_LABEL = { system: "Auto", light: "Light", dark: "Dark" };
 
@@ -533,6 +533,110 @@ function AccountName({ user, onUserUpdated }) {
   );
 }
 
+// Which collapsible Settings sections are open, remembered per device.
+const OPEN_SECTIONS_KEY = "fd-settings-open";
+const WEEKDAY_NAMES = { 0: "Sunday", 1: "Monday", 2: "Tuesday", 3: "Wednesday", 4: "Thursday", 5: "Friday", 6: "Saturday" };
+
+function readOpenSections() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(OPEN_SECTIONS_KEY) || "[]");
+    return new Set(Array.isArray(parsed) ? parsed : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function Chevron() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M6 9l6 6 6-6" />
+    </svg>
+  );
+}
+
+// A Settings card. With `collapsible`, the header is a button showing a
+// live one-line summary, and the body only mounts while open - so the
+// heavier sections (Account's security panels, the tag and budget
+// managers) don't fetch or render until they're actually opened.
+function SettingsSection({ id, title, summary, collapsible = true, open, onToggle, sectionRef, highlight, children }) {
+  const bodyId = `fd-set-${id}`;
+  if (!collapsible) {
+    return (
+      <section ref={sectionRef} className="fd-panel fd-set-card fd-set-section fd-set-section--static">
+        <div className="fd-set-card__head">{title}</div>
+        {children}
+      </section>
+    );
+  }
+  return (
+    <section
+      ref={sectionRef}
+      className={`fd-panel fd-set-card fd-set-section${open ? " fd-set-section--open" : ""}${highlight ? " fd-set-card--highlight" : ""}`}
+    >
+      <button type="button" className="fd-set-section__header" onClick={onToggle} aria-expanded={open} aria-controls={bodyId}>
+        <span className="fd-set-section__titles">
+          <span className="fd-set-card__head">{title}</span>
+          {summary && <span className="fd-set-section__summary">{summary}</span>}
+        </span>
+        <span className="fd-set-section__chevron">
+          <Chevron />
+        </span>
+      </button>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            id={bodyId}
+            className="fd-set-section__body"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.24, ease: [0.2, 0.8, 0.2, 1] }}
+          >
+            <div className="fd-set-section__inner">{children}</div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </section>
+  );
+}
+
+// A collapsible group inside a section (the Notifications subgroups).
+function SettingsGroup({ title, summary, open, onToggle, children }) {
+  return (
+    <div className={`fd-set-group${open ? " fd-set-group--open" : ""}`}>
+      <button type="button" className="fd-set-group__header" onClick={onToggle} aria-expanded={open}>
+        <span className="fd-set-group__titles">
+          <span className="fd-set-group__title">{title}</span>
+          {summary && <span className="fd-set-group__summary">{summary}</span>}
+        </span>
+        <span className="fd-set-section__chevron">
+          <Chevron />
+        </span>
+      </button>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            className="fd-set-group__body"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2 }}
+          >
+            {children}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+const AUTOMATION_BY_KEY = Object.fromEntries(AUTOMATION_ROWS.map((r) => [r.key, r]));
+const NOTIFICATION_KEYS = [...AUTOMATION_ROWS.map((r) => r.key), "automation_idle_nudge", ...EVENT_ROWS.map((r) => r.key)];
+
+function onCount(settings, keys) {
+  return keys.filter((k) => settings?.[k] !== false).length;
+}
+
 export default function SettingsView({
   settings,
   onUpdateSetting,
@@ -563,29 +667,95 @@ export default function SettingsView({
 
   // Independent hook call rather than a prop from App - safe because
   // TimerPanel (the other place this is read) fully unmounts/remounts on
-  // every tab switch, same as the comment there notes, so it always
-  // re-reads localStorage fresh next time Today is opened. No live
-  // cross-tab sync needed for a value that's only read once per session
-  // start.
+  // every tab switch, so it always re-reads localStorage fresh next time
+  // Today is opened.
   const [deviceName, setDeviceName] = useDeviceName();
 
   const pushOn = settings?.push_enabled !== false;
 
-  // Sections that can be deep-linked into via scrollTarget (currently
-  // just "Manage budgets" from the Budgets tab's link, but keyed by
-  // name so more can be added the same way later).
-  const budgetsSectionRef = useRef(null);
-  const [highlightSection, setHighlightSection] = useState(null);
-
+  // ---- Open/closed state -------------------------------------------
+  const [openSections, setOpenSections] = useState(readOpenSections);
   useEffect(() => {
-    if (scrollTarget === "budgets" && budgetsSectionRef.current) {
-      budgetsSectionRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
-      setHighlightSection("budgets");
-      onScrollTargetConsumed?.();
-      const timer = setTimeout(() => setHighlightSection(null), 1600);
-      return () => clearTimeout(timer);
+    try {
+      localStorage.setItem(OPEN_SECTIONS_KEY, JSON.stringify([...openSections]));
+    } catch {
+      // Not persisted this time; the layout still works.
     }
-  }, [scrollTarget, onScrollTargetConsumed]);
+  }, [openSections]);
+  const isOpen = (id) => openSections.has(id);
+  const toggle = (id) =>
+    setOpenSections((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  // ---- Deep links (e.g. Plan's "+ Budget" / "Link tags") -------------
+  // Opens the target section, then scrolls to it once it has rendered.
+  const sectionRefs = { budgets: useRef(null), tags: useRef(null), notifications: useRef(null) };
+  const [highlightSection, setHighlightSection] = useState(null);
+  useEffect(() => {
+    if (!scrollTarget || !sectionRefs[scrollTarget]) return undefined;
+    const target = scrollTarget;
+    setOpenSections((prev) => new Set(prev).add(target));
+    onScrollTargetConsumed?.();
+    const scrollTimer = setTimeout(() => {
+      sectionRefs[target].current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      setHighlightSection(target);
+    }, 60);
+    const clearTimer = setTimeout(() => setHighlightSection(null), 1700);
+    return () => {
+      clearTimeout(scrollTimer);
+      clearTimeout(clearTimer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scrollTarget]);
+
+  // ---- One-line summaries -------------------------------------------
+  const goalSeconds = settings?.daily_focus_goal_seconds;
+  const goalsSummary = [
+    goalSeconds ? `Goal ${formatDuration(goalSeconds)}` : "No daily goal",
+    settings?.rest_day_of_week != null ? `Rest day ${WEEKDAY_NAMES[settings.rest_day_of_week]}` : "No rest day",
+    settings?.streak_recovery_grace_enabled ? "Grace on" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const tagsSummary =
+    tags.length === 0 ? "No tags yet" : tags.length <= 3 ? tags.map((t) => t.name).join(", ") : `${tags.length} tags`;
+  const budgetsSummary =
+    budgets.length === 0
+      ? "No budgets yet"
+      : budgets.length === 1
+        ? `${budgets[0].name} · ${formatDuration(budgets[0].weekly_target_seconds ?? budgets[0].targetSeconds ?? 0)} a week`
+        : `${budgets.length} budgets`;
+  const notificationsSummary = `${pushOn ? "Push on" : "Push off"} · ${onCount(settings, NOTIFICATION_KEYS)} of ${
+    NOTIFICATION_KEYS.length
+  } alerts on`;
+  const accountSummary = [user?.email, user?.mfaEnabled ? "2-step on" : "2-step off"].filter(Boolean).join(" · ");
+
+  const refocusSummary =
+    settings?.automation_idle_nudge === false
+      ? "Off"
+      : `After ${IDLE_NUDGE_OPTIONS.find((o) => o.value === (settings?.idle_nudge_minutes ?? 180))?.label || `${settings?.idle_nudge_minutes} min`}, ${formatHour(settings?.active_hours_start ?? 9)}–${
+          (settings?.active_hours_end ?? 21) === 24 ? "midnight" : formatHour(settings?.active_hours_end ?? 21)
+        }`;
+  const reminderKeys = ["automation_reminders", "automation_deadline_pace", "automation_risk_reminders"];
+  const habitKeys = ["automation_streak", "automation_category_nudge", "automation_runaway_timer"];
+  const eventKeys = EVENT_ROWS.map((r) => r.key);
+  const digestSummary =
+    settings?.automation_weekly_digest === false
+      ? "Off"
+      : `${WEEKDAY_NAMES[settings?.weekly_digest_day_of_week ?? 0]}s at ${formatHour(settings?.weekly_digest_hour ?? 19)}`;
+
+  function automationRow(key) {
+    const r = AUTOMATION_BY_KEY[key];
+    return (
+      <Row key={key} title={r.title} desc={r.desc} muted={!pushOn}>
+        <Toggle checked={settings?.[key] !== false} onChange={(v) => onUpdateSetting(key, v)} label={r.title} disabled={!pushOn} />
+      </Row>
+    );
+  }
 
   return (
     <div className="fd-view fd-settings">
@@ -597,78 +767,199 @@ export default function SettingsView({
         <br />
         <em>yours.</em>
       </h1>
-      <section className="fd-panel fd-set-card">
-        <div className="fd-set-card__head">Account</div>
-        <AccountName user={user} onUserUpdated={onUserUpdated} />
-        <Row title="Session" desc="Sign out of this device.">
-          <button className="fd-btn fd-btn--stop fd-btn--sm" onClick={onLogout}>
-            Sign out
-          </button>
-        </Row>
-      </section>
 
-      <section className="fd-panel fd-set-card">
-        <div className="fd-set-card__head">Account &amp; security</div>
-        <AccountSecurity user={user} onSignedOut={onSignedOut || onLogout} />
-      </section>
+      <div className="fd-settings__list">
+        {/* 1. Focus goals */}
+        <SettingsSection id="goals" title="Focus goals" summary={goalsSummary} open={isOpen("goals")} onToggle={() => toggle("goals")}>
+          <DailyGoalRow settings={settings} onUpdateSetting={onUpdateSetting} />
+          <Row title="Rest day" desc="A day off that doesn't break your streak, even with nothing logged.">
+            <Dropdown
+              className="fd-select fd-select--inline"
+              value={settings?.rest_day_of_week != null ? String(settings.rest_day_of_week) : ""}
+              onChange={(e) => onUpdateSetting("rest_day_of_week", e.target.value === "" ? null : Number(e.target.value))}
+            >
+              <option value="">None</option>
+              <option value="1">Mon</option>
+              <option value="2">Tue</option>
+              <option value="3">Wed</option>
+              <option value="4">Thu</option>
+              <option value="5">Fri</option>
+              <option value="6">Sat</option>
+              <option value="0">Sun</option>
+            </Dropdown>
+          </Row>
+          <Row
+            title="Recovery grace"
+            desc="Forgive one missed day per week, whichever day it happens to be, so a single slip-up doesn't reset your streak."
+          >
+            <Toggle
+              checked={settings?.streak_recovery_grace_enabled === true}
+              onChange={(v) => onUpdateSetting("streak_recovery_grace_enabled", v)}
+              label="Recovery grace"
+            />
+          </Row>
+        </SettingsSection>
 
-      <section className="fd-panel fd-set-card">
-        <div className="fd-set-card__head">Notifications</div>
-        <DevicePush onChange={onDataChanged} />
-        <Row
-          title="Send push notifications"
-          desc="Master switch for push across every device. In-app toasts still show while you're here."
+        {/* 2. Tags */}
+        <SettingsSection
+          id="tags"
+          title="Tags"
+          summary={tagsSummary}
+          open={isOpen("tags")}
+          onToggle={() => toggle("tags")}
+          sectionRef={sectionRefs.tags}
+          highlight={highlightSection === "tags"}
         >
-          <Toggle checked={pushOn} onChange={(v) => onUpdateSetting("push_enabled", v)} label="Send push notifications" />
-        </Row>
-      </section>
+          <TagManager tags={tags} onTagsChanged={onTagsRefresh} embedded />
+        </SettingsSection>
 
-      <section className="fd-panel fd-set-card">
-        <div className="fd-set-card__head">What to notify me about</div>
-        {!pushOn && (
-          <div className="fd-set-card__notice">Push is off above, so the automations below are inactive until you turn it back on. In-app events aren't affected.</div>
-        )}
-        <div className="fd-set-card__subhead">Automations (while the app is closed)</div>
-        {AUTOMATION_ROWS.map((r) => (
-          <Fragment key={r.key}>
-            <Row title={r.title} desc={r.desc} muted={!pushOn}>
+        {/* 3. Weekly budgets */}
+        <SettingsSection
+          id="budgets"
+          title="Weekly budgets"
+          summary={budgetsSummary}
+          open={isOpen("budgets")}
+          onToggle={() => toggle("budgets")}
+          sectionRef={sectionRefs.budgets}
+          highlight={highlightSection === "budgets"}
+        >
+          <BudgetManager budgets={budgets} tags={tags} onDataChanged={onDataChanged} />
+        </SettingsSection>
+
+        {/* 4. Notifications */}
+        <SettingsSection
+          id="notifications"
+          title="Notifications"
+          summary={notificationsSummary}
+          open={isOpen("notifications")}
+          onToggle={() => toggle("notifications")}
+          sectionRef={sectionRefs.notifications}
+        >
+          <DevicePush onChange={onDataChanged} />
+          <Row
+            title="Send push notifications"
+            desc="Master switch for push across every device. In-app alerts still show while you're here."
+          >
+            <Toggle checked={pushOn} onChange={(v) => onUpdateSetting("push_enabled", v)} label="Send push notifications" />
+          </Row>
+          {!pushOn && (
+            <div className="fd-set-card__notice">
+              Push is off, so alerts that arrive while the app is closed are paused. In-app alerts aren&rsquo;t affected.
+            </div>
+          )}
+
+          <SettingsGroup title="Time to refocus" summary={refocusSummary} open={isOpen("n-refocus")} onToggle={() => toggle("n-refocus")}>
+            {/* Not muted by the push switch: in the app this nudge shows
+                regardless; push only carries it when the app is closed. */}
+            <Row title="Nudge me when I drift" desc="If nothing's logged for a while during your active hours, get a nudge to start a session.">
               <Toggle
-                checked={settings?.[r.key] !== false}
-                onChange={(v) => onUpdateSetting(r.key, v)}
-                label={r.title}
-                disabled={!pushOn}
+                checked={settings?.automation_idle_nudge !== false}
+                onChange={(v) => onUpdateSetting("automation_idle_nudge", v)}
+                label="Nudge me when I drift"
               />
             </Row>
-            {r.key === "automation_reminders" &&
-              (settings?.automation_reminders !== false || settings?.automation_deadline_pace !== false) && (
-                // Deliberately NOT muted/disabled by pushOn like its
-                // neighbors: these are in-app toasts, which show
-                // whether or not OS push notifications are enabled.
-                <Row
-                  title="Repeat due alerts"
-                  desc="While a reminder or a deadline due today is still waiting, show its toast again this often."
-                >
+            {settings?.automation_idle_nudge !== false && (
+              <>
+                <Row title="After" desc="How long without a session before the nudge.">
                   <Dropdown
                     className="fd-select fd-select--inline"
-                    value={String(settings?.due_toast_interval_minutes ?? 60)}
-                    onChange={(e) => onUpdateSetting("due_toast_interval_minutes", Number(e.target.value))}
+                    value={String(settings?.idle_nudge_minutes ?? 180)}
+                    onChange={(e) => onUpdateSetting("idle_nudge_minutes", Number(e.target.value))}
                   >
-                    {[
-                      ...(DUE_TOAST_INTERVAL_OPTIONS.some((o) => o.value === settings?.due_toast_interval_minutes) ||
-                      settings?.due_toast_interval_minutes == null
-                        ? []
-                        : [{ value: settings.due_toast_interval_minutes, label: `Every ${settings.due_toast_interval_minutes} min` }]),
-                      ...DUE_TOAST_INTERVAL_OPTIONS,
-                    ].map((o) => (
+                    {IDLE_NUDGE_OPTIONS.map((o) => (
                       <option key={o.value} value={String(o.value)}>
                         {o.label}
                       </option>
                     ))}
                   </Dropdown>
                 </Row>
-              )}
-            {r.key === "automation_weekly_digest" && settings?.automation_weekly_digest !== false && (
-              <Row title="Digest timing" desc="Which day and hour it fires, in your local time." muted={!pushOn}>
+                <Row title="Active hours" desc="Nudges only go out between these times, in your local time.">
+                  <div className="fd-digest-timing">
+                    <Dropdown
+                      className="fd-select fd-select--inline"
+                      value={String(settings?.active_hours_start ?? 9)}
+                      onChange={(e) => {
+                        const start = Number(e.target.value);
+                        const end = Math.max(start + 1, settings?.active_hours_end ?? 21);
+                        onUpdateSettings({ active_hours_start: start, active_hours_end: Math.min(24, end) });
+                      }}
+                    >
+                      {Array.from({ length: 23 }, (_, h) => (
+                        <option key={h} value={String(h)}>
+                          {formatHour(h)}
+                        </option>
+                      ))}
+                    </Dropdown>
+                    <Dropdown
+                      className="fd-select fd-select--inline"
+                      value={String(settings?.active_hours_end ?? 21)}
+                      onChange={(e) => {
+                        const end = Number(e.target.value);
+                        const start = Math.min(end - 1, settings?.active_hours_start ?? 9);
+                        onUpdateSettings({ active_hours_start: Math.max(0, start), active_hours_end: end });
+                      }}
+                    >
+                      {Array.from({ length: 24 }, (_, i) => i + 1).map((h) => (
+                        <option key={h} value={String(h)}>
+                          {h === 24 ? "Midnight" : formatHour(h)}
+                        </option>
+                      ))}
+                    </Dropdown>
+                  </div>
+                </Row>
+              </>
+            )}
+          </SettingsGroup>
+
+          <SettingsGroup
+            title="Reminders and deadlines"
+            summary={`${onCount(settings, reminderKeys)} of ${reminderKeys.length} on`}
+            open={isOpen("n-reminders")}
+            onToggle={() => toggle("n-reminders")}
+          >
+            {automationRow("automation_reminders")}
+            {(settings?.automation_reminders !== false || settings?.automation_deadline_pace !== false) && (
+              // Deliberately not muted by the push switch: these are
+              // in-app alerts, which show whether or not push is on.
+              <Row title="Repeat due alerts" desc="While a reminder or a deadline due today is still waiting, show its alert again this often.">
+                <Dropdown
+                  className="fd-select fd-select--inline"
+                  value={String(settings?.due_toast_interval_minutes ?? 60)}
+                  onChange={(e) => onUpdateSetting("due_toast_interval_minutes", Number(e.target.value))}
+                >
+                  {[
+                    ...(DUE_TOAST_INTERVAL_OPTIONS.some((o) => o.value === settings?.due_toast_interval_minutes) ||
+                    settings?.due_toast_interval_minutes == null
+                      ? []
+                      : [{ value: settings.due_toast_interval_minutes, label: `Every ${settings.due_toast_interval_minutes} min` }]),
+                    ...DUE_TOAST_INTERVAL_OPTIONS,
+                  ].map((o) => (
+                    <option key={o.value} value={String(o.value)}>
+                      {o.label}
+                    </option>
+                  ))}
+                </Dropdown>
+              </Row>
+            )}
+            {automationRow("automation_deadline_pace")}
+            {automationRow("automation_risk_reminders")}
+          </SettingsGroup>
+
+          <SettingsGroup
+            title="Streak and habits"
+            summary={`${onCount(settings, habitKeys)} of ${habitKeys.length} on`}
+            open={isOpen("n-habits")}
+            onToggle={() => toggle("n-habits")}
+          >
+            {automationRow("automation_streak")}
+            {automationRow("automation_category_nudge")}
+            {automationRow("automation_runaway_timer")}
+          </SettingsGroup>
+
+          <SettingsGroup title="Weekly digest" summary={digestSummary} open={isOpen("n-digest")} onToggle={() => toggle("n-digest")}>
+            {automationRow("automation_weekly_digest")}
+            {settings?.automation_weekly_digest !== false && (
+              <Row title="Digest timing" desc="Which day and hour it arrives, in your local time." muted={!pushOn}>
                 <div className="fd-digest-timing">
                   <Dropdown
                     className="fd-select fd-select--inline"
@@ -699,193 +990,101 @@ export default function SettingsView({
                 </div>
               </Row>
             )}
-          </Fragment>
-        ))}
-        <div className="fd-set-card__subhead">Time to refocus</div>
-        {/* Not muted by the push switch: while the app is open this
-            nudge shows in-app regardless; push only carries it when the
-            app is closed. */}
-        <Row
-          title="Nudge me when I drift"
-          desc="If nothing's logged for a while during your active hours, get a nudge to start a session."
-        >
-          <Toggle
-            checked={settings?.automation_idle_nudge !== false}
-            onChange={(v) => onUpdateSetting("automation_idle_nudge", v)}
-            label="Nudge me when I drift"
-          />
-        </Row>
-        {settings?.automation_idle_nudge !== false && (
-          <>
-            <Row title="After" desc="How long without a session before the nudge.">
-              <Dropdown
-                className="fd-select fd-select--inline"
-                value={String(settings?.idle_nudge_minutes ?? 180)}
-                onChange={(e) => onUpdateSetting("idle_nudge_minutes", Number(e.target.value))}
-              >
-                {IDLE_NUDGE_OPTIONS.map((o) => (
-                  <option key={o.value} value={String(o.value)}>
-                    {o.label}
-                  </option>
-                ))}
-              </Dropdown>
-            </Row>
-            <Row title="Active hours" desc="Nudges only go out between these times, in your local time.">
-              <div className="fd-digest-timing">
-                <Dropdown
-                  className="fd-select fd-select--inline"
-                  value={String(settings?.active_hours_start ?? 9)}
-                  onChange={(e) => {
-                    const start = Number(e.target.value);
-                    const end = Math.max(start + 1, settings?.active_hours_end ?? 21);
-                    onUpdateSettings({ active_hours_start: start, active_hours_end: Math.min(24, end) });
-                  }}
-                >
-                  {Array.from({ length: 23 }, (_, h) => (
-                    <option key={h} value={String(h)}>
-                      {formatHour(h)}
-                    </option>
-                  ))}
-                </Dropdown>
-                <Dropdown
-                  className="fd-select fd-select--inline"
-                  value={String(settings?.active_hours_end ?? 21)}
-                  onChange={(e) => {
-                    const end = Number(e.target.value);
-                    const start = Math.min(end - 1, settings?.active_hours_start ?? 9);
-                    onUpdateSettings({ active_hours_start: Math.max(0, start), active_hours_end: end });
-                  }}
-                >
-                  {Array.from({ length: 24 }, (_, i) => i + 1).map((h) => (
-                    <option key={h} value={String(h)}>
-                      {h === 24 ? "Midnight" : formatHour(h)}
-                    </option>
-                  ))}
-                </Dropdown>
-              </div>
-            </Row>
-          </>
-        )}
-        <div className="fd-set-card__subhead">In-app events</div>
-        {EVENT_ROWS.map((r) => (
-          <Row key={r.key} title={r.title} desc={r.desc}>
-            <Toggle
-              checked={settings?.[r.key] !== false}
-              onChange={(v) => onUpdateSetting(r.key, v)}
-              label={r.title}
-            />
-          </Row>
-        ))}
-      </section>
+          </SettingsGroup>
 
-      <section className="fd-panel fd-set-card">
-        <div className="fd-set-card__head">Daily &amp; Streak</div>
-        <DailyGoalRow settings={settings} onUpdateSetting={onUpdateSetting} />
-        <Row
-          title="Rest day"
-          desc="A day off that doesn't break your streak, even with nothing logged."
-        >
-          <Dropdown
-            className="fd-select"
-            value={settings?.rest_day_of_week != null ? String(settings.rest_day_of_week) : ""}
-            onChange={(e) => onUpdateSetting("rest_day_of_week", e.target.value === "" ? null : Number(e.target.value))}
+          <SettingsGroup
+            title="In-app alerts"
+            summary={`${onCount(settings, eventKeys)} of ${eventKeys.length} on`}
+            open={isOpen("n-events")}
+            onToggle={() => toggle("n-events")}
           >
-            <option value="">None</option>
-            <option value="1">Mon</option>
-            <option value="2">Tue</option>
-            <option value="3">Wed</option>
-            <option value="4">Thu</option>
-            <option value="5">Fri</option>
-            <option value="6">Sat</option>
-            <option value="0">Sun</option>
-          </Dropdown>
-        </Row>
-        <Row
-          title="Recovery grace"
-          desc="Forgive one missed day per week, whichever day it happens to be, so a single slip-up doesn't reset your streak."
-        >
-          <Toggle
-            checked={settings?.streak_recovery_grace_enabled === true}
-            onChange={(v) => onUpdateSetting("streak_recovery_grace_enabled", v)}
-            label="Recovery grace"
-          />
-        </Row>
-      </section>
-
-      <section className="fd-panel fd-set-card">
-        <div className="fd-set-card__head">Appearance</div>
-        <Row title="Theme" desc={`Currently ${THEME_LABEL[theme] || "Auto"}. Tap to cycle Auto → Light → Dark.`}>
-          <div className="fd-theme-row">
-            <ThemeToggle theme={theme} onChange={onThemeChange} />
-            <span className="fd-theme-row__label">{THEME_LABEL[theme] || "Auto"}</span>
-          </div>
-        </Row>
-        <div className="fd-accent-picker">
-          <div className="fd-accent-picker__head">
-            <span className="fd-set-row__title">Accent colour</span>
-            <span className="fd-set-row__desc">Buttons, highlights and the tint of every background.</span>
-          </div>
-          <div className="fd-accent-picker__options" role="radiogroup" aria-label="Accent colour">
-            {ACCENTS.map((a) => (
-              <button
-                key={a.id}
-                type="button"
-                role="radio"
-                aria-checked={accent === a.id}
-                className={`fd-accent-option ${accent === a.id ? "fd-accent-option--on" : ""}`}
-                onClick={() => onAccentChange?.(a.id)}
-              >
-                <span className="fd-accent-option__swatch" style={{ "--swatch": a.swatch }} aria-hidden="true">
-                  {accent === a.id && (
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M5 12.5l4.5 4.5L19 7.5" />
-                    </svg>
-                  )}
-                </span>
-                <span className="fd-accent-option__name">{a.name}</span>
-              </button>
+            {EVENT_ROWS.map((r) => (
+              <Row key={r.key} title={r.title} desc={r.desc}>
+                <Toggle checked={settings?.[r.key] !== false} onChange={(v) => onUpdateSetting(r.key, v)} label={r.title} />
+              </Row>
             ))}
+          </SettingsGroup>
+
+          <Row title="Time zone" desc="Detected automatically. Nudges, streak checks and the digest use your local time.">
+            <span className="fd-set-static">
+              {tz} · {offsetLabel}
+            </span>
+          </Row>
+        </SettingsSection>
+
+        {/* 5. Appearance - always open: it's two rows of taps */}
+        <SettingsSection id="appearance" title="Appearance" collapsible={false}>
+          <Row title="Theme" desc={`Currently ${THEME_LABEL[theme] || "Auto"}. Tap to cycle Auto → Light → Dark.`}>
+            <div className="fd-theme-row">
+              <ThemeToggle theme={theme} onChange={onThemeChange} />
+              <span className="fd-theme-row__label">{THEME_LABEL[theme] || "Auto"}</span>
+            </div>
+          </Row>
+          <div className="fd-accent-picker">
+            <div className="fd-accent-picker__head">
+              <span className="fd-set-row__title">Accent colour</span>
+              <span className="fd-set-row__desc">Buttons, highlights and the tint of every background.</span>
+            </div>
+            <div className="fd-accent-picker__options" role="radiogroup" aria-label="Accent colour">
+              {ACCENTS.map((a) => (
+                <button
+                  key={a.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={accent === a.id}
+                  className={`fd-accent-option ${accent === a.id ? "fd-accent-option--on" : ""}`}
+                  onClick={() => onAccentChange?.(a.id)}
+                >
+                  <span className="fd-accent-option__swatch" style={{ "--swatch": a.swatch }} aria-hidden="true">
+                    {accent === a.id && (
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M5 12.5l4.5 4.5L19 7.5" />
+                      </svg>
+                    )}
+                  </span>
+                  <span className="fd-accent-option__name">{a.name}</span>
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
-        <Row title="Time zone" desc="Detected automatically and used for evening streak checks.">
-          <span className="fd-set-static">{tz} · {offsetLabel}</span>
-        </Row>
-        <DeviceNameRow deviceName={deviceName} onDeviceNameChange={setDeviceName} />
-      </section>
+        </SettingsSection>
 
-      <section className="fd-panel fd-set-card">
-        <div className="fd-set-card__head">Manage tags</div>
-        <TagManager tags={tags} onTagsChanged={onTagsRefresh} embedded />
-      </section>
+        {/* 6. Connected apps - always open: a single row */}
+        <SettingsSection id="apps" title="Connected apps" collapsible={false}>
+          <GoogleCalendarSection settings={settings} onUpdateSetting={onUpdateSetting} />
+        </SettingsSection>
 
-      <section
-        ref={budgetsSectionRef}
-        className={`fd-panel fd-set-card${highlightSection === "budgets" ? " fd-set-card--highlight" : ""}`}
-      >
-        <div className="fd-set-card__head">Manage budgets</div>
-        <BudgetManager budgets={budgets} tags={tags} onDataChanged={onDataChanged} />
-      </section>
+        {/* 7. Your data */}
+        <SettingsSection id="data" title="Your data" summary="Export, download or reset" open={isOpen("data")} onToggle={() => toggle("data")}>
+          <div className="fd-set-card__subhead" style={{ marginTop: 4 }}>
+            Session history
+          </div>
+          <ExportSection />
+          <Row title="Everything in your account" desc="Sessions, tags, budgets, deadlines, tasks, reminders and settings, as one JSON file.">
+            <a className="fd-btn fd-btn--sm fd-btn--stop" href={accountExportUrl()} download>
+              Download
+            </a>
+          </Row>
+          <div className="fd-set-card__subhead">Reset data</div>
+          <div className="fd-set-row__desc" style={{ marginBottom: 10 }}>
+            Pick what to clear. Each category is deleted permanently.
+          </div>
+          <ResetSection onDataChanged={onDataChanged} />
+        </SettingsSection>
 
-      <section className="fd-panel fd-set-card">
-        <div className="fd-set-card__head">Export data</div>
-        <div className="fd-set-card__subhead" style={{ marginTop: 0 }}>
-          Download your full session history, a good before-you-reset step.
-        </div>
-        <ExportSection />
-      </section>
-
-      <section className="fd-panel fd-set-card">
-        <div className="fd-set-card__head">Google Calendar</div>
-        <GoogleCalendarSection settings={settings} onUpdateSetting={onUpdateSetting} />
-      </section>
-
-      <section className="fd-panel fd-set-card fd-set-card--danger">
-        <div className="fd-set-card__head">Reset data</div>
-        <div className="fd-set-card__subhead" style={{ marginTop: 0 }}>
-          Pick what to clear. Each category is deleted permanently.
-        </div>
-        <ResetSection onDataChanged={onDataChanged} />
-      </section>
+        {/* 8. Account - last, with Delete account at the very bottom */}
+        <SettingsSection id="account" title="Account" summary={accountSummary} open={isOpen("account")} onToggle={() => toggle("account")}>
+          <AccountName user={user} onUserUpdated={onUserUpdated} />
+          <DeviceNameRow deviceName={deviceName} onDeviceNameChange={setDeviceName} />
+          <Row title="Sign out" desc="Sign out of this device.">
+            <button className="fd-btn fd-btn--stop fd-btn--sm" onClick={onLogout}>
+              Sign out
+            </button>
+          </Row>
+          <div className="fd-set-card__subhead">Security</div>
+          <AccountSecurity user={user} onSignedOut={onSignedOut || onLogout} showDataDownload={false} />
+        </SettingsSection>
+      </div>
     </div>
   );
 }

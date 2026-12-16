@@ -3923,3 +3923,20 @@ Also fixed: `main.jsx` reloaded the page on a first-ever visit (the
 service worker's initial install fires `controllerchange`), which lost
 `?tab=` deep links. It now reloads only when an older worker was in
 control, i.e. on an actual update.
+
+## Settings reorganised (Dec 2026)
+
+Ordered by how often things are changed: Focus goals, Tags, Weekly
+budgets, Notifications, Appearance, Connected apps, Your data, Account
+(Delete account last). Every section except Appearance and Connected apps
+collapses behind a header with a live one-line summary; Notifications'
+subgroups (Time to refocus, Reminders and deadlines, Streak and habits,
+Weekly digest, In-app alerts) collapse too. Open/closed state is kept per
+device (`fd-settings-open` in localStorage). Bodies mount only while open,
+so Account's security panels no longer fetch until Account is opened.
+
+Moves: the full-account JSON download now sits in "Your data" with
+session export and reset (`AccountSecurity` takes
+`showDataDownload={false}` there); "This device" name moved to Account;
+time zone moved to Notifications. `scrollTarget` deep links ("budgets",
+"tags", "notifications") open their section before scrolling to it.
