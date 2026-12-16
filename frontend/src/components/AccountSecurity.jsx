@@ -399,7 +399,7 @@ export default function AccountSecurity({ user, onSignedOut }) {
       <DevicesPanel onSignedOutEverywhere={onSignedOut} />
       <ActivityPanel />
       <Panel title="Download all my data" desc="Everything stored for your account, as one JSON file.">
-        <a className="fd-btn fd-btn--sm" href={accountExportUrl()} download>
+        <a className="fd-btn fd-btn--sm fd-btn--stop" href={accountExportUrl()} download>
           Download
         </a>
       </Panel>

@@ -3804,3 +3804,55 @@ an account exists. Verified end to end against a local copy of Wynmail
 (console provider): delivered, idempotency key recorded, suppressed
 address refused once with a logged 422. `test/mailer.test.js` covers it
 against a fake Wynmail.
+
+## Redesign (Dec 2026): editorial "paper" look, focus room, Plan tab
+
+Implements the FocusDial redesign mockups (Today, Focus room + wrap-up,
+Insights, Deadlines, Budgets & reminders). Frontend only; no backend or
+schema changes.
+
+**Visual system.** Tokens at the top of `App.css` were replaced: light
+"paper" (cream page, white cards, near-black ink cards, orange action;
+blue/yellow/pink/green accents) is the default, dark is the same system
+inverted. Old token *names* (`--walnut`, `--parchment`, `--brass`...) were
+kept and remapped so untouched components follow along. New styles live in
+the "FocusDial redesign" block at the end of `App.css`; obsolete rules for
+the rebuilt components (hero, heatmap, dial, tab nav, budget cards) were
+deleted rather than overridden. Fonts are Instrument Serif / Inter /
+JetBrains Mono, **self-hosted via @fontsource** (imported in `main.jsx`)
+instead of Google Fonts, so the installed PWA renders correctly offline.
+
+**Navigation.** Five tabs in a floating pill: Today, Insights, Deadlines,
+Plan, Settings. Budgets and Reminders merged into **Plan**
+(`PlanView.jsx`). Old `?tab=budgets` / `?tab=reminders` links map to Plan;
+the manifest shortcut now points to `?tab=plan`. The brand bar (bell,
+avatar -> Settings) shows on Today only; the theme toggle lives in Settings.
+
+**Focus room** (`FocusRoom.jsx`, driven by `TimerPanel.jsx`). Starting a
+session opens a full-screen room (portal to `<body>`): tick dial filling
+toward the linked task's estimate (sweeps hourly when there is none),
+"before this / Nth session / your peak" stats, Stop & save. Minimising is
+remembered per session id (module-level, since TimerPanel unmounts on tab
+switch). Stop & save opens a **wrap-up** (rating, note, mark task done)
+*before* stopping; Done calls `/stop`, then PATCHes `ended_at` back to the
+moment Stop & save was tapped if more than 5s passed, so rating time isn't
+counted. "Back to the timer" cancels. Hiding the page on the wrap-up
+commits it, so a session isn't left running by accident. Starting from a
+deadline card now jumps to Today, where the room opens.
+`TimerPanel` also gained `runningRef`: the 60s poll's closure previously
+always saw `running === null`, so each poll looked like a new session.
+
+**Data additions** (`analytics.js`): `computeMonthlyReview` (Insights'
+Week/Month toggle, same-span comparison with last month) and per-weekday
+`dayTotals` on each budget. `formatDuration` now prints whole hours as
+"6h", not "6h 0m".
+
+**Kept, restyled:** every existing card (risk digest, weekday, comparative,
+focus quality, steadiness, estimate accuracy, records, trend, session log,
+open slots, daily ritual, backfill). The heatmap is now a Monday-aligned
+calendar (4 weeks, expandable to 12). The 0-100 consistency *score* card
+was renamed "Steadiness" so it doesn't share a name with the heatmap.
+
+**Lint note:** `npm run lint` only checks `.js` (ESLint 8 needs `--ext
+.jsx`). With `--ext .js,.jsx` the only findings are pre-existing
+`react/no-unescaped-entities` apostrophes.

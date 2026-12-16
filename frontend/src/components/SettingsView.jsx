@@ -576,6 +576,14 @@ export default function SettingsView({
 
   return (
     <div className="fd-view fd-settings">
+      <div className="fd-screen-head">
+        <span className="fd-eyebrow">Settings</span>
+      </div>
+      <h1 className="fd-display">
+        Make it
+        <br />
+        <em>yours.</em>
+      </h1>
       <section className="fd-panel fd-set-card">
         <div className="fd-set-card__head">Account</div>
         <AccountName user={user} onUserUpdated={onUserUpdated} />

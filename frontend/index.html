@@ -12,7 +12,8 @@
     <link rel="icon" type="image/png" sizes="16x16" href="/icons/icon-16.png" />
     <link rel="apple-touch-icon" href="/icons/icon-180.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <meta name="theme-color" content="#0B0B0D" />
+    <meta name="theme-color" content="#F2EEE6" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#100E0B" media="(prefers-color-scheme: dark)" />
     <!-- Without this, adding the app to an iOS home screen just makes a
          bookmark that opens in ordinary Safari (with its address bar and
          chrome) rather than the standalone window manifest.webmanifest's
@@ -22,12 +23,6 @@
          without it either. -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
 
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Space+Mono:wght@400;700&display=swap"
-      rel="stylesheet"
-    />
   </head>
   <body>
     <div id="root"></div>

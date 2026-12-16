@@ -1,21 +1,11 @@
 import { formatDuration } from "../format.js";
-import FocusMark from "./FocusMark.jsx";
 
-// The Today hero - FocusDial's take on the ledger app's balance card.
-// Instead of a money balance it leads with today's focus time (the one
-// number that answers "how's today going"), with this-week and streak
-// as the supporting stats, and a status pill that reads the way "In the
-// black" does: a plain-language verdict, not a metric.
+// The Today headline: a large serif greeting, one plain sentence about
+// how today is going, then three pills (streak / this week / all time).
+// Daily goal, the evening goal projection, the late-start note and the
+// streak-grace shield all still live here, just quieter than the old
+// balance-card layout.
 
-// Was its own line above this card (see HANDOVER.md's "name
-// personalization" session for the original Greeting.jsx) - moved into
-// the eyebrow slot on request, since a name-aware "Still up, Freddie?"
-// reads better sitting right on the card it's introducing than
-// floating separately above it. Falls back to the plain "Focus today"
-// label whenever there's no name to greet - same reasoning
-// Greeting.jsx originally used for returning null: a greeting with
-// nothing to greet reads as an unfinished template, not a deliberate
-// choice.
 function timeOfDayGreeting(hour) {
   if (hour < 5) return "Still up";
   if (hour < 12) return "Good morning";
@@ -23,23 +13,22 @@ function timeOfDayGreeting(hour) {
   return "Good evening";
 }
 
-// "Still up, Freddie?" is a question (checking in on a late night), the
-// other three are statements ("Good morning, Freddie.") - a single
-// trailing period for all four would make the late-night one read like
-// a flat observation instead of the nudge it's meant to be.
-function eyebrowLabel(name) {
-  if (!name) return "Focus today";
-  const greeting = timeOfDayGreeting(new Date().getHours());
-  const punctuation = greeting === "Still up" ? "?" : ".";
-  return `${greeting}, ${name}${punctuation}`;
+function FlameIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 2c.6 3.2-1 5-2.6 6.8C7.8 10.6 6 12.6 6 15.5A6 6 0 0 0 12 22a6 6 0 0 0 6-6.2c0-2.7-1.4-4.6-2.6-6-.3 1.6-1 2.7-2.2 3.2.4-3.9-.2-7.6-1.2-11Z" />
+    </svg>
+  );
 }
 
-function statusPill(summary, streakAtRisk, goalMet) {
-  if (streakAtRisk) return { label: "Streak at risk", tone: "warn" };
-  if (goalMet) return { label: "Goal met", tone: "good" };
-  if (summary.todaySeconds > 0) return { label: "In focus today", tone: "good" };
-  if (summary.streakDays > 0) return { label: "Streak alive", tone: "brass" };
-  return { label: "Fresh start", tone: "dim" };
+function sessionsWord(n) {
+  return n === 1 ? "1 session" : `${n} sessions`;
+}
+
+function clock(minuteOfDay) {
+  const d = new Date();
+  d.setHours(Math.floor(minuteOfDay / 60), Math.round(minuteOfDay % 60), 0, 0);
+  return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
 export default function HeroCard({
@@ -50,92 +39,92 @@ export default function HeroCard({
   startTimeAnomaly,
   graceEnabled,
   userName,
+  todaySessionCount = 0,
 }) {
+  const greeting = timeOfDayGreeting(new Date().getHours());
+  const isQuestion = greeting === "Still up";
   const hasGoal = dailyGoalSeconds != null && dailyGoalSeconds > 0;
   const goalPct = hasGoal ? Math.min(1, summary.todaySeconds / dailyGoalSeconds) : 0;
   const goalMet = hasGoal && summary.todaySeconds >= dailyGoalSeconds;
-  const pill = statusPill(summary, streakAtRisk, goalMet);
-  const streakText =
-    summary.streakDays > 0 ? `${summary.streakDays}-day streak` : "No streak yet";
-  // Only worth a note once there's an actual streak to protect - an
-  // unused grace on a fresh start isn't information anyone needs yet.
   const showGraceNote = graceEnabled && summary.streakDays > 0;
 
   return (
     <section className="fd-hero">
-      <div className="fd-hero__glow" aria-hidden="true" />
-      <div className="fd-hero__inner">
-        <div className="fd-hero__top">
-          <span className={`fd-hero__eyebrow ${userName ? "fd-hero__eyebrow--greeting" : ""}`}>
-            <FocusMark size={13} strokeWidth={2.4} className="fd-hero__mark" /> {eyebrowLabel(userName)}
-          </span>
-          <span className={`fd-hero__pill fd-hero__pill--${pill.tone}`}>{pill.label}</span>
-        </div>
-
-        {startTimeAnomaly && (
-          <div className="fd-hero__anomaly">
-            Later start than usual today - first session at{" "}
-            {Math.round(startTimeAnomaly.todayStartMinute / 60)}h{String(startTimeAnomaly.todayStartMinute % 60).padStart(2, "0")},
-            vs your typical {Math.round(startTimeAnomaly.avgStartMinute / 60)}h
-            {String(Math.round(startTimeAnomaly.avgStartMinute) % 60).padStart(2, "0")}.
-          </div>
+      <h1 className="fd-hero__greeting">
+        {greeting}
+        {userName ? "," : isQuestion ? "?" : "."}
+        {userName && (
+          <>
+            <br />
+            <em>
+              {userName}
+              {isQuestion ? "?" : "."}
+            </em>
+          </>
         )}
+      </h1>
 
-        <div className="fd-hero__value">{formatDuration(summary.todaySeconds)}</div>
+      <p className="fd-hero__summary">
+        {summary.todaySeconds > 0 ? (
+          <>
+            You&rsquo;ve done <strong>{formatDuration(summary.todaySeconds)}</strong> of deep work across{" "}
+            {sessionsWord(Math.max(todaySessionCount, 1))} today.
+          </>
+        ) : summary.streakDays > 0 ? (
+          <>Nothing logged yet today. One session keeps your streak going.</>
+        ) : (
+          <>Nothing logged yet today. A short session is a fine place to start.</>
+        )}
+      </p>
 
-        {hasGoal && (
-          <div className="fd-hero__goal">
-            <div className="fd-hero__goal-track">
-              <div
-                className={`fd-hero__goal-fill ${goalMet ? "fd-hero__goal-fill--met" : ""}`}
-                style={{ width: `${goalPct * 100}%` }}
-              />
-            </div>
-            <span className="fd-hero__goal-label">
-              {goalMet ? "Goal met, " : ""}
-              {formatDuration(summary.todaySeconds)} of {formatDuration(dailyGoalSeconds)} today
-            </span>
-            {goalProjection && (
-              <div
-                className={`fd-hero__projection ${goalProjection.onPace ? "fd-hero__projection--good" : "fd-hero__projection--warn"}`}
+      {startTimeAnomaly && (
+        <p className="fd-hero__note">
+          Later start than usual: first session at {clock(startTimeAnomaly.todayStartMinute)}, you usually begin around{" "}
+          {clock(startTimeAnomaly.avgStartMinute)}.
+        </p>
+      )}
+
+      <div className="fd-hero__pills">
+        {summary.streakDays > 0 && (
+          <span className={`fd-pill fd-pill--streak ${streakAtRisk ? "fd-pill--risk" : ""}`}>
+            <FlameIcon />
+            {summary.streakDays}-day streak{streakAtRisk ? " at risk" : ""}
+            {showGraceNote && (
+              <span
+                className={`fd-pill__grace ${summary.streakGraceAvailable ? "" : "fd-pill__grace--used"}`}
+                title={
+                  summary.streakGraceAvailable
+                    ? "This week's protected miss hasn't been used yet"
+                    : "This week's protected miss has already been used"
+                }
               >
-                {goalProjection.onPace
-                  ? "At today's pace, you're on track to hit your goal."
-                  : `At today's pace, you'll fall short. ${formatDuration(goalProjection.remainingSeconds)} more needed to catch up.`}
-              </div>
+                {summary.streakGraceAvailable ? "🛡" : "🛡︎"}
+              </span>
             )}
-          </div>
+          </span>
         )}
-
-        <div className="fd-hero__divider" />
-
-        <div className="fd-hero__stats">
-          <div className="fd-hero__stat">
-            <span className="fd-hero__dot fd-hero__dot--green" />
-            <span className="fd-hero__stat-label">This week</span>
-            <span className="fd-hero__stat-value">{formatDuration(summary.weekSeconds)}</span>
-          </div>
-          <div className="fd-hero__stat">
-            <span className="fd-hero__dot fd-hero__dot--brass" />
-            <span className="fd-hero__stat-label">Streak</span>
-            <span className="fd-hero__stat-value">
-              {streakText}
-              {showGraceNote && (
-                <span
-                  className={`fd-hero__grace ${summary.streakGraceAvailable ? "fd-hero__grace--available" : "fd-hero__grace--used"}`}
-                  title={
-                    summary.streakGraceAvailable
-                      ? "This week's protected miss hasn't been used yet"
-                      : "This week's protected miss has already been used"
-                  }
-                >
-                  {summary.streakGraceAvailable ? "🛡" : "🛡︎"}
-                </span>
-              )}
-            </span>
-          </div>
-        </div>
+        <span className="fd-pill">{formatDuration(summary.weekSeconds)} this week</span>
+        <span className="fd-pill">{formatDuration(summary.allTimeSeconds)} all time</span>
       </div>
+
+      {hasGoal && (
+        <div className="fd-hero__goal">
+          <div className="fd-hero__goal-track">
+            <div
+              className={`fd-hero__goal-fill ${goalMet ? "fd-hero__goal-fill--met" : ""}`}
+              style={{ width: `${goalPct * 100}%` }}
+            />
+          </div>
+          <span className="fd-hero__goal-label">
+            {goalMet ? "Daily goal met · " : ""}
+            {formatDuration(summary.todaySeconds)} of {formatDuration(dailyGoalSeconds)}
+            {goalProjection &&
+              (goalProjection.onPace
+                ? " · on pace"
+                : ` · ${formatDuration(goalProjection.remainingSeconds)} more to catch up`)}
+          </span>
+        </div>
+      )}
     </section>
   );
 }

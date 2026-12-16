@@ -522,10 +522,17 @@ export function computeBudgetProgress(budgets, sessions) {
     // this week's budget, which a whole-session filter would drop
     // entirely.
     let actualSeconds = 0;
+    // Same split, bucketed Monday..Sunday - drives the per-day bars on
+    // the Plan tab's budget card.
+    const dayTotals = [0, 0, 0, 0, 0, 0, 0];
     for (const s of sessions) {
       if (!s.tag_id || !tagIds.has(s.tag_id)) continue;
       for (const seg of splitSessionByLocalDay(s)) {
-        if (seg.date >= weekStart) actualSeconds += seg.seconds;
+        if (seg.date >= weekStart) {
+          actualSeconds += seg.seconds;
+          const idx = Math.round((seg.date - weekStart) / 86400000);
+          if (idx >= 0 && idx < 7) dayTotals[idx] += seg.seconds;
+        }
       }
     }
     const targetSeconds = b.weekly_target_seconds;
@@ -547,6 +554,8 @@ export function computeBudgetProgress(budgets, sessions) {
       remainingSeconds,
       hoursLeftInWeek,
       secondsPerDayNeeded,
+      dayTotals,
+      weekStart,
     };
   });
 }
@@ -1539,6 +1548,77 @@ export function computeWeeklyReview({ sessions, deadlinesProgress = [], reminder
 // computeGoalProjection) - without one there's no "remaining" to
 // measure against, so this returns null rather than guessing at an
 // arbitrary end-of-day cutoff.
+// Month-to-date counterpart to computeWeeklyReview, for the Insights
+// tab's Week/Month toggle. Same shape for the fields the headline and
+// stat tiles read (totalSeconds, lastPeriodSeconds, deltaPct, bestDay,
+// topTag, quality*), with the same "compare against the same span of
+// the previous period, not the whole of it" rule, so the 16th of this
+// month is judged against the 1st-16th of last month rather than all 30
+// days of it. Last month's span is clamped to its own length (31 Mar ->
+// 28/29 Feb).
+export function computeMonthlyReview({ sessions }) {
+  const now = new Date();
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const nextMonthStart = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  const daysElapsed = now.getDate();
+  const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const lastMonthLength = new Date(now.getFullYear(), now.getMonth(), 0).getDate();
+  const lastMonthEnd = new Date(
+    lastMonthStart.getFullYear(),
+    lastMonthStart.getMonth(),
+    Math.min(daysElapsed, lastMonthLength) + 1
+  );
+
+  let totalSeconds = 0;
+  let lastPeriodSeconds = 0;
+  const perDay = new Map();
+  const tagTotals = new Map();
+  const inMonth = [];
+  for (const s of sessions) {
+    let touchedThisMonth = false;
+    for (const seg of splitSessionByLocalDay(s)) {
+      if (seg.date >= monthStart && seg.date < nextMonthStart) {
+        totalSeconds += seg.seconds;
+        const key = localDayKey(seg.date);
+        perDay.set(key, { date: seg.date, seconds: (perDay.get(key)?.seconds || 0) + seg.seconds });
+        touchedThisMonth = true;
+        if (s.tag_id) {
+          const t = tagTotals.get(s.tag_id) || { name: s.tag_name, color: s.tag_color, seconds: 0 };
+          t.seconds += seg.seconds;
+          tagTotals.set(s.tag_id, t);
+        }
+      } else if (seg.date >= lastMonthStart && seg.date < lastMonthEnd) {
+        lastPeriodSeconds += seg.seconds;
+      }
+    }
+    if (touchedThisMonth) inMonth.push(s);
+  }
+
+  let bestDay = null;
+  for (const d of perDay.values()) {
+    if (!bestDay || d.seconds > bestDay.seconds) {
+      bestDay = {
+        label: d.date.toLocaleDateString(undefined, { weekday: "short", day: "numeric" }),
+        seconds: d.seconds,
+      };
+    }
+  }
+  const topTag = [...tagTotals.values()].sort((a, b) => b.seconds - a.seconds)[0] || null;
+  const q = qualityRate(inMonth);
+
+  return {
+    totalSeconds,
+    lastPeriodSeconds,
+    deltaPct: lastPeriodSeconds > 0 ? (totalSeconds - lastPeriodSeconds) / lastPeriodSeconds : null,
+    bestDay,
+    topTag,
+    qualityRatePct: q.ratePct,
+    qualityRatedCount: q.rated,
+    qualityTotalCount: inMonth.length,
+    activeDays: perDay.size,
+  };
+}
+
 const DEFAULT_SESSION_SECONDS = 25 * 60; // used only before there's enough history to know a real typical length
 const OPEN_SLOTS_DAY_END_HOUR = 21; // matches fetchTodaysBusyBlocks' default on the backend (lib/google.js)
 

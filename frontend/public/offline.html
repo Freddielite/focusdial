@@ -6,19 +6,19 @@
 <title>FocusDial - Offline</title>
 <style>
   :root {
-    --bg: radial-gradient(ellipse 1200px 800px at 20% -10%, #16161a 0%, #0b0b0d 60%);
-    --parchment: #f5f5f7;
-    --parchment-dim: #98989f;
-    --brass: #e0a93d;
-    --grad-brass: linear-gradient(135deg, #f2c368 0%, #d9922c 100%);
+    --bg: #f2eee6;
+    --parchment: #16130f;
+    --parchment-dim: #6b645a;
+    --brass: #ff5a1f;
+    --grad-brass: #ff5a1f;
   }
-  @media (prefers-color-scheme: light) {
+  @media (prefers-color-scheme: dark) {
     :root {
-      --bg: radial-gradient(ellipse 1200px 800px at 20% -10%, #ffffff 0%, #f5f5f7 60%);
-      --parchment: #1c1c1e;
-      --parchment-dim: #6e6e76;
-      --brass: #c98a1b;
-      --grad-brass: linear-gradient(135deg, #e0a93d 0%, #c98a1b 100%);
+      --bg: #100e0b;
+      --parchment: #f2eee6;
+      --parchment-dim: #a39b8e;
+      --brass: #ff5a1f;
+      --grad-brass: #ff5a1f;
     }
   }
   * { box-sizing: border-box; }
@@ -36,7 +36,7 @@
     text-align: center;
     background: var(--bg);
     color: var(--parchment);
-    font-family: "Manrope", "Segoe UI", sans-serif;
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
   }
   .mark { color: var(--brass); opacity: 0.9; }
   h1 { font-size: 22px; font-weight: 800; margin: 0; }

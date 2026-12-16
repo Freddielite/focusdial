@@ -41,19 +41,47 @@ function sessionsForDay(history, dayDate) {
     .sort((a, b) => new Date(a.started_at) - new Date(b.started_at));
 }
 
+const WEEKDAY_LETTERS = ["M", "T", "W", "T", "F", "S", "S"];
+
+function keyOf(d) {
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+// A real calendar now: rows are Monday-to-Sunday weeks ending with the
+// current one, so a column is always the same weekday. Today is
+// outlined; days still to come this week are dashed placeholders.
+// `daily` (from computeSummary) covers the last 84 days, which is what
+// caps the expanded view at 12 weeks.
 export default function CalendarHeatmap({ daily, streakDays, history }) {
   const [selectedDay, setSelectedDay] = useState(null);
+  const [weeksShown, setWeeksShown] = useState(4);
+  const byKey = new Map(daily.map((d) => [d.dateKey, d]));
   const maxSeconds = Math.max(...daily.map((d) => d.seconds), 1);
 
-  // daily is 84 entries, oldest first, ending today. Reshape into 12
-  // columns of 7 (weeks) for the grid, padding the first column if the
-  // data doesn't start on a natural week boundary - simplest to just
-  // chunk sequentially rather than aligning to actual calendar weeks,
-  // since the point is "recent consistency at a glance," not a literal
-  // calendar.
+  const today = startOfLocalDay(new Date());
+  const todayKey = keyOf(today);
+  const mondayOffset = (today.getDay() + 6) % 7;
+  const thisMonday = new Date(today);
+  thisMonday.setDate(today.getDate() - mondayOffset);
+
   const weeks = [];
-  for (let i = 0; i < WEEKS; i++) {
-    weeks.push(daily.slice(i * DAYS, i * DAYS + DAYS));
+  for (let w = weeksShown - 1; w >= 0; w--) {
+    const row = [];
+    for (let i = 0; i < DAYS; i++) {
+      const date = new Date(thisMonday);
+      date.setDate(thisMonday.getDate() - w * 7 + i);
+      const key = keyOf(date);
+      const entry = byKey.get(key);
+      row.push({
+        dateKey: key,
+        date,
+        seconds: entry?.seconds || 0,
+        future: date > today,
+        isToday: key === todayKey,
+        known: !!entry,
+      });
+    }
+    weeks.push(row);
   }
 
   function levelFor(seconds) {
@@ -68,26 +96,50 @@ export default function CalendarHeatmap({ daily, streakDays, history }) {
     d.date.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
 
   return (
-    <div className="fd-panel fd-heatmap-panel">
-      <div className="fd-panel__label">Consistency</div>
-      <div className="fd-heatmap">
-        {weeks.map((week, wi) => (
-          <div key={wi} className="fd-heatmap__col">
-            {week.map((day) => (
-              <button
-                key={day.dateKey}
-                type="button"
-                className={`fd-heatmap__cell fd-heatmap__cell--${levelFor(day.seconds)}`}
-                title={`${day.date.toLocaleDateString()}: ${formatDuration(day.seconds)}`}
-                onClick={() => setSelectedDay(day)}
-              />
-            ))}
+    <section className="fd-card fd-heatmap-panel">
+      <div className="fd-card__head">
+        <h2 className="fd-section-title">
+          <em>Consistency</em>
+        </h2>
+        <span className="fd-card__aside fd-card__aside--accent">
+          {streakDays > 0 ? `${streakDays}-day streak` : "No streak yet"}
+        </span>
+      </div>
+      <div className="fd-heatmap" style={{ "--weeks": weeksShown }}>
+        {WEEKDAY_LETTERS.map((l, i) => (
+          <div key={`h${i}`} className="fd-heatmap__head">
+            {l}
           </div>
         ))}
+        {weeks.flat().map((day) =>
+          day.future ? (
+            <div key={day.dateKey} className="fd-heatmap__cell fd-heatmap__cell--future" aria-hidden="true" />
+          ) : (
+            <button
+              key={day.dateKey}
+              type="button"
+              className={`fd-heatmap__cell fd-heatmap__cell--${levelFor(day.seconds)}${day.isToday ? " fd-heatmap__cell--today" : ""}`}
+              title={`${day.date.toLocaleDateString()}: ${formatDuration(day.seconds)}`}
+              aria-label={`${dayLabel(day)}: ${formatDuration(day.seconds)}`}
+              onClick={() => setSelectedDay(day)}
+              disabled={!day.known}
+            />
+          )
+        )}
       </div>
-      <div className="fd-heatmap-caption">
-        <span className="fd-streak-badge">{streakDays}</span> day streak
-        {streakDays > 0 ? " Keep it going." : " Log a session to start one."}
+      <div className="fd-heatmap-legend">
+        <span>Less</span>
+        {[0, 1, 2, 3].map((l) => (
+          <span key={l} className={`fd-heatmap__swatch fd-heatmap__cell--${l}`} />
+        ))}
+        <span>More</span>
+        <button
+          type="button"
+          className="fd-text-link fd-heatmap-legend__toggle"
+          onClick={() => setWeeksShown((w) => (w === 4 ? WEEKS : 4))}
+        >
+          {weeksShown === 4 ? `Show ${WEEKS} weeks` : "Show 4 weeks"}
+        </button>
       </div>
 
       <AnimatePresence>
@@ -162,6 +214,6 @@ export default function CalendarHeatmap({ daily, streakDays, history }) {
           </motion.div>
         )}
       </AnimatePresence>
-    </div>
+    </section>
   );
 }

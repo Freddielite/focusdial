@@ -15,13 +15,14 @@ import { DatePicker, DateTimePicker } from "./DateTimeField.jsx";
 
 // Same bell glyph as the Reminders tab icon and the notification bell,
 // tinted with the reminder category accent.
-function BellIcon() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
-      <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
-    </svg>
-  );
+function relativeWhen(date, now) {
+  const a = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const b = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const diff = Math.round((a - b) / 86400000);
+  if (diff < 0) return diff === -1 ? "yesterday" : `${-diff} days ago`;
+  if (diff === 0) return "today";
+  if (diff === 1) return "tomorrow";
+  return `in ${diff} days`;
 }
 
 function timeOf(date) {
@@ -83,23 +84,27 @@ function ConvertPanel({ reminder, tags, onDone, onDelete, onEdit }) {
 
   if (!mode) {
     return (
-      <div className="fd-reminder-actions">
-        <button className="fd-link-btn" onClick={() => setMode("deadline")}>
-          → Deadline
-        </button>
-        <button className="fd-link-btn" onClick={() => setMode("task")}>
-          → Task
-        </button>
-        <button className="fd-link-btn" onClick={() => dismissReminder(reminder.id).then(onDone)}>
-          Dismiss
-        </button>
-        <button className="fd-icon-btn" onClick={onEdit} aria-label="Edit reminder">
-          ✎
-        </button>
-        <button className="fd-icon-btn" onClick={() => onDelete(reminder)} aria-label="Delete">
-          ✕
-        </button>
-      </div>
+      <>
+        <div className="fd-reminder-actions">
+          <button type="button" className="fd-outline-pill" onClick={() => setMode("deadline")}>
+            Make it a deadline
+          </button>
+          <button type="button" className="fd-outline-pill" onClick={() => setMode("task")}>
+            Make it a task
+          </button>
+        </div>
+        <div className="fd-card-actions">
+          <button type="button" onClick={() => dismissReminder(reminder.id).then(onDone)}>
+            Dismiss
+          </button>
+          <button type="button" onClick={onEdit}>
+            Edit
+          </button>
+          <button type="button" className="fd-card-actions__danger" onClick={() => onDelete(reminder)}>
+            Delete
+          </button>
+        </div>
+      </>
     );
   }
 
@@ -288,6 +293,58 @@ export default function RemindersView({ reminders, tags, onDataChanged }) {
     });
   }
 
+  function renderCard(r, isDue) {
+    const at = new Date(r.remind_at);
+    return (
+      <motion.div
+        key={r.id}
+        layout
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, x: 12 }}
+        className={`fd-card fd-reminder-card ${isDue ? "fd-reminder-card--due" : ""}`}
+      >
+        <div className="fd-reminder-card__top">
+          <div className="fd-date-tile" aria-hidden="true">
+            <span className="fd-date-tile__dow">{at.toLocaleDateString(undefined, { weekday: "short" })}</span>
+            <span className="fd-date-tile__day">{at.getDate()}</span>
+          </div>
+          <div className="fd-reminder-card__body">
+            <div className="fd-reminder-card__title">{r.title}</div>
+            <div className="fd-reminder-card__meta">
+              <span className="fd-reminder-card__time">{timeOf(at)}</span>
+              {" · "}
+              {r.recurrence && r.recurrence !== "none" ? `repeats ${r.recurrence}` : "once"}
+              {" · "}
+              {isDue ? <span className="fd-reminder-card__due">due now</span> : relativeWhen(at, now)}
+              {Math.abs(at - now) > 6 * 86400000 && ` · ${shortDate(at)}`}
+            </div>
+          </div>
+        </div>
+        {r.note && <div className="fd-reminder-card__note">{r.note}</div>}
+        <ConvertPanel
+          reminder={r}
+          tags={tags}
+          onDone={onDataChanged}
+          onDelete={handleDeleteReminder}
+          onEdit={() => setEditingId((id) => (id === r.id ? null : r.id))}
+        />
+        <AnimatePresence initial={false}>
+          {editingId === r.id && (
+            <ReminderEditForm
+              reminder={r}
+              onCancel={() => setEditingId(null)}
+              onSaved={() => {
+                setEditingId(null);
+                onDataChanged();
+              }}
+            />
+          )}
+        </AnimatePresence>
+      </motion.div>
+    );
+  }
+
   async function handleCreate(e) {
     e.preventDefault();
     if (!title.trim() || !remindAt || busy) return;
@@ -312,13 +369,13 @@ export default function RemindersView({ reminders, tags, onDataChanged }) {
   }
 
   return (
-    <div className="fd-view">
-      <div className="fd-view__head">
-        <div className="fd-panel__label" style={{ marginBottom: 0 }}>
-          Reminders
-        </div>
-        <button className="fd-link-btn" onClick={() => setFormOpen((v) => !v)}>
-          {formOpen ? "Cancel" : "+ New Reminder"}
+    <section className="fd-reminders">
+      <div className="fd-section-head">
+        <h2 className="fd-section-title">
+          <em>Reminders</em>
+        </h2>
+        <button type="button" className="fd-text-link" onClick={() => setFormOpen((v) => !v)} aria-expanded={formOpen}>
+          {formOpen ? "Cancel" : "New reminder"}
         </button>
       </div>
 
@@ -370,123 +427,22 @@ export default function RemindersView({ reminders, tags, onDataChanged }) {
         )}
       </AnimatePresence>
 
-      {due.length > 0 && (
-        <div>
-          <div className="fd-panel__label">Due Now</div>
-          <div className="fd-reminder-list">
-            <AnimatePresence initial={false}>
-              {due.map((r) => (
-                <motion.div
-                  key={r.id}
-                  layout
-                  initial={{ opacity: 0, x: -12 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: 12 }}
-                  className="fd-panel fd-reminder-card fd-reminder-card--due fd-check-card--reminder"
-                >
-                  <div className="fd-check-card">
-                    <span className="fd-check-card__icon">
-                      <BellIcon />
-                    </span>
-                    <div className="fd-check-card__body">
-                      <span className="fd-check-card__title">{r.title}</span>
-                      <span className="fd-check-card__meta">★ Due now</span>
-                    </div>
-                    <div className="fd-check-card__value">
-                      <span className="fd-check-card__value-num">{timeOf(new Date(r.remind_at))}</span>
-                      <span className="fd-check-card__value-unit">{shortDate(new Date(r.remind_at))}</span>
-                    </div>
-                  </div>
-                  {r.note && <div className="fd-reminder-card__note">{r.note}</div>}
-                  <ConvertPanel
-                    reminder={r}
-                    tags={tags}
-                    onDone={onDataChanged}
-                    onDelete={handleDeleteReminder}
-                    onEdit={() => setEditingId((id) => (id === r.id ? null : r.id))}
-                  />
-                  <AnimatePresence initial={false}>
-                    {editingId === r.id && (
-                      <ReminderEditForm
-                        reminder={r}
-                        onCancel={() => setEditingId(null)}
-                        onSaved={() => {
-                          setEditingId(null);
-                          onDataChanged();
-                        }}
-                      />
-                    )}
-                  </AnimatePresence>
-                </motion.div>
-              ))}
-            </AnimatePresence>
-          </div>
-        </div>
-      )}
-
-      <div>
-        <div className="fd-panel__label">Upcoming</div>
-        {upcoming.length === 0 && <div className="fd-empty">No upcoming reminders.</div>}
-        <div className="fd-reminder-list">
-          <AnimatePresence initial={false}>
-            {upcoming.map((r) => (
-              <motion.div
-                key={r.id}
-                layout
-                initial={{ opacity: 0, x: -12 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: 12 }}
-                className="fd-panel fd-reminder-card fd-check-card--reminder"
-              >
-                <div className="fd-check-card">
-                  <span className="fd-check-card__icon">
-                    <BellIcon />
-                  </span>
-                  <div className="fd-check-card__body">
-                    <span className="fd-check-card__title">{r.title}</span>
-                    <span className="fd-check-card__meta">★ {shortDate(new Date(r.remind_at))}</span>
-                  </div>
-                  <div className="fd-check-card__value">
-                    <span className="fd-check-card__value-num">{timeOf(new Date(r.remind_at))}</span>
-                    <span className="fd-check-card__value-unit">
-                      {r.recurrence !== "none" ? `repeats ${r.recurrence}` : "once"}
-                    </span>
-                  </div>
-                </div>
-                {r.note && <div className="fd-reminder-card__note">{r.note}</div>}
-                <div className="fd-reminder-actions">
-                  <button
-                    className="fd-icon-btn"
-                    onClick={() => setEditingId((id) => (id === r.id ? null : r.id))}
-                    aria-label="Edit reminder"
-                  >
-                    ✎
-                  </button>
-                  <button
-                    className="fd-icon-btn"
-                    onClick={() => handleDeleteReminder(r)}
-                    aria-label="Delete"
-                  >
-                    ✕
-                  </button>
-                </div>
-                <AnimatePresence initial={false}>
-                  {editingId === r.id && (
-                    <ReminderEditForm
-                      reminder={r}
-                      onCancel={() => setEditingId(null)}
-                      onSaved={() => {
-                        setEditingId(null);
-                        onDataChanged();
-                      }}
-                    />
-                  )}
-                </AnimatePresence>
-              </motion.div>
-            ))}
-          </AnimatePresence>
-        </div>
+      {due.length > 0 && <div className="fd-eyebrow fd-eyebrow--sm">Due now</div>}
+      <div className="fd-reminder-list">
+        <AnimatePresence initial={false}>
+          {due.map((r) => renderCard(r, true))}
+        </AnimatePresence>
       </div>
-    </div>
+
+      {due.length > 0 && upcoming.length > 0 && <div className="fd-eyebrow fd-eyebrow--sm">Upcoming</div>}
+      {due.length === 0 && upcoming.length === 0 && !formOpen && (
+        <div className="fd-empty">No reminders. Add one for anything that isn&rsquo;t a focus session.</div>
+      )}
+      <div className="fd-reminder-list">
+        <AnimatePresence initial={false}>
+          {upcoming.map((r) => renderCard(r, false))}
+        </AnimatePresence>
+      </div>
+    </section>
   );
 }

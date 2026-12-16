@@ -22,8 +22,13 @@ const QUALITY_OPTIONS = [
   { value: "distracted", label: "Distracted" },
 ];
 
-export default function ManualEntryForm({ tags, tasks, onSessionCreated, onDataChanged }) {
-  const [open, setOpen] = useState(false);
+// `open`/`onOpenChange` make the form controllable from outside - the
+// Today screen's session card has its own "Backfill a past session"
+// link, so there the built-in collapsed button is hidden (hideTrigger).
+export default function ManualEntryForm({ tags, tasks, onSessionCreated, onDataChanged, open: openProp, onOpenChange, hideTrigger = false }) {
+  const [openState, setOpenState] = useState(false);
+  const open = openProp ?? openState;
+  const setOpen = (value) => (onOpenChange ? onOpenChange(value) : setOpenState(value));
   const [tagId, setTagId] = useState("");
   const [taskId, setTaskId] = useState("");
   const [markTaskDone, setMarkTaskDone] = useState(true);
@@ -73,6 +78,7 @@ export default function ManualEntryForm({ tags, tasks, onSessionCreated, onDataC
     // other toggle-form in the app.
     <AnimatePresence mode="wait" initial={false}>
       {!open ? (
+        hideTrigger ? null : (
         <motion.button
           key="collapsed"
           type="button"
@@ -88,6 +94,7 @@ export default function ManualEntryForm({ tags, tasks, onSessionCreated, onDataC
           </span>
           <span className="fd-daily-ritual-card__label">Backfill a past session</span>
         </motion.button>
+        )
       ) : (
         <motion.form
           key="expanded"

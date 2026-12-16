@@ -5,7 +5,6 @@ import TopLoadingBar from "./components/TopLoadingBar.jsx";
 import PullToRefresh from "./components/PullToRefresh.jsx";
 import TabNav from "./components/TabNav.jsx";
 import { useNotifications } from "./hooks/useNotifications.js";
-import ThemeToggle from "./components/ThemeToggle.jsx";
 import FocusMark from "./components/FocusMark.jsx";
 import NotificationBell from "./components/NotificationBell.jsx";
 import { useTheme } from "./hooks/useTheme.js";
@@ -13,9 +12,8 @@ import { useToast } from "./components/Toast.jsx";
 import TodayView from "./components/TodayView.jsx";
 import TodaySkeleton from "./components/TodaySkeleton.jsx";
 import InsightsView from "./components/InsightsView.jsx";
-import BudgetsView from "./components/BudgetsView.jsx";
 import DeadlinesView from "./components/DeadlinesView.jsx";
-import RemindersView from "./components/RemindersView.jsx";
+import PlanView from "./components/PlanView.jsx";
 import SettingsView from "./components/SettingsView.jsx";
 import NamePromptModal from "./components/NamePromptModal.jsx";
 import DailyPlanModal from "./components/DailyPlanModal.jsx";
@@ -36,7 +34,7 @@ import {
   getTodayBusyBlocks,
   createReminder,
 } from "./api.js";
-import { computeSummary, computeBudgetProgress, computeDeadlineProgress, computeInsightOfTheDay, computeRiskDigest, computeWeeklyReview, computeDeadlineTrackRecord, computeGoalProjection, computeOpenSlots, computeAutomationTriggers, buildTagVocabulary } from "./analytics.js";
+import { computeSummary, computeMonthlyReview, computeBudgetProgress, computeDeadlineProgress, computeInsightOfTheDay, computeRiskDigest, computeWeeklyReview, computeDeadlineTrackRecord, computeGoalProjection, computeOpenSlots, computeAutomationTriggers, buildTagVocabulary } from "./analytics.js";
 import { computePriorityRanking, computeUnscheduledSuggestion } from "./priorityEngine.js";
 import { useSuggestionDismissals } from "./hooks/useSuggestionDismissals.js";
 import { useDailyRitualSeen } from "./hooks/useDailyRitual.js";
@@ -74,7 +72,11 @@ const PACE_COPY = {
   overdue: "This deadline is now overdue.",
 };
 
-const VALID_TABS = new Set(["today", "insights", "budgets", "deadlines", "reminders", "settings"]);
+const VALID_TABS = new Set(["today", "insights", "deadlines", "plan", "settings"]);
+// Budgets and Reminders used to be two tabs of their own; both now live
+// on Plan. Old home-screen shortcuts and links (?tab=reminders) still land
+// somewhere sensible instead of silently falling back to Today.
+const LEGACY_TABS = { budgets: "plan", reminders: "plan" };
 
 // Wraps the active tab's view; keyed by tab in App's render so it
 // remounts on every switch. Plays a short CSS fade-in, then drops the
@@ -107,7 +109,8 @@ export default function App({ user, onLogout, onUserUpdated }) {
   // "today" and switching in an effect, so there's no visible flash of
   // the wrong tab before the switch happens.
   const [activeTab, setActiveTab] = useState(() => {
-    const tab = new URLSearchParams(window.location.search).get("tab");
+    const raw = new URLSearchParams(window.location.search).get("tab");
+    const tab = LEGACY_TABS[raw] || raw;
     return VALID_TABS.has(tab) ? tab : "today";
   });
   // Set when a link elsewhere (e.g. Budgets tab's "Manage budgets")
@@ -481,6 +484,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
     () => computeWeeklyReview({ sessions: liveSessions, deadlinesProgress: deadlinesWithProgress, reminders }),
     [liveSessions, deadlinesWithProgress, reminders]
   );
+  const monthlyReview = useMemo(() => computeMonthlyReview({ sessions: liveSessions }), [liveSessions]);
   const deadlineTrackRecord = useMemo(
     () => computeDeadlineTrackRecord(deadlinesWithProgress),
     [deadlinesWithProgress]
@@ -781,7 +785,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
             title: "Reminder",
             body: r.title,
             tone: "default",
-            tab: "reminders",
+            tab: "plan",
           });
         }
       }
@@ -911,25 +915,31 @@ export default function App({ user, onLogout, onUserUpdated }) {
         >
           <TopLoadingBar active={!loaded || waking} />
 
-          <header className="fd-header">
-            <div className="fd-header__brand">
-              <FocusMark size={22} strokeWidth={2.1} className="fd-header__mark" />
-              FocusDial
-            </div>
-            <TabNav
-              active={activeTab}
-              onChange={(id) => {
-                // Re-tapping the tab you're already on scrolls back to the
-                // top (standard tab-bar behaviour) instead of doing nothing.
-                if (id === activeTab) window.scrollTo({ top: 0, behavior: "smooth" });
-                else setActiveTab(id);
-              }}
-            />
-            <div className="fd-header__actions">
-              <NotificationBell notifications={notifications} />
-              <ThemeToggle theme={theme} onChange={setTheme} />
-            </div>
-          </header>
+          {/* The brand bar (logo, notifications, account) belongs to
+              Today only - every other tab opens on its own editorial
+              headline instead, per the redesign. Notifications that
+              arrive elsewhere still toast; the bell is where they're
+              collected. */}
+          {activeTab === "today" && (
+            <header className="fd-header">
+              <div className="fd-header__brand">
+                <FocusMark size={30} strokeWidth={2.1} className="fd-header__mark" />
+                FocusDial
+              </div>
+              <div className="fd-header__actions">
+                <NotificationBell notifications={notifications} />
+                <button
+                  type="button"
+                  className="fd-avatar"
+                  onClick={() => setActiveTab("settings")}
+                  aria-label="Account and settings"
+                  title={user?.email || "Account"}
+                >
+                  {(userFirstName || user?.email || "?").trim().charAt(0).toUpperCase()}
+                </button>
+              </div>
+            </header>
+          )}
 
           <AnimatePresence>
             {waking && (
@@ -994,6 +1004,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
                     graceEnabled={settings.streak_recovery_grace_enabled}
                     tagVocabulary={tagVocabulary}
                     userName={userFirstName}
+                    todaySessionCount={todaySessions.length}
                     priorityRanking={priorityRanking}
                     openSlots={openSlots}
                     onOpenDailyPlan={setDailyRitualMode}
@@ -1014,21 +1025,12 @@ export default function App({ user, onLogout, onUserUpdated }) {
                     summary={summary}
                     riskDigest={riskDigest}
                     weeklyReview={weeklyReview}
+                    monthlyReview={monthlyReview}
                     deadlineTrackRecord={deadlineTrackRecord}
                     history={history}
                     userName={userFirstName}
                     tagEstimateStats={priorityRanking.tagEstimateStats}
                     allTags={allTags}
-                  />
-                )}
-                {activeTab === "budgets" && (
-                  <BudgetsView
-                    key="budgets"
-                    budgets={budgetsWithProgress}
-                    onGoToSettings={() => {
-                      setSettingsScrollTarget("budgets");
-                      setActiveTab("settings");
-                    }}
                   />
                 )}
                 {activeTab === "deadlines" && (
@@ -1039,10 +1041,27 @@ export default function App({ user, onLogout, onUserUpdated }) {
                     avgDailyFocusSeconds={summary.avgDailyFocusSeconds}
                     avgDailyFocusWindowDays={summary.avgDailyFocusWindowDays}
                     onDataChanged={loadAll}
+                    onSessionStarted={() => {
+                      // The session is running now; Today is where the
+                      // focus room lives, and TimerPanel picks the new
+                      // session up on mount and opens the room.
+                      loadAll();
+                      setActiveTab("today");
+                    }}
                   />
                 )}
-                {activeTab === "reminders" && (
-                  <RemindersView key="reminders" reminders={reminders} tags={tags} onDataChanged={loadAll} />
+                {activeTab === "plan" && (
+                  <PlanView
+                    key="plan"
+                    budgets={budgetsWithProgress}
+                    reminders={reminders}
+                    tags={tags}
+                    onDataChanged={loadAll}
+                    onManageBudgets={() => {
+                      setSettingsScrollTarget("budgets");
+                      setActiveTab("settings");
+                    }}
+                  />
                 )}
                 {activeTab === "settings" && (
                   <SettingsView
@@ -1066,6 +1085,16 @@ export default function App({ user, onLogout, onUserUpdated }) {
             )}
             </PullToRefresh>
           </main>
+
+          <TabNav
+            active={activeTab}
+            onChange={(id) => {
+              // Re-tapping the tab you're already on scrolls back to the
+              // top (standard tab-bar behaviour) instead of doing nothing.
+              if (id === activeTab) window.scrollTo({ top: 0, behavior: "smooth" });
+              else setActiveTab(id);
+            }}
+          />
         </motion.div>
       )}
 

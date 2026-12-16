@@ -2,12 +2,12 @@ import HeroCard from "./HeroCard.jsx";
 import InsightCard from "./InsightCard.jsx";
 import TimerPanel from "./TimerPanel.jsx";
 import ManualEntryForm from "./ManualEntryForm.jsx";
-import StatsStrip from "./StatsStrip.jsx";
 import SessionLog from "./SessionLog.jsx";
 import TasksWidget from "./TasksWidget.jsx";
 import PriorityCard from "./PriorityCard.jsx";
 import SuggestionCard from "./SuggestionCard.jsx";
 import OpenSlotsCard from "./OpenSlotsCard.jsx";
+import { useState } from "react";
 
 // Same hand-drawn feather-style icon convention as NotificationBell.jsx/
 // InsightCard.jsx (stroke=currentColor, no fill) rather than an icon
@@ -43,6 +43,7 @@ export default function TodayView({
   graceEnabled,
   tagVocabulary,
   userName,
+  todaySessionCount,
   priorityRanking,
   suggestion,
   openSlots,
@@ -56,8 +57,9 @@ export default function TodayView({
   onSessionDeleted,
   onDataChanged,
 }) {
+  const [backfillOpen, setBackfillOpen] = useState(false);
   return (
-    <div className="fd-view">
+    <div className="fd-view fd-view--today">
       <HeroCard
         summary={summary}
         streakAtRisk={streakAtRisk}
@@ -66,15 +68,15 @@ export default function TodayView({
         startTimeAnomaly={summary.startTimeAnomaly}
         graceEnabled={graceEnabled}
         userName={userName}
+        todaySessionCount={todaySessionCount}
       />
 
-      {/* Starting a session is the core action of a focus-timer app -
-          it used to sit 8th on this screen, below Hero, the daily-ritual
-          buttons, the insight card, the priority/suggestion cards, and
-          open slots. Moved up to be the second thing on the screen,
-          right after Hero, instead of buried under six other cards. */}
-      <div className="fd-main__top">
-        <div className="fd-main__timer-col">
+      <div className="fd-today-grid">
+        <div className="fd-today-grid__main">
+          {/* Starting a session is the core action, so it sits right under
+              the greeting. While a session runs this card shrinks to a
+              compact "in focus" summary and the full-screen focus room
+              (FocusRoom.jsx, opened by TimerPanel) takes over. */}
           <TimerPanel
             tags={tags}
             tasks={tasks}
@@ -83,14 +85,49 @@ export default function TodayView({
             onSessionCompleted={onSessionCompleted}
             onDataChanged={onDataChanged}
             onRunningChange={onRunningChange}
+            todaySeconds={summary.todaySeconds}
+            todaySessionCount={todaySessionCount}
+            peakHour={summary.bestHour?.seconds > 0 ? summary.bestHour.hour : null}
+            onToggleBackfill={() => setBackfillOpen((v) => !v)}
           />
-          <ManualEntryForm tags={tags} tasks={tasks} onSessionCreated={onSessionCreated} onDataChanged={onDataChanged} />
+          <ManualEntryForm
+            tags={tags}
+            tasks={tasks}
+            onSessionCreated={onSessionCreated}
+            onDataChanged={onDataChanged}
+            open={backfillOpen}
+            onOpenChange={setBackfillOpen}
+            hideTrigger
+          />
+
+          {/* Priority engine, Feature 1 ("Do this next") and Feature 6
+              (the unscheduled suggestion). The suggestion only ever
+              appears when PriorityCard isn't confident about something
+              (see computeUnscheduledSuggestion's gate), so they don't
+              compete. */}
+          {priorityRanking.ranked.length > 0 && (
+            <PriorityCard
+              ranked={priorityRanking.ranked}
+              hasRunningSession={hasRunningSession}
+              onSessionStarted={onSessionStarted}
+            />
+          )}
+          {suggestion && (
+            <SuggestionCard
+              suggestion={suggestion}
+              hasRunningSession={hasRunningSession}
+              onSessionStarted={onSessionStarted}
+              onDismiss={onDismissSuggestion}
+            />
+          )}
         </div>
-        <div className="fd-main__side-col">
-          <StatsStrip summary={summary} />
+
+        <div className="fd-today-grid__side">
           <TasksWidget tasks={tasks} tags={tags} tagEstimateStats={priorityRanking.tagEstimateStats} onDataChanged={onDataChanged} />
         </div>
       </div>
+
+      <InsightCard insight={insightOfTheDay} />
 
       {onOpenDailyPlan && (
         <div className="fd-daily-ritual-cards">
@@ -108,36 +145,7 @@ export default function TodayView({
           </button>
         </div>
       )}
-      <InsightCard insight={insightOfTheDay} />
 
-      {/* Feature 1 + Feature 6 of the priority engine. Sit above the
-          task list per the feature spec ("a prominent card... above the
-          existing task list") - placed here, above the two-column
-          fd-main__top block, rather than squeezed into the side column
-          next to TasksWidget, since "prominent" reads as full-width like
-          HeroCard/InsightCard above, not a narrow column card. Suggestion
-          only ever appears when PriorityCard isn't already confident
-          about something (see computeUnscheduledSuggestion's own
-          SUGGESTION_MIN_COMPETING_SCORE gate), so the two are never
-          fighting for attention at once - but both use `ranked.length`
-          being 0 as one of several reasons they might not render, so
-          both are checked independently rather than one implying the
-          other. */}
-      {priorityRanking.ranked.length > 0 && (
-        <PriorityCard
-          ranked={priorityRanking.ranked}
-          hasRunningSession={hasRunningSession}
-          onSessionStarted={onSessionStarted}
-        />
-      )}
-      {suggestion && (
-        <SuggestionCard
-          suggestion={suggestion}
-          hasRunningSession={hasRunningSession}
-          onSessionStarted={onSessionStarted}
-          onDismiss={onDismissSuggestion}
-        />
-      )}
       <OpenSlotsCard
         openSlots={openSlots}
         ranked={priorityRanking.ranked}

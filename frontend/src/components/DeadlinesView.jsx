@@ -161,37 +161,70 @@ function HoursMinutesInput({ value, onChange }) {
   );
 }
 
-// Live ticking dd:hh:mm:ss to the deadline's exact due moment (see
-// dueAt in analytics.js), independent of the day-granularity "daysLeft"
-// used for the pace/status read elsewhere on the card.
-function Countdown({ dueAt, nowMs }) {
-  const { overdue, text } = formatCountdown(dueAt, nowMs);
-  return (
-    <span className={`fd-countdown ${overdue ? "fd-countdown--overdue" : ""}`}>
-      {overdue ? `Overdue by ${text}` : `${text} left`}
-    </span>
-  );
-}
-
 // Same flag glyph as the Deadlines tab icon, tinted with the deadline
 // category accent so every deadline card reads as one visual family.
-function FlagIcon() {
+const NUMBER_WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
+function numberWord(n, lower = false) {
+  const w = NUMBER_WORDS[n] || String(n);
+  return lower ? w.toLowerCase() : w;
+}
+
+// "Two deadlines, / one is tight." - the screen's headline reads the
+// whole list at once. The second line is set in italics by the caller.
+function headlineFor(active, statusKeys) {
+  const n = active.length;
+  if (n === 0) return ["No deadlines,", "a clear runway."];
+  const first = `${numberWord(n)} deadline${n === 1 ? "" : "s"},`;
+  const overdue = statusKeys.filter((k) => k === "overdue").length;
+  const behind = statusKeys.filter((k) => k === "behind").length;
+  const tight = statusKeys.filter((k) => k === "tight").length;
+  const risky = overdue + behind + tight;
+  if (risky === 0) {
+    if (statusKeys.every((k) => k === "unknown")) return [first, "pace still to learn."];
+    return [first, n === 1 ? "and it's on track." : "all on track."];
+  }
+  const word = overdue ? "overdue" : behind ? "behind" : "tight";
+  if (n === 1) return [first, `and it's ${word}.`];
+  if (risky === n) return [first, "all need a push."];
+  return [first, `${numberWord(risky, true)} ${risky === 1 ? "is" : "are"} ${word}.`];
+}
+
+function dueLabel(d) {
+  const date = d.dueAt.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  if (!d.due_time) return `${date}, end of day`;
+  return `${date}, ${d.dueAt.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+}
+
+// "40 minutes" / "1h 15m" - reads better in a sentence than "40m".
+function amountPhrase(hours) {
+  const mins = Math.round(Math.max(0, hours) * 60);
+  if (mins < 60) return `${mins} minute${mins === 1 ? "" : "s"}`;
+  return formatDuration(mins * 60);
+}
+
+function BigCountdown({ dueAt, nowMs }) {
+  const { overdue, days, hours, minutes, seconds } = formatCountdown(dueAt, nowMs);
+  const pad = (n) => String(n).padStart(2, "0");
   return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M6 3v18" />
-      <path d="M6 4h11l-2 3 2 3H6" />
-    </svg>
+    <div className={`fd-deadline-card__countdown ${overdue ? "fd-deadline-card__countdown--overdue" : ""}`}>
+      {overdue && <span className="fd-deadline-card__countdown-word">over by</span>}
+      {days > 0 && <span className="fd-deadline-card__countdown-days">{days}d</span>}
+      <span>
+        {pad(hours)}:{pad(minutes)}:{pad(seconds)}
+      </span>
+      {!overdue && <span className="fd-deadline-card__countdown-word">left</span>}
+    </div>
   );
 }
 
-const STATUS_COPY = {
-  done: { label: "Goal met", tone: "focus-green" },
-  overdue: { label: "Overdue", tone: "rust" },
-  ahead: { label: "Ahead of pace", tone: "focus-green" },
-  onTrack: { label: "On track", tone: "brass" },
-  tight: { label: "Tight, pick up the pace", tone: "brass" },
-  behind: { label: "Behind pace", tone: "rust" },
-  unknown: { label: "Not enough history yet", tone: "dim" },
+const STATUS_PILL = {
+  done: { label: "Done", tone: "good" },
+  overdue: { label: "Overdue", tone: "risk" },
+  ahead: { label: "Ahead", tone: "good" },
+  onTrack: { label: "On track", tone: "good" },
+  tight: { label: "Tight", tone: "risk" },
+  behind: { label: "Behind", tone: "risk" },
+  unknown: { label: "New", tone: "plain" },
 };
 
 function LogProgressInline({ deadline, onLogged }) {
@@ -359,7 +392,7 @@ function DeadlineEditForm({ deadline, tags, onCancel, onSaved }) {
   );
 }
 
-export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, avgDailyFocusWindowDays, onDataChanged }) {
+export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, avgDailyFocusWindowDays, onDataChanged, onSessionStarted }) {
   const [formOpen, setFormOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [tagId, setTagId] = useState("");
@@ -384,6 +417,39 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
 
   const avgHours = avgDailyFocusSeconds / 3600;
   const active = deadlines.filter((d) => d.status !== "done" && d.status !== "archived" && !pendingIds.has(d.id));
+  // Live per-card numbers. A timer running on a deadline's linked tag
+  // counts as progress in real time (display only - nothing is saved
+  // until the session stops), and the pace/status are recomputed against
+  // the ticking clock rather than analytics.js's last refetch, so the
+  // countdown, pace and pill can never disagree. Computed once here so
+  // the headline and the cards read the same numbers.
+  const live = new Map(
+    active.map((d) => {
+      const liveHours =
+        d.tag_id && runningSession?.tag_id === d.tag_id
+          ? (nowMs - new Date(runningSession.started_at).getTime()) / 3_600_000
+          : 0;
+      const completedHours = d.completedHours + liveHours;
+      const remainingHours = Math.max(0, Number(d.estimated_hours) - completedHours);
+      const hoursLeftLive = (d.dueAt.getTime() - nowMs) / 3_600_000;
+      const daysLeftLive = hoursLeftLive / 24;
+      const pacePerDay = daysLeftLive > 0 ? remainingHours / daysLeftLive : remainingHours;
+      let statusKey;
+      if (d.status === "done" || d.status === "archived") statusKey = d.status;
+      else if (remainingHours <= 0) statusKey = "done";
+      else if (hoursLeftLive <= 0) statusKey = "overdue";
+      else if (avgHours <= 0) statusKey = "unknown";
+      else {
+        const ratio = pacePerDay / avgHours;
+        if (ratio <= 0.7) statusKey = "ahead";
+        else if (ratio <= 1.05) statusKey = "onTrack";
+        else if (ratio <= 1.5) statusKey = "tight";
+        else statusKey = "behind";
+      }
+      return [d.id, { liveHours, completedHours, remainingHours, hoursLeftLive, pacePerDay, statusKey }];
+    })
+  );
+  const headline = headlineFor(active, active.map((d) => live.get(d.id).statusKey));
   const completed = deadlines
     .filter((d) => d.status === "done")
     .sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at));
@@ -408,7 +474,8 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
     try {
       await startSession(d.tag_id);
       refreshRunningSession();
-      onDataChanged();
+      if (onSessionStarted) onSessionStarted();
+      else onDataChanged();
     } catch (err) {
       setStartError({ id: d.id, message: err.message || "Could not start a session." });
     } finally {
@@ -506,30 +573,38 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
 
   return (
     <div className="fd-view">
-      <div className="fd-view__head">
-        <div className="fd-panel__label" style={{ marginBottom: 0 }}>
-          Deadline Planner
-        </div>
-        <button className="fd-link-btn" onClick={() => setFormOpen((v) => !v)}>
-          {formOpen ? "Cancel" : "+ New Deadline"}
+      <div className="fd-screen-head">
+        <span className="fd-eyebrow">Deadline planner</span>
+        <button type="button" className="fd-ink-btn" onClick={() => setFormOpen((v) => !v)} aria-expanded={formOpen}>
+          {formOpen ? (
+            "Cancel"
+          ) : (
+            <>
+              <span aria-hidden="true">+</span> New
+            </>
+          )}
         </button>
       </div>
 
-      <div className="fd-pace-note">
+      <h1 className="fd-display">
+        {headline[0]}
+        <br />
+        <em>{headline[1]}</em>
+      </h1>
+
+      <p className="fd-lede">
         {/* The average only counts completed days (through yesterday), so
             a brand-new account - or one whose only sessions are from
-            today - has a 0-day window. That used to read "0m/day over the
-            last 0 days". */}
+            today - has a 0-day window. */}
         {avgDailyFocusWindowDays > 0 ? (
           <>
-            Your real average: <strong>{formatDuration(avgDailyFocusSeconds)}/day</strong> over the last{" "}
-            {avgDailyFocusWindowDays} day{avgDailyFocusWindowDays === 1 ? "" : "s"}, used below to judge whether each
-            plan is realistic.
+            Judged against your real pace: <strong>{formatDuration(avgDailyFocusSeconds)} a day</strong> over the last{" "}
+            {avgDailyFocusWindowDays} day{avgDailyFocusWindowDays === 1 ? "" : "s"}.
           </>
         ) : (
-          <>Your daily average will appear here after your first full day of logged sessions, and is used to judge whether each plan is realistic.</>
+          <>Once you have a full day of sessions logged, each deadline is judged against your real daily pace.</>
         )}
-      </div>
+      </p>
 
       <AnimatePresence>
         {formOpen && (
@@ -624,166 +699,119 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
       <div className="fd-deadline-list">
         <AnimatePresence initial={false}>
           {active.map((d) => {
-            // If a timer is running right now on this deadline's own tag,
-            // add the still-in-progress elapsed time on top of the saved
-            // completedHours from analytics.js (which only counts sessions
-            // that have already been stopped) -- purely a display-time
-            // addition, so it doesn't touch the actual data until the
-            // session is stopped and saved for real.
-            const liveHours =
-              d.tag_id && runningSession?.tag_id === d.tag_id
-                ? (nowMs - new Date(runningSession.started_at).getTime()) / 3_600_000
-                : 0;
-            const completedHours = d.completedHours + liveHours;
-            const remainingHours = Math.max(0, Number(d.estimated_hours) - completedHours);
-            const pct = remainingHours <= 0 ? 1 : Math.min(1, completedHours / Number(d.estimated_hours));
-            // Same dueAt the countdown above is ticking against, so this
-            // can never show a different "time left" than the countdown
-            // does -- previously this recomputed pace from analytics.js's
-            // separately-derived (and coarser, whole-day) daysLeft, which
-            // is what let the two numbers drift apart and disagree.
-            const hoursLeftLive = (d.dueAt.getTime() - nowMs) / 3_600_000;
-            const daysLeftLive = hoursLeftLive / 24;
-            const pacePerDay = daysLeftLive > 0 ? remainingHours / daysLeftLive : remainingHours;
-            // The status pill (Ahead/On Track/Tight/Behind/Overdue) used
-            // to come straight from analytics.js's d.status, which is
-            // only recomputed the next time the app refetches its data --
-            // so the countdown could already be sitting at 00:00:00 while
-            // the pill still said "Ahead of pace" for a while after. This
-            // recomputes it every second from the same live numbers above
-            // (same thresholds as computeDeadlineProgress), so it flips
-            // the instant the countdown reaches zero, not some indeterminate
-            // time later. A manually-set status (done/archived) still wins.
-            let liveStatusKey;
-            if (d.status === "done" || d.status === "archived") liveStatusKey = d.status;
-            else if (remainingHours <= 0) liveStatusKey = "done";
-            else if (hoursLeftLive <= 0) liveStatusKey = "overdue";
-            else if (avgHours <= 0) liveStatusKey = "unknown";
-            else {
-              const ratio = pacePerDay / avgHours;
-              if (ratio <= 0.7) liveStatusKey = "ahead";
-              else if (ratio <= 1.05) liveStatusKey = "onTrack";
-              else if (ratio <= 1.5) liveStatusKey = "tight";
-              else liveStatusKey = "behind";
-            }
-            const status = STATUS_COPY[liveStatusKey] || STATUS_COPY.unknown;
+            const { liveHours, completedHours, remainingHours, hoursLeftLive, pacePerDay, statusKey } = live.get(d.id);
+            const pill = STATUS_PILL[statusKey] || STATUS_PILL.unknown;
+            const risky = pill.tone === "risk";
+            const scale = Math.max(pacePerDay, avgHours, 0.0001);
+            let advice;
+            if (remainingHours <= 0) advice = "all the estimated time is in.";
+            else if (hoursLeftLive <= 0) advice = `past due with ${formatHours(remainingHours)} still to go.`;
+            else if (hoursLeftLive < 24)
+              advice = `needs ${formatHours(remainingHours)} with only ${formatHours(hoursLeftLive)} left.`;
+            else if (avgHours <= 0) advice = "log a few days of sessions to judge the pace.";
+            else if (pacePerDay > avgHours * 1.05)
+              advice = `pick up the pace by about ${amountPhrase(pacePerDay - avgHours)} a day.`;
+            else advice = "your usual pace gets you there.";
+            const timerHere = d.tag_id && runningSession?.tag_id === d.tag_id;
             return (
               <motion.div
                 key={d.id}
                 layout
-                initial={{ opacity: 0, x: -12 }}
-                animate={{ opacity: 1, x: 0 }}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, x: 12 }}
                 transition={{ duration: 0.25 }}
-                className="fd-panel fd-deadline-card fd-check-card--deadline"
+                className={`fd-card fd-deadline-card fd-deadline-card--${statusKey}`}
               >
-                <div className="fd-check-card">
-                  <span className="fd-check-card__icon">
-                    <FlagIcon />
-                  </span>
-                  <div className="fd-check-card__body">
-                    <span className="fd-check-card__title">{d.title}</span>
-                    <span className="fd-check-card__meta">
-                      ★ <Countdown dueAt={d.dueAt} nowMs={nowMs} />
-                      {liveHours > 0 && <span className="fd-countdown__live-dot" title="Timer running on this tag" />}
-                      {d.recurrence && d.recurrence !== "none" && (
-                        <span title={`A new deadline is created for the next occurrence once this one's marked done`}>
-                          · repeats {d.recurrence}
-                        </span>
-                      )}
-                    </span>
+                <div className="fd-deadline-card__top">
+                  <div className="fd-deadline-card__heading">
+                    <div className="fd-deadline-card__kicker">
+                      <span className="fd-tag-dot" style={{ background: d.tag_color || "var(--parchment-dim)" }} />
+                      {d.tag_name ? `${d.tag_name} · ` : ""}
+                      {dueLabel(d)}
+                      {d.recurrence && d.recurrence !== "none" && ` · repeats ${d.recurrence}`}
+                    </div>
+                    <h3 className="fd-deadline-card__title">{d.title}</h3>
                   </div>
-                  <div className="fd-check-card__value">
-                    <span className="fd-check-card__value-num">{formatHours(completedHours)}</span>
-                    <span className="fd-check-card__value-unit">of {formatHours(Number(d.estimated_hours))}</span>
-                  </div>
-                  <div className="fd-deadline-card__actions">
-                    <button
-                      className="fd-icon-btn"
-                      onClick={() => setEditingId((id) => (id === d.id ? null : d.id))}
-                      aria-label="Edit deadline"
-                    >
-                      ✎
-                    </button>
-                    <button className="fd-icon-btn" onClick={() => handleMarkDone(d.id)} aria-label="Mark done">
-                      ✓
-                    </button>
-                    <button className="fd-icon-btn" onClick={() => handleDelete(d)} aria-label="Delete">
-                      ✕
-                    </button>
-                  </div>
+                  <span className={`fd-status-pill fd-status-pill--${pill.tone}`}>{pill.label}</span>
                 </div>
 
-                <div className="fd-tag-row__bar-track">
-                  <motion.div
-                    className="fd-tag-row__bar"
-                    style={{ background: "var(--accent-deadline)" }}
-                    initial={{ width: 0 }}
-                    animate={{ width: `${pct * 100}%` }}
-                    transition={{ duration: 0.6, ease: "easeOut" }}
-                  />
-                </div>
+                <BigCountdown dueAt={d.dueAt} nowMs={nowMs} />
 
-                {remainingHours > 0 && (
-                  <div className="fd-deadline-card__pace">
-                    {hoursLeftLive > 0 ? (
-                      hoursLeftLive < 24 ? (
-                        <>
-                          Need <strong>{formatHours(remainingHours)}</strong> of work, with only{" "}
-                          <strong>{formatHours(hoursLeftLive)}</strong> left before it's due.
-                        </>
-                      ) : (
-                        <>
-                          Need <strong>{formatHours(pacePerDay)}/day</strong> ({formatHours(remainingHours)}{" "}
-                          total) to finish in time
-                          {avgHours > 0 && ` (you average ${formatHours(avgHours)}/day)`}.
-                        </>
-                      )
-                    ) : (
+                {remainingHours > 0 && hoursLeftLive > 0 && (
+                  <div className="fd-pace-bars">
+                    <span className="fd-pace-bars__label">You need</span>
+                    <div className="fd-pace-bars__track">
+                      <motion.div
+                        className={`fd-pace-bars__fill fd-pace-bars__fill--${risky ? "risk" : avgHours > 0 ? "good" : "plain"}`}
+                        initial={{ width: 0 }}
+                        animate={{ width: `${Math.min(1, pacePerDay / scale) * 100}%` }}
+                        transition={{ duration: 0.6, ease: "easeOut" }}
+                      />
+                    </div>
+                    <span className="fd-pace-bars__value">{formatHours(pacePerDay)}</span>
+                    {avgHours > 0 && (
                       <>
-                        <strong>{formatHours(remainingHours)}</strong> of estimated work still remaining,
-                        past the deadline.
+                        <span className="fd-pace-bars__label">You average</span>
+                        <div className="fd-pace-bars__track">
+                          <motion.div
+                            className="fd-pace-bars__fill fd-pace-bars__fill--ink"
+                            initial={{ width: 0 }}
+                            animate={{ width: `${Math.min(1, avgHours / scale) * 100}%` }}
+                            transition={{ duration: 0.6, ease: "easeOut" }}
+                          />
+                        </div>
+                        <span className="fd-pace-bars__value">{formatHours(avgHours)}</span>
                       </>
                     )}
                   </div>
                 )}
 
-                <div className={`fd-deadline-card__status fd-deadline-card__status--${status.tone}`}>
-                  {status.label}
-                </div>
+                <p className="fd-deadline-card__pace">
+                  {formatHours(completedHours)} of {formatHours(Number(d.estimated_hours))} done
+                  {liveHours > 0 && <span className="fd-countdown__live-dot" title="Timer running on this tag" />} ·{" "}
+                  {advice}
+                </p>
 
-                {!d.tag_id && d.status !== "done" && (
-                  <LogProgressInline deadline={d} onLogged={onDataChanged} />
-                )}
+                {!d.tag_id && d.status !== "done" && <LogProgressInline deadline={d} onLogged={onDataChanged} />}
 
-                {d.tag_id && d.status !== "done" && (
+                {d.tag_id && d.status !== "done" && !timerHere && (
                   <>
-                    {runningSession ? (
-                      runningSession.tag_id !== d.tag_id && (
-                        <button
-                          type="button"
-                          className="fd-btn fd-btn--start fd-deadline-card__start"
-                          onClick={() => handleRetagRunningSession(d)}
-                          disabled={startingId === d.id}
-                        >
-                          {startingId === d.id
-                            ? "Switching…"
-                            : `Switch running timer to ${d.tag_name || "this tag"}`}
-                        </button>
-                      )
-                    ) : (
-                      <button
-                        type="button"
-                        className="fd-btn fd-btn--start fd-deadline-card__start"
-                        onClick={() => handleStartOnTag(d)}
-                        disabled={startingId === d.id}
-                      >
-                        {startingId === d.id ? "Starting…" : `▶ Start session on ${d.tag_name || "this tag"}`}
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      className={`fd-wide-btn ${risky ? "fd-wide-btn--primary" : "fd-wide-btn--outline"}`}
+                      onClick={() => (runningSession ? handleRetagRunningSession(d) : handleStartOnTag(d))}
+                      disabled={startingId === d.id}
+                    >
+                      {startingId === d.id ? (
+                        runningSession ? "Switching…" : "Starting…"
+                      ) : runningSession ? (
+                        `Switch running timer to ${d.tag_name || "this tag"}`
+                      ) : (
+                        <>
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            <path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.4-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5Z" />
+                          </svg>
+                          Start a session on {d.tag_name || "this tag"}
+                        </>
+                      )}
+                    </button>
                     {startError?.id === d.id && <div className="fd-inline-error">{startError.message}</div>}
                   </>
                 )}
+                {timerHere && <div className="fd-deadline-card__running">Your timer is running on this right now.</div>}
+
+                <div className="fd-card-actions">
+                  <button type="button" onClick={() => setEditingId((id) => (id === d.id ? null : d.id))}>
+                    {editingId === d.id ? "Close" : "Edit"}
+                  </button>
+                  <button type="button" onClick={() => handleMarkDone(d.id)}>
+                    Mark done
+                  </button>
+                  <button type="button" className="fd-card-actions__danger" onClick={() => handleDelete(d)}>
+                    Delete
+                  </button>
+                </div>
 
                 <AnimatePresence initial={false}>
                   {editingId === d.id && (

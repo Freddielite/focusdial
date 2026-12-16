@@ -6,12 +6,26 @@ import { showRunningSessionNotification, clearRunningSessionNotification } from 
 import { matchTagForText } from "../analytics.js";
 import { useDeviceName } from "../hooks/useDeviceName.js";
 import Dropdown from "./Dropdown.jsx";
+import FocusRoom from "./FocusRoom.jsx";
 
-const QUALITY_OPTIONS = [
-  { value: "focused", label: "Focused" },
-  { value: "neutral", label: "Neutral" },
-  { value: "distracted", label: "Distracted" },
-];
+function PlayGlyph() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.4-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5Z" />
+    </svg>
+  );
+}
+
+// Which running session the person last minimized the focus room for.
+// Module-level rather than component state because TimerPanel unmounts
+// on every tab switch - this is what stops the room from springing back
+// open every time they return to Today mid-session after choosing to
+// put it away. Cleared whenever a new session starts.
+let minimizedSessionId = null;
+
+// If the wrap-up sits open this long before Done, the stop time is
+// written back as the moment Stop & save was tapped rather than "now".
+const WRAP_BACKDATE_AFTER_MS = 5000;
 
 // Same threshold the backend's cron runaway check uses (routes/cron.js)
 // - kept as two separate constants rather than shared, since one lives
@@ -24,8 +38,31 @@ const RUNAWAY_THRESHOLD_SECONDS = 4 * 60 * 60;
 // check. Below this, the away-time prompt would just be noise.
 const IDLE_THRESHOLD_MS = 5 * 60 * 1000;
 
-export default function TimerPanel({ tags, tasks, hourlyTagSuggestions, tagVocabulary, onSessionCompleted, onDataChanged, onRunningChange }) {
+export default function TimerPanel({
+  tags,
+  tasks,
+  hourlyTagSuggestions,
+  tagVocabulary,
+  onSessionCompleted,
+  onDataChanged,
+  onRunningChange,
+  todaySeconds = 0,
+  todaySessionCount = 0,
+  peakHour = null,
+  onToggleBackfill,
+}) {
   const [running, setRunning] = useState(null); // the running session row, or null
+  // Mirrors `running` for callbacks registered once at mount (the 60s
+  // poll, the service-worker listener) - those closures otherwise only
+  // ever see the initial null, which made every routine poll look like
+  // the discovery of a brand-new session.
+  const runningRef = useRef(null);
+  // The full-screen focus room (see FocusRoom.jsx), and the wrap-up step
+  // shown inside it after Stop & save: { stopAtMs, elapsed, todayAfter }.
+  const [roomOpen, setRoomOpen] = useState(false);
+  const [wrap, setWrap] = useState(null);
+  const [editing, setEditing] = useState(false);
+  const committingRef = useRef(false);
   const [deviceName] = useDeviceName();
 
   // Reports the running session (or null) up to App.jsx so totals
@@ -50,6 +87,7 @@ export default function TimerPanel({ tags, tasks, hourlyTagSuggestions, tagVocab
   // actually sure of (a server response, a completed start/stop) - see
   // reportRunning below, used in place of setRunning at each of those.
   function reportRunning(value) {
+    runningRef.current = value;
     setRunning(value);
     onRunningChange?.(value);
   }
@@ -108,7 +146,7 @@ export default function TimerPanel({ tags, tasks, hourlyTagSuggestions, tagVocab
   // session's tag would conflate two different things (what to start
   // next vs. what's running right now), so this gets its own small
   // inline control instead.
-  const [retagging, setRetagging] = useState(false);
+  const [, setRetagging] = useState(false);
   const [retagBusy, setRetagBusy] = useState(false);
   const tickRef = useRef(null);
   const hiddenAtRef = useRef(null);
@@ -160,7 +198,8 @@ export default function TimerPanel({ tags, tasks, hourlyTagSuggestions, tagVocab
         // hasn't been PATCHed yet - see the debounced-note effect) are
         // newer than whatever the server has and shouldn't be clobbered
         // by re-applying them on every routine poll.
-        const isNewSession = !running || running.id !== s?.id;
+        const known = runningRef.current;
+        const isNewSession = !known || known.id !== s?.id;
         reportRunning(s || null);
         if (s) {
           setSelectedTag(s.tag_id || "");
@@ -177,6 +216,7 @@ export default function TimerPanel({ tags, tasks, hourlyTagSuggestions, tagVocab
           if (isNewSession) {
             setNote(s.note || "");
             setQuality(s.quality || null);
+            if (s.id !== minimizedSessionId) setRoomOpen(true);
           }
           showRunningSessionNotification(s);
           // Whatever's actually running now (this poll is the source of
@@ -351,6 +391,9 @@ export default function TimerPanel({ tags, tasks, hourlyTagSuggestions, tagVocab
       source: "timer",
     };
     reportRunning(optimistic);
+    minimizedSessionId = null;
+    setRoomOpen(true);
+    setEditing(false);
     try {
       const s = await startSession(tagToUse, initialNote, selectedTask || null, deviceName);
       setSelectedTag(tagToUse || "");
@@ -370,6 +413,7 @@ export default function TimerPanel({ tags, tasks, hourlyTagSuggestions, tagVocab
       // wrong) - roll it back rather than leave the UI claiming a
       // session is running that the server never created.
       reportRunning(null);
+      setRoomOpen(false);
       // A 409 here means this device's own view was stale: it thought
       // nothing was running, but another device (or another tab) already
       // has a session going -- started after this device last checked,
@@ -396,6 +440,8 @@ export default function TimerPanel({ tags, tasks, hourlyTagSuggestions, tagVocab
   function handleAdoptConflict() {
     if (!conflict) return;
     reportRunning(conflict);
+    minimizedSessionId = null;
+    setRoomOpen(true);
     setSelectedTag(conflict.tag_id || "");
     setSelectedTask(conflict.task_id || "");
     showRunningSessionNotification(conflict);
@@ -414,6 +460,7 @@ export default function TimerPanel({ tags, tasks, hourlyTagSuggestions, tagVocab
     setError(null);
     try {
       const updated = await updateSession(running.id, { tag_id: newTagId || null });
+      runningRef.current = updated;
       reportRunning(updated);
       setSelectedTag(newTagId || "");
       setRetagging(false);
@@ -426,12 +473,22 @@ export default function TimerPanel({ tags, tasks, hourlyTagSuggestions, tagVocab
     }
   }
 
-  async function handleStop() {
-    if (!running || running.id == null) return;
+  // `stopAtMs` is when Stop & save was tapped. The stop endpoint always
+  // ends a session at the server's now(), so if the wrap-up screen sat
+  // open for more than a few seconds before Done, the end time is
+  // written back to that tap with a follow-up PATCH - otherwise the
+  // seconds spent rating the session would count as focus time.
+  async function handleStop(stopAtMs = null) {
+    if (!running || running.id == null) return false;
     setBusy(true);
     setError(null);
     try {
-      const completed = await stopSession(running.id, note.trim() || null, quality);
+      let completed = await stopSession(running.id, note.trim() || null, quality);
+      if (stopAtMs && Date.now() - stopAtMs > WRAP_BACKDATE_AFTER_MS) {
+        const minEnd = new Date(running.started_at).getTime() + 1000;
+        const endedAt = new Date(Math.max(stopAtMs, minEnd)).toISOString();
+        completed = (await updateSession(running.id, { ended_at: endedAt }).catch(() => null)) || completed;
+      }
       // Closes the loop the other direction from a Deadline's "add as
       // task" -- finishing work linked to a Task can now mark it done
       // right from the stop action, instead of that being a second,
@@ -447,13 +504,58 @@ export default function TimerPanel({ tags, tasks, hourlyTagSuggestions, tagVocab
       setSelectedTask("");
       setMarkTaskDone(true);
       setRetagging(false);
+      setEditing(false);
       clearRunningSessionNotification();
       onSessionCompleted(completed);
+      return true;
     } catch (err) {
       setError(err.message);
+      return false;
     } finally {
       setBusy(false);
     }
+  }
+
+  function beginWrap() {
+    if (!running || running.id == null) return;
+    setEditing(false);
+    setRoomOpen(true);
+    setWrap({ stopAtMs: Date.now(), elapsed, todayAfter: todaySeconds });
+  }
+
+  async function commitWrap() {
+    if (!wrap || committingRef.current) return;
+    committingRef.current = true;
+    const ok = await handleStop(wrap.stopAtMs);
+    committingRef.current = false;
+    if (ok) {
+      setWrap(null);
+      setRoomOpen(false);
+    }
+  }
+
+  // Leaving the app on the wrap-up screen still saves the session (with
+  // the end time pinned to when Stop & save was tapped) rather than
+  // leaving it quietly running in the background.
+  useEffect(() => {
+    if (!wrap) return undefined;
+    function onHide() {
+      if (document.hidden) commitWrap();
+    }
+    document.addEventListener("visibilitychange", onHide);
+    return () => document.removeEventListener("visibilitychange", onHide);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wrap, note, quality, markTaskDone]);
+
+  function minimizeRoom() {
+    minimizedSessionId = running?.id ?? null;
+    setEditing(false);
+    setRoomOpen(false);
+  }
+
+  function openRoom() {
+    minimizedSessionId = null;
+    setRoomOpen(true);
   }
 
   async function handleTrimAway() {
@@ -464,6 +566,7 @@ export default function TimerPanel({ tags, tasks, hourlyTagSuggestions, tagVocab
       await updateSession(running.id, { started_at: newStart });
       setRunning((r) => {
         const next = r ? { ...r, started_at: newStart } : r;
+        runningRef.current = next;
         onRunningChange?.(next);
         return next;
       });
@@ -472,185 +575,191 @@ export default function TimerPanel({ tags, tasks, hourlyTagSuggestions, tagVocab
     }
   }
 
-  return (
-    <div className="fd-panel fd-timer-panel">
-      <div className="fd-panel__label">Timer</div>
-      <div className={`fd-timer-display ${running ? "fd-timer-display--running" : ""}`}>
-        {formatClock(elapsed)}
-      </div>
-      <AnimatePresence>
-        {awayPrompt && (
-          <motion.div
-            className="fd-timer-away-prompt"
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.2 }}
-          >
-            <span>You were away for {formatDuration(awayPrompt.awayMs / 1000)}. Keep it in this session?</span>
-            <div className="fd-timer-away-prompt__actions">
-              <button type="button" className="fd-link-btn" onClick={() => setAwayPrompt(null)}>
-                Keep it
-              </button>
-              <button type="button" className="fd-link-btn" onClick={handleTrimAway}>
-                Trim {formatDuration(awayPrompt.awayMs / 1000)}
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-      <AnimatePresence>
-        {conflict && !running && (
-          <motion.div
-            className="fd-timer-conflict"
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.2 }}
-          >
-            <span className="fd-timer-conflict__text">
-              Already running on {conflict.device_name ? <strong>{conflict.device_name}</strong> : "another device"}:{" "}
-              <strong>{conflict.tag_name || "No tag"}</strong>, started{" "}
-              {formatDuration((conflictNowMs - new Date(conflict.started_at).getTime()) / 1000)} ago.
-            </span>
-            <div className="fd-timer-conflict__actions">
-              <button type="button" className="fd-link-btn" onClick={handleAdoptConflict}>
-                Switch to it here
-              </button>
-              <button type="button" className="fd-icon-btn" onClick={() => setConflict(null)} aria-label="Dismiss">
-                ✕
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-      {!running && (
-        <input
-          type="text"
-          className="fd-quick-start-input"
-          placeholder="What are you working on?"
-          value={quickStartText}
-          onChange={handleQuickStartChange}
-        />
-      )}
-      {running ? (
-        <div className="fd-timer-tag-live">
-          <span className="fd-timer-tag-live__label">
-            Tracking: <strong>{tags.find((t) => t.id === running.tag_id)?.name || "No tag"}</strong>
+  const runningTag = running ? tags.find((t) => t.id === running.tag_id) || null : null;
+  const estimateMinutes = linkedTask?.estimate_minutes || null;
+  const roomTitle =
+    linkedTask?.title || (running?.note || note || "").trim() || runningTag?.name || "Deep work";
+  const conflictBanner = (
+    <AnimatePresence>
+      {conflict && !running && (
+        <motion.div
+          className="fd-timer-conflict"
+          initial={{ opacity: 0, height: 0 }}
+          animate={{ opacity: 1, height: "auto" }}
+          exit={{ opacity: 0, height: 0 }}
+          transition={{ duration: 0.2 }}
+        >
+          <span className="fd-timer-conflict__text">
+            Already running on {conflict.device_name ? <strong>{conflict.device_name}</strong> : "another device"}:{" "}
+            <strong>{conflict.tag_name || "No tag"}</strong>, started{" "}
+            {formatDuration((conflictNowMs - new Date(conflict.started_at).getTime()) / 1000)} ago.
           </span>
-          {running.id != null && (
-            <button
-              type="button"
-              className="fd-link-btn"
-              onClick={() => setRetagging((v) => !v)}
-              disabled={retagBusy}
-            >
-              {retagging ? "Cancel" : "Change tag"}
+          <div className="fd-timer-conflict__actions">
+            <button type="button" className="fd-link-btn" onClick={handleAdoptConflict}>
+              Switch to it here
+            </button>
+            <button type="button" className="fd-icon-btn" onClick={() => setConflict(null)} aria-label="Dismiss">
+              ✕
+            </button>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+
+  return (
+    <>
+      {!running ? (
+        <section className="fd-session-card" aria-label="Start a session">
+          <div className="fd-session-card__head">
+            <h2 className="fd-session-card__title">
+              <em>Start</em> a session
+            </h2>
+            <span className="fd-session-card__clock">{formatClock(0)}</span>
+          </div>
+          {conflictBanner}
+          <input
+            type="text"
+            className="fd-session-card__input"
+            placeholder="What are you working on?"
+            value={quickStartText}
+            onChange={handleQuickStartChange}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !busy) handleStart();
+            }}
+            aria-label="What are you working on?"
+          />
+          {tags.length > 0 && (
+            <div className="fd-chip-row" role="group" aria-label="Tag">
+              {tags.map((t) => {
+                const on = selectedTag === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className={`fd-chip ${on ? "fd-chip--on" : ""}`}
+                    aria-pressed={on}
+                    onClick={() => {
+                      setSelectedTag(on ? "" : t.id);
+                      setUserPickedTag(true);
+                    }}
+                  >
+                    <span className="fd-tag-dot" style={{ background: t.color }} />
+                    {t.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {suggestedTagId && selectedTag === suggestedTagId && (
+            <div className="fd-session-card__hint">Picked because it&rsquo;s what you usually work on at this hour</div>
+          )}
+          {openTasks.length > 0 && (
+            <div className="fd-session-card__task">
+              <span className="fd-session-card__task-label">Task</span>
+              <Dropdown
+                className="fd-select fd-session-card__task-select"
+                value={selectedTask}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setSelectedTask(id);
+                  // A task usually implies its tag - fill it in unless a
+                  // tag was picked by hand already.
+                  const task = openTasks.find((t) => String(t.id) === String(id));
+                  if (task?.tag_id && !userPickedTag) setSelectedTag(task.tag_id);
+                }}
+              >
+                <option value="">None</option>
+                {openTasks.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.title}
+                  </option>
+                ))}
+              </Dropdown>
+            </div>
+          )}
+          <button type="button" className="fd-session-card__start" onClick={() => handleStart()} disabled={busy}>
+            <PlayGlyph />
+            Start focus
+          </button>
+          {error && <div className="fd-inline-error">{error}</div>}
+          {onToggleBackfill && (
+            <button type="button" className="fd-session-card__backfill" onClick={onToggleBackfill}>
+              Backfill a past session
             </button>
           )}
-        </div>
+        </section>
       ) : (
-        <Dropdown
-          className="fd-select"
-          value={selectedTag}
-          onChange={(e) => {
-            setSelectedTag(e.target.value);
-            setUserPickedTag(true);
-          }}
-        >
-          <option value="">No tag</option>
-          {tags.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
-          ))}
-        </Dropdown>
-      )}
-      <AnimatePresence>
-        {running && retagging && (
-          <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.2 }}
-          >
-            <Dropdown
-              className="fd-select"
-              value={running.tag_id || ""}
-              onChange={(e) => handleRetag(e.target.value)}
-              disabled={retagBusy}
-            >
-              <option value="">No tag</option>
-              {tags.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </Dropdown>
-          </motion.div>
-        )}
-      </AnimatePresence>
-      {suggestedTagId && !running && (
-        <div className="fd-timer-suggestion">
-          Suggested based on what you usually work on now
-        </div>
-      )}
-      {!running && openTasks.length > 0 && (
-        <Dropdown className="fd-select" value={selectedTask} onChange={(e) => setSelectedTask(e.target.value)}>
-          <option value="">No linked task</option>
-          {openTasks.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.title}
-            </option>
-          ))}
-        </Dropdown>
-      )}
-      {running && (
-        <input
-          className="fd-timer-note"
-          type="text"
-          placeholder="What are you working on? (optional)"
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          maxLength={200}
-        />
-      )}
-      {running && (
-        <div className="fd-timer-quality">
-          {QUALITY_OPTIONS.map((o) => (
-            <button
-              key={o.value}
-              type="button"
-              className={`fd-timer-quality__btn fd-timer-quality__btn--${o.value} ${
-                quality === o.value ? "fd-timer-quality__btn--active" : ""
-              }`}
-              onClick={() => setQuality((q) => (q === o.value ? null : o.value))}
-            >
-              {o.label}
+        <section className="fd-session-card fd-session-card--running" aria-label="Session in progress">
+          <div className="fd-session-card__head">
+            <span className="fd-session-card__live">
+              <span className="fd-room__live-dot" /> In focus
+            </span>
+            <span className="fd-session-card__clock fd-session-card__clock--live">{formatClock(elapsed)}</span>
+          </div>
+          <div className="fd-session-card__running-title">{roomTitle}</div>
+          <div className="fd-session-card__running-meta">
+            <span className="fd-tag-dot" style={{ background: runningTag?.color || "var(--on-ink-dim)" }} />
+            {runningTag?.name || "No tag"}
+            {estimateMinutes ? ` · ${formatDuration(estimateMinutes * 60)} estimate` : ""}
+          </div>
+          {estimateMinutes && (
+            <div className="fd-session-card__bar">
+              <div style={{ width: `${Math.min(1, elapsed / (estimateMinutes * 60)) * 100}%` }} />
+            </div>
+          )}
+          <div className="fd-session-card__running-actions">
+            <button type="button" className="fd-session-card__start" onClick={openRoom}>
+              Open focus room
             </button>
-          ))}
-        </div>
+            <button
+              type="button"
+              className="fd-session-card__ghost"
+              onClick={beginWrap}
+              disabled={busy || running.id == null}
+            >
+              Stop &amp; save
+            </button>
+          </div>
+          {error && <div className="fd-inline-error">{error}</div>}
+        </section>
       )}
-      {running && linkedTask && (
-        <label className="fd-checkbox-row fd-timer-task-done">
-          <input type="checkbox" checked={markTaskDone} onChange={(e) => setMarkTaskDone(e.target.checked)} />
-          Mark "{linkedTask.title}" done when I stop
-        </label>
-      )}
-      {running && elapsed > RUNAWAY_THRESHOLD_SECONDS && (
-        <div className="fd-timer-runaway-warning">
-          This has been running for {Math.floor(elapsed / 3600)}h+. Still going, or did you forget to
-          stop it?
-        </div>
-      )}
-      <button
-        className={`fd-btn ${running ? "fd-btn--stop" : "fd-btn--start"}`}
-        onClick={() => (running ? handleStop() : handleStart())}
-        disabled={busy}
-      >
-        {running ? "Stop" : "Start Session"}
-      </button>
-      {error && <div className="fd-inline-error">{error}</div>}
-    </div>
+
+      <FocusRoom
+        open={roomOpen && (!!running || !!wrap)}
+        title={roomTitle}
+        tag={runningTag}
+        estimateMinutes={estimateMinutes}
+        startedAt={running?.started_at || new Date().toISOString()}
+        elapsed={elapsed}
+        beforeThisSeconds={todaySeconds - elapsed}
+        sessionOrdinal={todaySessionCount}
+        peakHour={peakHour}
+        wrap={wrap}
+        todayAfterSeconds={wrap?.todayAfter ?? todaySeconds}
+        quality={quality}
+        onQuality={setQuality}
+        note={note}
+        onNote={setNote}
+        linkedTask={linkedTask}
+        markTaskDone={markTaskDone}
+        onMarkTaskDone={setMarkTaskDone}
+        editing={editing}
+        onToggleEdit={() => setEditing((v) => !v)}
+        tags={tags}
+        onRetag={handleRetag}
+        retagBusy={retagBusy || running?.id == null}
+        awayPrompt={awayPrompt}
+        onKeepAway={() => setAwayPrompt(null)}
+        onTrimAway={handleTrimAway}
+        runaway={!!running && elapsed > RUNAWAY_THRESHOLD_SECONDS}
+        error={error}
+        busy={busy}
+        onMinimize={minimizeRoom}
+        onStop={beginWrap}
+        onDone={commitWrap}
+        onBackToTimer={() => setWrap(null)}
+      />
+    </>
   );
 }

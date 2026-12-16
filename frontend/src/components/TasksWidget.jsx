@@ -88,6 +88,28 @@ function isTaskOverdue(task) {
 // row and the score behind "Do This Next" always agree on what "stale"
 // means, rather than two different numbers that could quietly drift
 // apart.
+// "Today" / "Tomorrow" / "Yesterday" for nearby dates, otherwise a short
+// weekday + day ("Mon 14") - the way the redesign's task rows read.
+function relativeDay(dateStr) {
+  const d = new Date(dateStr);
+  const day = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const t = new Date();
+  const today = new Date(t.getFullYear(), t.getMonth(), t.getDate());
+  const diff = Math.round((day - today) / 86400000);
+  if (diff === 0) return "Today";
+  if (diff === 1) return "Tomorrow";
+  if (diff === -1) return "Yesterday";
+  return d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: diff > 27 || diff < -27 ? "short" : undefined });
+}
+
+function estimateLabel(minutes) {
+  if (!minutes) return null;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h && m) return `${h}h ${m}m`;
+  return h ? `${h}h` : `${m}m`;
+}
+
 function daysStale(task, now) {
   return (now.getTime() - new Date(task.last_touched_at).getTime()) / (24 * 60 * 60 * 1000);
 }
@@ -127,6 +149,7 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChang
   // single-row-at-a-time toggle shape as SessionLog's editingId, so
   // only one task can be mid-edit at once.
   const [editingId, setEditingId] = useState(null);
+  const [adding, setAdding] = useState(false);
   const confirm = useConfirm();
   const toast = useToast();
   const requestDelete = useUndoableDelete();
@@ -154,6 +177,7 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChang
       setShowTag(false);
       setEstimateMinutes("");
       setShowEstimate(false);
+      setAdding(false);
       onDataChanged();
     } finally {
       setBusy(false);
@@ -207,12 +231,29 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChang
   }
 
   return (
-    <div className="fd-panel fd-tasks-panel">
-      <div className="fd-panel__label">Quick Tasks</div>
+    <section className="fd-tasks-panel">
+      <div className="fd-section-head">
+        <h2 className="fd-section-title">
+          <em>Quick</em> tasks
+        </h2>
+        <button type="button" className="fd-text-link" onClick={() => setAdding((v) => !v)} aria-expanded={adding}>
+          {adding ? "Cancel" : "Add task"}
+        </button>
+      </div>
+      <AnimatePresence initial={false}>
+      {adding && (
+      <motion.div
+        className="fd-quick-task-add"
+        initial={{ opacity: 0, height: 0 }}
+        animate={{ opacity: 1, height: "auto" }}
+        exit={{ opacity: 0, height: 0 }}
+        transition={{ duration: 0.2 }}
+      >
       <form className="fd-quick-task-form" onSubmit={handleAdd}>
         <input
           type="text"
           placeholder="Add a task…"
+          autoFocus
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           maxLength={100}
@@ -314,6 +355,9 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChang
           )}
         </div>
       )}
+      </motion.div>
+      )}
+      </AnimatePresence>
       {visibleTasks.length === 0 && <div className="fd-empty">Nothing on your list right now.</div>}
       <div className="fd-task-list">
         <AnimatePresence initial={false}>
@@ -343,7 +387,13 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChang
                     style={{ "--check-accent": t.tag_color || "var(--accent-session)" }}
                   >
                   <button className="fd-task-checkbox" onClick={() => handleToggle(t)} aria-label="Mark done" />
-                  <div className="fd-check-card__body">
+                  <button
+                    type="button"
+                    className="fd-check-card__body fd-task-row__body"
+                    onClick={() => setEditingId((id) => (id === t.id ? null : t.id))}
+                    aria-label={`Edit ${t.title}`}
+                    aria-expanded={editingId === t.id}
+                  >
                     <span className="fd-check-card__title fd-task-row__title-line">
                       {t.deadline_id && (
                         <span className="fd-task-row__badge" title="From a deadline">
@@ -358,27 +408,33 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChang
                       )}
                       <span className="fd-task-row__title-text">{t.title}</span>
                     </span>
-                    {(t.tag_name || t.due_date) && (
-                      <span className="fd-check-card__meta">
-                        {t.tag_name && (
-                          <span className="fd-task-row__tag" style={{ borderColor: t.tag_color, color: t.tag_color }}>
-                            {t.tag_name}
-                          </span>
-                        )}
-                        {t.due_date && (
-                          <span className={`fd-task-row__due ${overdue ? "fd-task-row__due--overdue" : ""}`}>
-                            {overdue ? "Overdue · " : ""}
-                            {new Date(t.due_date).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
-                            {t.recurrence && t.recurrence !== "none" && (
-                              <span title="A new task is created for the next occurrence once this one's marked done">
-                                {" "}· repeats {t.recurrence}
-                              </span>
-                            )}
-                          </span>
-                        )}
+                    {(t.tag_name || t.due_date || t.estimate_minutes) && (
+                      <span className="fd-check-card__meta fd-task-row__meta">
+                        {[
+                          t.tag_name && (
+                            <span key="tag" className="fd-task-row__tag" style={{ color: t.tag_color }}>
+                              {t.tag_name}
+                            </span>
+                          ),
+                          t.due_date && (
+                            <span key="due" className={`fd-task-row__due ${overdue ? "fd-task-row__due--overdue" : ""}`}>
+                              {overdue ? "Overdue · " : ""}
+                              {relativeDay(t.due_date)}
+                              {t.recurrence && t.recurrence !== "none" && (
+                                <span title="A new task is created for the next occurrence once this one's marked done">
+                                  {" "}
+                                  (repeats {t.recurrence})
+                                </span>
+                              )}
+                            </span>
+                          ),
+                          t.estimate_minutes && <span key="est">{estimateLabel(t.estimate_minutes)}</span>,
+                        ]
+                          .filter(Boolean)
+                          .flatMap((el, i) => (i === 0 ? [el] : [<span key={`sep${i}`} className="fd-task-row__sep">·</span>, el]))}
                       </span>
                     )}
-                  </div>
+                  </button>
                   {stale && (
                     <button
                       className="fd-icon-btn"
@@ -389,15 +445,7 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChang
                       ↻
                     </button>
                   )}
-                  <button
-                    className="fd-icon-btn"
-                    onClick={() => setEditingId((id) => (id === t.id ? null : t.id))}
-                    aria-label="Edit task"
-                    title="Edit task"
-                  >
-                    ✎
-                  </button>
-                  <button className="fd-icon-btn" onClick={() => handleDelete(t)} aria-label="Delete task">
+                  <button className="fd-icon-btn fd-task-row__delete" onClick={() => handleDelete(t)} aria-label="Delete task" title="Delete task">
                     ✕
                   </button>
                   </div>
@@ -420,6 +468,6 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChang
           })}
         </AnimatePresence>
       </div>
-    </div>
+    </section>
   );
 }

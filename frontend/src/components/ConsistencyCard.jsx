@@ -22,7 +22,7 @@ export default function ConsistencyCard({ consistency }) {
   if (!consistency) {
     return (
       <div className="fd-panel fd-quality-panel">
-        <div className="fd-panel__label">Consistency</div>
+        <div className="fd-panel__label">Steadiness</div>
         <div className="fd-empty">
           Log sessions on at least 5 of the last 14 completed days to see how steady your focus time is.
         </div>
@@ -34,7 +34,7 @@ export default function ConsistencyCard({ consistency }) {
 
   return (
     <div className="fd-panel fd-quality-panel">
-      <div className="fd-panel__label">Consistency</div>
+      <div className="fd-panel__label">Steadiness</div>
       <div className="fd-quality-panel__headline">
         <span className={`fd-quality-panel__rate fd-quality-panel__rate--${scoreTone(score)}`}>{score}</span>
         <span className="fd-quality-panel__rate-label">{scoreLabel(score)} over the last {windowDays} completed days</span>

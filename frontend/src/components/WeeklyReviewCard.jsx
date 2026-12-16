@@ -56,15 +56,20 @@ function isUrgent(target, now) {
 // same "how was this week" question, richer answer, always available
 // rather than a one-shot notification you either saw or didn't. See
 // analytics.js's computeWeeklyReview for what feeds this.
-export default function WeeklyReviewCard({ review, userName }) {
+// `upcomingOnly` renders just the "coming up" list - the Insights tab
+// now shows the week's headline numbers in its own hero and stat tiles,
+// so this card only carries what those don't.
+export default function WeeklyReviewCard({ review, userName, upcomingOnly = false }) {
   const now = new Date();
   const hasData = review.totalSeconds > 0;
 
   return (
     <div className="fd-panel fd-weekly-review">
-      <div className="fd-panel__label">{userName ? `${userName}'s Weekly Review` : "Weekly Review"}</div>
+      <div className="fd-panel__label">
+        {upcomingOnly ? "Coming up" : userName ? `${userName}'s Weekly Review` : "Weekly Review"}
+      </div>
 
-      {!hasData ? (
+      {upcomingOnly ? null : !hasData ? (
         <div className="fd-empty">No focus sessions logged yet this week.</div>
       ) : (
         <>
@@ -110,7 +115,7 @@ export default function WeeklyReviewCard({ review, userName }) {
       )}
 
       <div className="fd-weekly-review__upcoming">
-        <div className="fd-weekly-review__upcoming-label">Coming up (next 7 days)</div>
+        <div className="fd-weekly-review__upcoming-label">{upcomingOnly ? "Next 7 days" : "Coming up (next 7 days)"}</div>
         {review.upcomingDeadlines.length === 0 && review.upcomingReminders.length === 0 ? (
           <div className="fd-empty">Nothing due in the next 7 days.</div>
         ) : (

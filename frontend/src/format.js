@@ -20,6 +20,8 @@ export function formatDuration(totalSeconds) {
   const m = Math.floor((seconds % 3600) / 60);
   if (h === 0 && m === 0) return "0m";
   if (h === 0) return `${m}m`;
+  // Whole hours read as "6h", not "6h 0m" (the redesign's convention).
+  if (m === 0) return `${h}h`;
   return `${h}h ${m}m`;
 }
 
