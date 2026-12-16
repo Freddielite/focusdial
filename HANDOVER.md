@@ -3856,3 +3856,43 @@ was renamed "Steadiness" so it doesn't share a name with the heatmap.
 **Lint note:** `npm run lint` only checks `.js` (ESLint 8 needs `--ext
 .jsx`). With `--ext .js,.jsx` the only findings are pre-existing
 `react/no-unescaped-entities` apostrophes.
+
+## App polish + notifications (Dec 2026, pass 2)
+
+**App feel.** Zoom is locked (`maximum-scale=1, user-scalable=no` plus
+`touch-action: manipulation` for double-tap), a deliberate product call
+for the installed app: type is sized to be readable without zoom, and
+OS-level text size/magnifier still work. UI chrome isn't text-selectable
+(inputs are), there are no underlined links anywhere (link-style buttons
+are pills, see "App polish" at the end of `App.css`), every button has
+press feedback, and inputs are 16px+ so iOS doesn't zoom on focus.
+
+**Focus room fits one screen.** The dial is sized by `min(width, 44dvh)`
+and the clock scales with it via container-query units, so the room and
+the wrap-up (including "Back to the timer") fit down to 360x690.
+
+**Restyled:** notification panel, toasts, bottom sheets/dialogs,
+dropdowns and date pickers, switches, session log, Settings (incl. tag
+and budget managers), sign-in, trend/secondary Insights cards. Older
+cards' small-caps labels now render as serif card titles.
+
+**Idle nudge ("Time to refocus").** New migration `004_idle_nudge`
+(settings: `automation_idle_nudge`, `idle_nudge_minutes` 30-720,
+`active_hours_start/end`, `last_idle_nudge_at`). `checkIdleNudge` in
+`routes/cron.js` pushes when nothing's been logged for the threshold
+inside active hours - idle measured from the later of the last session's
+end and today's window start, one nudge per idle stretch, never while a
+timer runs, skipped on the rest day and for accounts with no sessions in
+14 days. App.jsx has the in-app twin (confirms with
+`GET /sessions/running` first, since TimerPanel may not have reported
+yet). Configurable under Settings -> What to notify me about.
+Tests: `backend/test/idle-nudge.test.js`.
+
+**Duplicate risk reminders fixed.** `POST /reminders` with an
+`auto_source_*` now dedupes server-side (pending, or created within 6
+days for budgets / 20h for deadlines) and answers `{deduped: true}`;
+the client keeps that source quiet for the session. Previously each
+dismissed "budget is behind" reminder was recreated on the next open.
+
+**Bell.** Repeats of the same notice merge into one entry with a count,
+and entries carry a `tab` - tapping one opens that screen.

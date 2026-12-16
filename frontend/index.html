@@ -2,9 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <!-- No maximum-scale / user-scalable=no: blocking pinch-zoom fails
-         WCAG 1.4.4 (Resize Text) for people who need larger text. -->
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- FocusDial is used as an installed app, so it locks zoom like a
+         native app does (pinch and double-tap). Type sizes are set large
+         enough to read without zooming, and the OS-level text-size and
+         magnifier accessibility settings still apply. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <title>FocusDial - Deep Work Journal</title>
 
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />

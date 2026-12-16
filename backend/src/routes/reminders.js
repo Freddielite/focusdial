@@ -31,6 +31,23 @@ remindersRouter.post("/reminders", async (req, res) => {
     return res.status(400).json({ error: "auto_source_type and auto_source_id must be provided together" });
   }
   try {
+    // Auto-created risk reminders (computeAutomationTriggers in the
+    // frontend) get a cooldown. The client only checks for a *pending*
+    // one, so once a "budget is behind" reminder fired or was dismissed,
+    // the next app open created another, and another - the same warning
+    // piling up all week. One per budget per week and one per deadline
+    // per day is plenty; a deduped request is answered 200, not 201.
+    if (auto_source_type) {
+      const cooldown = auto_source_type === "budget_risk" ? "6 days" : "20 hours";
+      const { rows: recent } = await pool.query(
+        `SELECT id FROM reminders
+         WHERE user_id = $1 AND auto_source_type = $2 AND auto_source_id = $3
+           AND (status = 'pending' OR created_at > now() - $4::interval)
+         LIMIT 1`,
+        [req.userId, auto_source_type, auto_source_id, cooldown]
+      );
+      if (recent.length > 0) return res.status(200).json({ deduped: true, id: recent[0].id });
+    }
     const { rows } = await pool.query(
       `INSERT INTO reminders (title, note, remind_at, recurrence, user_id, auto_source_type, auto_source_id)
        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,

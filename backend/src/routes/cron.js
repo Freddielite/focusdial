@@ -263,6 +263,74 @@ async function checkStreakAtRisk(userId, tz, settings) {
   return true;
 }
 
+// "Time to refocus": nudges when nothing has been logged for
+// idle_nudge_minutes inside the person's active hours (local time). An
+// idle stretch starts at whichever is later - the end of their last
+// session, or the start of today's active window - so the first nudge of
+// a day comes idle_nudge_minutes after the window opens if nothing has
+// been logged yet. last_idle_nudge_at limits it to one nudge per stretch:
+// logging a session (or one still running) resets it. Skipped on the
+// configured rest day, and for accounts with no sessions in the last two
+// weeks, so a dormant account isn't nagged daily.
+async function checkIdleNudge(userId, tz, settings, now = new Date()) {
+  const nowLocal = shiftToLocal(now, tz);
+  const hour = localHour(nowLocal);
+  const start = settings.active_hours_start ?? 9;
+  const end = settings.active_hours_end ?? 21;
+  if (hour < start || hour >= end) return false;
+  if (settings.rest_day_of_week !== null && settings.rest_day_of_week !== undefined && nowLocal.getUTCDay() === settings.rest_day_of_week) {
+    return false;
+  }
+
+  const { rows: running } = await pool.query(`SELECT 1 FROM sessions WHERE user_id = $1 AND ended_at IS NULL LIMIT 1`, [userId]);
+  if (running.length > 0) return false;
+
+  const { rows: recent } = await pool.query(
+    `SELECT started_at, ended_at FROM sessions
+     WHERE user_id = $1 AND ended_at IS NOT NULL AND ended_at > now() - interval '14 days'
+     ORDER BY ended_at DESC`,
+    [userId]
+  );
+  if (recent.length === 0) return false;
+
+  const minutesIntoWindow = (hour - start) * 60 + nowLocal.getUTCMinutes();
+  const windowStart = new Date(now.getTime() - minutesIntoWindow * 60000);
+  const lastEnded = new Date(recent[0].ended_at);
+  const idleSince = lastEnded > windowStart ? lastEnded : windowStart;
+  const idleMinutes = (now.getTime() - idleSince.getTime()) / 60000;
+  const threshold = settings.idle_nudge_minutes ?? 180;
+  if (idleMinutes < threshold) return false;
+  if (settings.last_idle_nudge_at && new Date(settings.last_idle_nudge_at) >= idleSince) return false;
+
+  const todayKey = localDateISO(nowLocal);
+  const todaySeconds = recent
+    .filter((s) => localDateISO(shiftToLocal(new Date(s.started_at), tz)) === todayKey)
+    .reduce((sum, s) => sum + (new Date(s.ended_at) - new Date(s.started_at)) / 1000, 0);
+
+  const hoursIdle = Math.floor(idleMinutes / 60);
+  const idleText = hoursIdle >= 1 ? `${hoursIdle}h` : `${Math.round(idleMinutes)}m`;
+  const body =
+    todaySeconds > 0
+      ? `It's been ${idleText} since your last session. You're at ${formatDurationShort(todaySeconds)} today - one more block?`
+      : "Nothing logged yet today. Even a 25-minute session keeps the day moving.";
+
+  await sendPushToUser(userId, {
+    title: "Time to refocus",
+    body: greet(settings.display_name, body),
+    tag: "idle-nudge",
+    url: "/?tab=today",
+  });
+  await pool.query(`UPDATE settings SET last_idle_nudge_at = $1, updated_at = now() WHERE user_id = $2`, [now, userId]);
+  return true;
+}
+
+function formatDurationShort(totalSeconds) {
+  const h = Math.floor(totalSeconds / 3600);
+  const m = Math.floor((totalSeconds % 3600) / 60);
+  if (h === 0) return `${m}m`;
+  return m === 0 ? `${h}h` : `${h}h ${m}m`;
+}
+
 // Catches a session that's still running well past any reasonable
 // length - almost always means it was forgotten, not that someone's
 // genuinely been heads-down for 4+ hours straight. Left running, it
@@ -650,6 +718,9 @@ async function runTick(res) {
         const runawayNudged = settings.automation_runaway_timer
           ? await checkRunawayTimer(userId, settings.display_name)
           : false;
+        const idleNudged = settings.automation_idle_nudge
+          ? await checkIdleNudge(userId, tz, settings)
+          : false;
         const digestSent = settings.automation_weekly_digest
           ? await checkWeeklyDigest(userId, tz, settings)
           : false;
@@ -666,6 +737,7 @@ async function runTick(res) {
           paceChanges,
           streakNudged,
           runawayNudged,
+          idleNudged,
           digestSent,
           googleSync,
           qualityModelRetrained,

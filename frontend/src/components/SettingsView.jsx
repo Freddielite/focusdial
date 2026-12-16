@@ -153,6 +153,15 @@ const AUTOMATION_ROWS = [
   { key: "automation_category_nudge", title: "Category neglect nudge", desc: "Let me know when a category's gone quiet compared to its usual share of my time." },
 ];
 
+const IDLE_NUDGE_OPTIONS = [
+  { value: 60, label: "1 hour" },
+  { value: 90, label: "1½ hours" },
+  { value: 120, label: "2 hours" },
+  { value: 180, label: "3 hours" },
+  { value: 240, label: "4 hours" },
+  { value: 360, label: "6 hours" },
+];
+
 const EVENT_ROWS = [
   { key: "notify_session_completed", title: "Session completed", desc: "Confirm when a focus session is logged." },
   { key: "notify_deadline_completed", title: "Deadline completed", desc: "Celebrate when a deadline reaches 100%." },
@@ -526,6 +535,7 @@ function AccountName({ user, onUserUpdated }) {
 export default function SettingsView({
   settings,
   onUpdateSetting,
+  onUpdateSettings,
   theme,
   onThemeChange,
   tags,
@@ -688,6 +698,71 @@ export default function SettingsView({
             )}
           </Fragment>
         ))}
+        <div className="fd-set-card__subhead">Time to refocus</div>
+        {/* Not muted by the push switch: while the app is open this
+            nudge shows in-app regardless; push only carries it when the
+            app is closed. */}
+        <Row
+          title="Nudge me when I drift"
+          desc="If nothing's logged for a while during your active hours, get a nudge to start a session."
+        >
+          <Toggle
+            checked={settings?.automation_idle_nudge !== false}
+            onChange={(v) => onUpdateSetting("automation_idle_nudge", v)}
+            label="Nudge me when I drift"
+          />
+        </Row>
+        {settings?.automation_idle_nudge !== false && (
+          <>
+            <Row title="After" desc="How long without a session before the nudge.">
+              <Dropdown
+                className="fd-select fd-select--inline"
+                value={String(settings?.idle_nudge_minutes ?? 180)}
+                onChange={(e) => onUpdateSetting("idle_nudge_minutes", Number(e.target.value))}
+              >
+                {IDLE_NUDGE_OPTIONS.map((o) => (
+                  <option key={o.value} value={String(o.value)}>
+                    {o.label}
+                  </option>
+                ))}
+              </Dropdown>
+            </Row>
+            <Row title="Active hours" desc="Nudges only go out between these times, in your local time.">
+              <div className="fd-digest-timing">
+                <Dropdown
+                  className="fd-select fd-select--inline"
+                  value={String(settings?.active_hours_start ?? 9)}
+                  onChange={(e) => {
+                    const start = Number(e.target.value);
+                    const end = Math.max(start + 1, settings?.active_hours_end ?? 21);
+                    onUpdateSettings({ active_hours_start: start, active_hours_end: Math.min(24, end) });
+                  }}
+                >
+                  {Array.from({ length: 23 }, (_, h) => (
+                    <option key={h} value={String(h)}>
+                      {formatHour(h)}
+                    </option>
+                  ))}
+                </Dropdown>
+                <Dropdown
+                  className="fd-select fd-select--inline"
+                  value={String(settings?.active_hours_end ?? 21)}
+                  onChange={(e) => {
+                    const end = Number(e.target.value);
+                    const start = Math.min(end - 1, settings?.active_hours_start ?? 9);
+                    onUpdateSettings({ active_hours_start: Math.max(0, start), active_hours_end: end });
+                  }}
+                >
+                  {Array.from({ length: 24 }, (_, i) => i + 1).map((h) => (
+                    <option key={h} value={String(h)}>
+                      {h === 24 ? "Midnight" : formatHour(h)}
+                    </option>
+                  ))}
+                </Dropdown>
+              </div>
+            </Row>
+          </>
+        )}
         <div className="fd-set-card__subhead">In-app events</div>
         {EVENT_ROWS.map((r) => (
           <Row key={r.key} title={r.title} desc={r.desc}>

@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from "react";
 // extra request waking the free-tier backend on every load.
 const STORAGE_KEY = "fd-notifications";
 const MAX_ENTRIES = 30;
+const GROUP_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 function load() {
   try {
@@ -37,13 +38,27 @@ export function useNotifications() {
     save(items);
   }, [items]);
 
-  const push = useCallback(({ title, body, tone = "default" }) => {
+  // The same notice arriving again (a reminder re-alerting, the same
+  // budget warning on another day) bumps the existing entry - moved to
+  // the top, unread, with a count - instead of stacking duplicates.
+  // `tab` is where tapping the entry should take you.
+  const push = useCallback(({ title, body, tone = "default", tab = null }) => {
     setItems((prev) => {
+      const text = body || "";
+      const match = prev.find(
+        (n) => n.title === title && n.body === text && Date.now() - n.createdAt < GROUP_WINDOW_MS
+      );
+      if (match) {
+        const bumped = { ...match, createdAt: Date.now(), read: false, count: (match.count || 1) + 1, tab: tab ?? match.tab };
+        return [bumped, ...prev.filter((n) => n.id !== match.id)];
+      }
       const entry = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         title,
-        body: body || "",
+        body: text,
         tone,
+        tab,
+        count: 1,
         createdAt: Date.now(),
         read: false,
       };

@@ -17,6 +17,7 @@ const BOOLEAN_FIELDS = [
   "automation_google_sync",
   "automation_category_nudge",
   "automation_risk_reminders",
+  "automation_idle_nudge",
   "notify_session_completed",
   "notify_deadline_completed",
   "notify_budget_reached",
@@ -137,6 +138,29 @@ settingsRouter.put("/settings", async (req, res) => {
     }
     updates.push(`weekly_digest_hour = $${i++}`);
     values.push(v);
+  }
+
+  if ("idle_nudge_minutes" in req.body) {
+    const v = req.body.idle_nudge_minutes;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 30 || v > 720) {
+      return res.status(400).json({ error: "idle_nudge_minutes must be an integer between 30 and 720" });
+    }
+    updates.push(`idle_nudge_minutes = $${i++}`);
+    values.push(v);
+  }
+
+  // Active hours are sent as a pair so the start < end rule can be
+  // checked here (and by the table's CHECK constraint) in one place.
+  if ("active_hours_start" in req.body || "active_hours_end" in req.body) {
+    const start = req.body.active_hours_start;
+    const end = req.body.active_hours_end;
+    const okStart = Number.isInteger(start) && start >= 0 && start <= 23;
+    const okEnd = Number.isInteger(end) && end >= 1 && end <= 24;
+    if (!okStart || !okEnd || start >= end) {
+      return res.status(400).json({ error: "active_hours_start (0-23) and active_hours_end (1-24) are required together, with start before end" });
+    }
+    updates.push(`active_hours_start = $${i++}`, `active_hours_end = $${i++}`);
+    values.push(start, end);
   }
 
   for (const field of BOOLEAN_FIELDS) {

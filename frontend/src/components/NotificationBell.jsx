@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import FocusMark from "./FocusMark.jsx";
 
 function BellIcon() {
   return (
@@ -18,7 +17,12 @@ function ToneIcon({ tone }) {
   if (tone === "success") return <svg {...common}><path d="M20 6 9 17l-5-5" /></svg>;
   if (tone === "warn") return <svg {...common}><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>;
   if (tone === "danger") return <svg {...common}><circle cx="12" cy="12" r="10" /><path d="m15 9-6 6" /><path d="m9 9 6 6" /></svg>;
-  return <FocusMark size={16} strokeWidth={2.1} />;
+  return (
+    <svg {...common}>
+      <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+      <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+    </svg>
+  );
 }
 
 function timeAgo(ts) {
@@ -37,7 +41,7 @@ const PANEL_WIDTH = 340;
 const VIEWPORT_MARGIN = 12; // min gap kept between the panel and either screen edge
 const GAP_BELOW_BELL = 10;
 
-export default function NotificationBell({ notifications }) {
+export default function NotificationBell({ notifications, onNavigate }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState(null); // { top, left, width, originX } in viewport px, or null until measured
   const wrapRef = useRef(null);
@@ -145,13 +149,24 @@ export default function NotificationBell({ notifications }) {
                     key={n.id}
                     type="button"
                     className={`fd-bell-item ${n.read ? "" : "fd-bell-item--unread"}`}
-                    onClick={() => markRead(n.id)}
+                    onClick={() => {
+                      markRead(n.id);
+                      // Entries that point somewhere (a reminder, a
+                      // deadline, the timer) open that screen.
+                      if (n.tab && onNavigate) {
+                        setOpen(false);
+                        onNavigate(n.tab);
+                      }
+                    }}
                   >
                     <span className={`fd-bell-item__icon fd-bell-item__icon--${n.tone}`}>
                       <ToneIcon tone={n.tone} />
                     </span>
                     <span className="fd-bell-item__body">
-                      <span className="fd-bell-item__title">{n.title}</span>
+                      <span className="fd-bell-item__title">
+                        {n.title}
+                        {n.count > 1 && <span className="fd-bell-item__count">×{n.count}</span>}
+                      </span>
                       {n.body && <span className="fd-bell-item__text">{n.body}</span>}
                       <span className="fd-bell-item__time">{timeAgo(n.createdAt)}</span>
                     </span>

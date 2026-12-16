@@ -124,6 +124,23 @@ export default function AuthGate({ onAuthenticated, initialMode = "login" }) {
           <FocusMark />
           <span>FocusDial</span>
         </div>
+        {(mode === "login" || mode === "register") && (
+          <h1 className="fd-display fd-auth-title">
+            {mode === "register" ? (
+              <>
+                Start your
+                <br />
+                <em>focus log.</em>
+              </>
+            ) : (
+              <>
+                Welcome
+                <br />
+                <em>back.</em>
+              </>
+            )}
+          </h1>
+        )}
 
         {showTabs && (
         <div className="fd-auth-tabs">

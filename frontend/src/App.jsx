@@ -33,6 +33,7 @@ import {
   setSlowRequestHandler,
   getTodayBusyBlocks,
   createReminder,
+  getRunningSession,
 } from "./api.js";
 import { computeSummary, computeMonthlyReview, computeBudgetProgress, computeDeadlineProgress, computeInsightOfTheDay, computeRiskDigest, computeWeeklyReview, computeDeadlineTrackRecord, computeGoalProjection, computeOpenSlots, computeAutomationTriggers, buildTagVocabulary } from "./analytics.js";
 import { computePriorityRanking, computeUnscheduledSuggestion } from "./priorityEngine.js";
@@ -54,6 +55,10 @@ const DEFAULT_SETTINGS = {
   // this whole object rather than a live server value in that case.
   automation_category_nudge: true,
   automation_risk_reminders: true,
+  automation_idle_nudge: true,
+  idle_nudge_minutes: 180,
+  active_hours_start: 9,
+  active_hours_end: 21,
   notify_session_completed: true,
   notify_deadline_completed: true,
   notify_budget_reached: true,
@@ -66,6 +71,7 @@ const DEFAULT_SETTINGS = {
 };
 
 const WORSENING_PACE = new Set(["tight", "behind", "overdue"]);
+const IDLE_NUDGE_KEY = "fd-idle-nudged-for";
 const PACE_COPY = {
   tight: "Pace is getting tight, a bit more each day keeps this on track.",
   behind: "You've fallen behind pace on this deadline.",
@@ -405,6 +411,18 @@ export default function App({ user, onLogout, onUserUpdated }) {
     }
   }
 
+  // Several settings that must change together (the active-hours pair).
+  async function updateSettingsBatch(patch) {
+    const prev = settings;
+    setSettings((s) => ({ ...s, ...patch }));
+    try {
+      await updateSettings(patch);
+    } catch (err) {
+      setSettings(prev);
+      toast({ title: "Couldn't save that setting", body: err.message, tone: "danger" });
+    }
+  }
+
   // `history` plus the running session's live elapsed time, if one is
   // active - clamped so the very first tick after starting a timer
   // (before nowTick has caught up) can't produce a negative duration.
@@ -646,12 +664,12 @@ export default function App({ user, onLogout, onUserUpdated }) {
 
       if (d.status === "done" && prev !== "done") {
         if (settings.notify_deadline_completed) {
-          notify({ title: "Deadline complete", body: `“${d.title}” is done.`, tone: "success" });
+          notify({ title: "Deadline complete", body: `“${d.title}” is done.`, tone: "success", tab: "deadlines" });
           maybePushEvent("deadline_completed", "Deadline complete", `“${d.title}” is done.`);
         }
       } else if (WORSENING_PACE.has(d.status) && !WORSENING_PACE.has(prev)) {
         if (settings.automation_deadline_pace) {
-          notify({ title: `Pace change: ${d.title}`, body: PACE_COPY[d.status], tone: "warn" });
+          notify({ title: `Pace change: ${d.title}`, body: PACE_COPY[d.status], tone: "warn", tab: "deadlines" });
         }
       }
       paceStatusRef.current.set(d.id, d.status);
@@ -667,7 +685,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
       if (b.pct >= 1 && !wasMet) {
         budgetMetRef.current.add(b.id);
         if (settings.notify_budget_reached) {
-          notify({ title: "Budget goal reached", body: `“${b.name}” hit its weekly target.`, tone: "success" });
+          notify({ title: "Budget goal reached", body: `“${b.name}” hit its weekly target.`, tone: "success", tab: "plan" });
           maybePushEvent("budget_reached", "Budget goal reached", `“${b.name}” hit its weekly target.`);
         }
       } else if (b.pct < 1 && wasMet) {
@@ -692,7 +710,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
       if (info.neglected && !wasNeglected) {
         neglectedTagsRef.current.add(info.tagId);
         if (settings.automation_category_nudge) {
-          notify({ title: "Category neglected", body: `You've neglected ${info.tagName} lately.`, tone: "warn" });
+          notify({ title: "Category neglected", body: `You've neglected ${info.tagName} lately.`, tone: "warn", tab: "insights" });
         }
       } else if (!info.neglected && wasNeglected) {
         // Recovered since - allow the notice to fire again if it slips
@@ -733,7 +751,11 @@ export default function App({ user, onLogout, onUserUpdated }) {
       if (autoReminderFiredRef.current.has(key)) continue;
       autoReminderFiredRef.current.add(key);
       createReminder(t)
-        .then(() => {
+        .then((created) => {
+          // The server answers { deduped: true } when this warning was
+          // already raised recently (see routes/reminders.js). Keep the
+          // key set so this session doesn't ask again every second.
+          if (created?.deduped) return "deduped";
           // Clears the guard once `reminders` reflects the new row -
           // from here on, computeAutomationTriggers' own check against
           // real reminder state is what prevents a duplicate, so this
@@ -743,7 +765,9 @@ export default function App({ user, onLogout, onUserUpdated }) {
           // created for the rest of this session even though it should be.
           return refreshReminders();
         })
-        .then(() => autoReminderFiredRef.current.delete(key))
+        .then((outcome) => {
+          if (outcome !== "deduped") autoReminderFiredRef.current.delete(key);
+        })
         .catch(() => {
           // Also clears on failure - let a future re-evaluation retry
           // rather than getting permanently stuck on one failed attempt
@@ -834,6 +858,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
         title: `${toFire.length} items need attention`,
         body: `${names} and ${toFire.length - 2} more`,
         tone: "warn",
+        tab: toFire[0].tab,
         actionLabel: "View",
         onAction: () => setActiveTab(toFire[0].tab),
       };
@@ -847,6 +872,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
         title: item.title,
         body: item.body,
         tone: item.tone,
+        tab: item.tab,
         actionLabel: "View",
         onAction: () => setActiveTab(item.tab),
       };
@@ -864,6 +890,83 @@ export default function App({ user, onLogout, onUserUpdated }) {
     settings.automation_deadline_pace,
   ]);
 
+  // "Time to refocus" while the app is open - the in-app twin of the
+  // cron job's checkIdleNudge (routes/cron.js), same rules: inside active
+  // hours, nothing running, idle for idle_nudge_minutes since the later
+  // of the last session's end and the start of today's window, once per
+  // idle stretch. The stretch key lives in localStorage so a reload
+  // doesn't repeat it.
+  useEffect(() => {
+    if (!loaded || !settings.automation_idle_nudge || runningSession) return;
+    const now = new Date(nowTick);
+    const start = settings.active_hours_start ?? 9;
+    const end = settings.active_hours_end ?? 21;
+    if (now.getHours() < start || now.getHours() >= end) return;
+    if (settings.rest_day_of_week != null && now.getDay() === settings.rest_day_of_week) return;
+    let lastEnded = 0;
+    for (const s of history) {
+      const t = new Date(s.ended_at).getTime();
+      if (t > lastEnded) lastEnded = t;
+    }
+    if (lastEnded < nowTick - 14 * 24 * 60 * 60 * 1000) return;
+    const windowStart = new Date(now);
+    windowStart.setHours(start, 0, 0, 0);
+    const idleSince = Math.max(lastEnded, windowStart.getTime());
+    const idleMinutes = (nowTick - idleSince) / 60000;
+    if (idleMinutes < (settings.idle_nudge_minutes ?? 180)) return;
+    const stretchKey = String(idleSince);
+    try {
+      if (localStorage.getItem(IDLE_NUDGE_KEY) === stretchKey) return;
+    } catch {
+      // Storage unavailable: still nudge, just without reload-dedupe.
+    }
+    const idleText = idleMinutes >= 60 ? `${Math.floor(idleMinutes / 60)}h` : `${Math.round(idleMinutes)}m`;
+    // `runningSession` is only known once TimerPanel has checked (and
+    // only while Today is mounted), so confirm with the server that
+    // nothing is running - otherwise opening the app mid-session, or on
+    // another tab, could nudge someone who's already focusing.
+    let cancelled = false;
+    getRunningSession()
+      .then((running) => {
+        if (cancelled || running) return;
+        try {
+          localStorage.setItem(IDLE_NUDGE_KEY, stretchKey);
+        } catch {
+          // see above
+        }
+        notifyIdle(idleText);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    loaded,
+    nowTick,
+    runningSession,
+    history,
+    settings.automation_idle_nudge,
+    settings.idle_nudge_minutes,
+    settings.active_hours_start,
+    settings.active_hours_end,
+    settings.rest_day_of_week,
+  ]);
+
+  function notifyIdle(idleText) {
+    notify({
+      title: "Time to refocus",
+      body:
+        summary.todaySeconds > 0
+          ? `It's been ${idleText} since your last session. You're at ${formatDuration(summary.todaySeconds)} today. One more block?`
+          : "Nothing logged yet today. Even a 25-minute session keeps the day moving.",
+      tone: "default",
+      tab: "today",
+      actionLabel: "Start",
+      onAction: () => setActiveTab("today"),
+    });
+  }
+
   // Streak flipping into "at risk".
   useEffect(() => {
     if (!initRef.current) return;
@@ -872,6 +975,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
         title: "Streak at risk",
         body: `Log a session before midnight to keep your ${summary.streakDays}-day streak.`,
         tone: "warn",
+        tab: "today",
       });
     }
     prevStreakRef.current = streakAtRisk;
@@ -882,7 +986,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
     if (completed?.started_at && completed?.ended_at && settings.notify_session_completed) {
       const secs = (new Date(completed.ended_at) - new Date(completed.started_at)) / 1000;
       const body = `${formatDuration(secs)} logged.`;
-      notify({ title: "Session complete", body, tone: "success" });
+      notify({ title: "Session complete", body, tone: "success", tab: "today" });
       maybePushEvent("session_completed", "Session complete", body);
     }
     loadAll();
@@ -927,7 +1031,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
                 FocusDial
               </div>
               <div className="fd-header__actions">
-                <NotificationBell notifications={notifications} />
+                <NotificationBell notifications={notifications} onNavigate={setActiveTab} />
                 <button
                   type="button"
                   className="fd-avatar"
@@ -1068,6 +1172,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
                     key="settings"
                     settings={settings}
                     onUpdateSetting={updateSetting}
+                    onUpdateSettings={updateSettingsBatch}
                     theme={theme}
                     onThemeChange={setTheme}
                     tags={tags}

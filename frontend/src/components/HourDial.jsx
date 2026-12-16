@@ -7,8 +7,8 @@ import { formatDuration, formatHour } from "../format.js";
 
 const VIEW = 320;
 const C = VIEW / 2;
-const INNER_R = 62;
-const MAX_LEN = 78;
+const INNER_R = 50;
+const MAX_LEN = 56;
 
 function angleFor(hour) {
   return ((hour / 24) * 360 - 90) * (Math.PI / 180);
@@ -44,7 +44,7 @@ export default function HourDial({ hourly, bestHour }) {
               />
             );
           }
-          const len = 14 + (h.seconds / maxSeconds) * MAX_LEN;
+          const len = 10 + (h.seconds / maxSeconds) * MAX_LEN;
           const r1 = INNER_R + 8;
           const r2 = r1 + len;
           return (
@@ -64,7 +64,7 @@ export default function HourDial({ hourly, bestHour }) {
         })}
         {[0, 6, 12, 18].map((hour) => {
           const a = angleFor(hour);
-          const r = C - 14;
+          const r = C - 12;
           return (
             <text
               key={hour}

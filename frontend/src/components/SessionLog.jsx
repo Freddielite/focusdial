@@ -319,7 +319,6 @@ export default function SessionLog({ sessionsVersion, tags, tasks, onSessionDele
                 <div className="fd-check-card__body">
                   <span className="fd-check-card__title">{s.tag_name || "Untagged"}</span>
                   <span className="fd-check-card__meta">
-                    ★{" "}
                     {new Date(s.started_at).toLocaleString(undefined, {
                       month: "short",
                       day: "numeric",
