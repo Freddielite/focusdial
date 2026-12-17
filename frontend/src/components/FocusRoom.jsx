@@ -40,16 +40,17 @@ function StopGlyph() {
 
 // 60 ticks around a circle, clockwise from 12 o'clock. Every 15th tick is
 // longest and every 5th a little longer, like a watch bezel. Ticks up to
-// `progress` (0..1) are lit, and a dot rides the tick band itself at the
-// leading edge of the lit ticks, so it reads as the tip of the progress
-// (it used to sit on the thin inner ring, visibly detached from it).
+// `progress` (0..1) are lit. The newest lit tick is the "head": it's drawn
+// brighter, and a small dot orbits just outside the ring at that spot, so
+// the current position reads clearly without covering any tick.
 function TickDial({ progress }) {
   const p = Math.min(1, Math.max(0, progress));
   // Every tick at or behind the current position is lit, so the dot
   // always sits right at the end of the lit run, never ahead of a gap.
   const lit = p > 0 ? Math.min(TICKS, Math.floor(p * TICKS) + 1) : 0;
   const dotAngle = (p * 360 - 90) * (Math.PI / 180);
-  const DOT_R = OUTER_R - 13; // middle of the regular tick length
+  const DOT_R = OUTER_R + 13; // just outside the tick tips
+  const head = lit - 1;
   return (
     <svg className="fd-room__dial-svg" viewBox={`0 0 ${VIEW} ${VIEW}`} aria-hidden="true">
       <circle cx={C} cy={C} r={INNER_R} fill="none" className="fd-room__dial-ring" />
@@ -64,12 +65,14 @@ function TickDial({ progress }) {
             y1={C + r1 * Math.sin(a)}
             x2={C + OUTER_R * Math.cos(a)}
             y2={C + OUTER_R * Math.sin(a)}
-            className={i < lit ? "fd-room__tick fd-room__tick--lit" : "fd-room__tick"}
+            className={
+              i === head ? "fd-room__tick fd-room__tick--lit fd-room__tick--head" : i < lit ? "fd-room__tick fd-room__tick--lit" : "fd-room__tick"
+            }
           />
         );
       })}
       {progress > 0 && (
-        <circle cx={C + DOT_R * Math.cos(dotAngle)} cy={C + DOT_R * Math.sin(dotAngle)} r="11" className="fd-room__dial-dot" />
+        <circle cx={C + DOT_R * Math.cos(dotAngle)} cy={C + DOT_R * Math.sin(dotAngle)} r="6" className="fd-room__dial-dot" />
       )}
     </svg>
   );

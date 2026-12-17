@@ -6867,11 +6867,11 @@ body {
 
 .fd-room__dial-dot {
   fill: var(--orange-bright);
-  /* A ring of the room background around the dot separates it from the
-     ticks it sits on, like a knob riding a bezel. */
-  stroke: var(--room-bg);
-  stroke-width: 4;
-  paint-order: stroke;
+}
+
+/* The newest lit tick: brighter, so the dot outside points at it. */
+.fd-room__tick--head {
+  stroke: var(--orange-bright);
 }
 
 .fd-room__dial-center {
@@ -9903,4 +9903,32 @@ body::after {
   :root:not([data-theme]) {
     --grain-opacity: 0.09;
   }
+}
+
+/* ---------- Status bar headroom ----------
+   In the Android app (and any edge-to-edge display) the page is drawn
+   under the status bar. Every screen inside .fd-app starts below it, and
+   a fixed strip in the page colour sits behind the status bar so content
+   scrolling up doesn't run under the clock and icons. The focus room and
+   sheets already handle this themselves. Capacitor also injects
+   --safe-area-inset-top, used as a fallback for older WebViews where env()
+   reports 0. */
+:root {
+  --fd-safe-top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
+}
+
+.fd-app {
+  padding-top: var(--fd-safe-top);
+}
+
+.fd-app::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--fd-safe-top);
+  background: var(--page);
+  z-index: 50;
+  pointer-events: none;
 }
