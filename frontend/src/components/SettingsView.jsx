@@ -6,7 +6,7 @@ import TagManager from "./TagManager.jsx";
 import BudgetManager from "./BudgetManager.jsx";
 import ThemeToggle from "./ThemeToggle.jsx";
 import Dropdown from "./Dropdown.jsx";
-import { resetData, sessionsExportUrl, getGoogleAuthStatus, googleAuthStartUrl, disconnectGoogleAccount, updateProfile, accountExportUrl } from "../api.js";
+import { resetData, sessionsExportUrl, getGoogleAuthStatus, googleAuthStartUrl, disconnectGoogleAccount, updateProfile, accountExportUrl, getHabitPeaks } from "../api.js";
 import { isPushSupported, getPushStatus, enablePush, disablePush } from "../push.js";
 import { useDeviceName } from "../hooks/useDeviceName.js";
 import { useToast } from "./Toast.jsx";
@@ -631,7 +631,40 @@ function SettingsGroup({ title, summary, open, onToggle, children }) {
 }
 
 const AUTOMATION_BY_KEY = Object.fromEntries(AUTOMATION_ROWS.map((r) => [r.key, r]));
-const NOTIFICATION_KEYS = [...AUTOMATION_ROWS.map((r) => r.key), "automation_idle_nudge", ...EVENT_ROWS.map((r) => r.key)];
+const NOTIFICATION_KEYS = [...AUTOMATION_ROWS.map((r) => r.key), "automation_idle_nudge", "automation_habit_nudge", ...EVENT_ROWS.map((r) => r.key)];
+
+// Read-only view of what the "your usual times" nudges have learned, so
+// the feature isn't a black box and "why didn't it nudge me?" has an
+// answer. Re-fetches when the selected tag changes.
+function HabitPeaks({ tagId }) {
+  const [data, setData] = useState(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    setData(null);
+    setFailed(false);
+    getHabitPeaks(tagId)
+      .then((d) => !cancelled && setData(d))
+      .catch(() => !cancelled && setFailed(true));
+    return () => {
+      cancelled = true;
+    };
+  }, [tagId]);
+
+  let text;
+  if (failed) text = "Couldn't load what it has learned. Try again in a moment.";
+  else if (!data) text = "Checking your history…";
+  else if (data.days.length === 0) {
+    text = `Still learning. It needs the same hour on ${data.minHits} separate days of the last ${data.lookbackWeeks} weeks before it picks a usual time.`;
+  } else {
+    text = data.days.map((d) => `${WEEKDAY_NAMES[d.weekday].slice(0, 3)} ${d.hours.map((h) => formatHour(h.hour)).join(" & ")}`).join(" · ");
+  }
+  return (
+    <div className="fd-set-card__notice" aria-live="polite">
+      <strong>Learned so far:</strong> {text}
+    </div>
+  );
+}
 
 function onCount(settings, keys) {
   return keys.filter((k) => settings?.[k] !== false).length;
@@ -740,6 +773,12 @@ export default function SettingsView({
       : `After ${IDLE_NUDGE_OPTIONS.find((o) => o.value === (settings?.idle_nudge_minutes ?? 180))?.label || `${settings?.idle_nudge_minutes} min`}, ${formatHour(settings?.active_hours_start ?? 9)}–${
           (settings?.active_hours_end ?? 21) === 24 ? "midnight" : formatHour(settings?.active_hours_end ?? 21)
         }`;
+  const habitSummary =
+    settings?.automation_habit_nudge === false
+      ? "Off"
+      : settings?.habit_nudge_tag_id
+        ? `Learns from ${tags.find((t) => t.id === settings.habit_nudge_tag_id)?.name || "one tag"}`
+        : "Learns from all sessions";
   const reminderKeys = ["automation_reminders", "automation_deadline_pace", "automation_risk_reminders"];
   const habitKeys = ["automation_streak", "automation_category_nudge", "automation_runaway_timer"];
   const eventKeys = EVENT_ROWS.map((r) => r.key);
@@ -847,6 +886,38 @@ export default function SettingsView({
               Push is off, so alerts that arrive while the app is closed are paused. In-app alerts aren&rsquo;t affected.
             </div>
           )}
+
+          <SettingsGroup title="Your usual times" summary={habitSummary} open={isOpen("n-habit")} onToggle={() => toggle("n-habit")}>
+            <Row
+              title="Remind me at my usual times"
+              desc="Learns when you normally start working and nudges you then, with a catch-up if nothing got logged afterwards."
+            >
+              <Toggle
+                checked={settings?.automation_habit_nudge !== false}
+                onChange={(v) => onUpdateSetting("automation_habit_nudge", v)}
+                label="Remind me at my usual times"
+              />
+            </Row>
+            {settings?.automation_habit_nudge !== false && (
+              <>
+                <Row title="Learn from" desc="Count only sessions with this tag, e.g. your dev tag.">
+                  <Dropdown
+                    className="fd-select fd-select--inline"
+                    value={settings?.habit_nudge_tag_id || ""}
+                    onChange={(e) => onUpdateSetting("habit_nudge_tag_id", e.target.value || null)}
+                  >
+                    <option value="">All sessions</option>
+                    {tags.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </Dropdown>
+                </Row>
+                <HabitPeaks tagId={settings?.habit_nudge_tag_id || null} />
+              </>
+            )}
+          </SettingsGroup>
 
           <SettingsGroup title="Time to refocus" summary={refocusSummary} open={isOpen("n-refocus")} onToggle={() => toggle("n-refocus")}>
             {/* Not muted by the push switch: in the app this nudge shows

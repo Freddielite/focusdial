@@ -16,6 +16,22 @@ function PlusIcon() {
   );
 }
 
+// A "Forgot to log?" notification links here with ?log=1&logStart=<ISO>:
+// start from the person's usual start time instead of 30 minutes ago.
+// Ignored when it's missing, malformed, in the future, or over a day old.
+function initialStartValue() {
+  try {
+    const raw = new URLSearchParams(window.location.search).get("logStart");
+    const d = raw ? new Date(raw) : null;
+    if (d && !Number.isNaN(d.getTime()) && d.getTime() < Date.now() && Date.now() - d.getTime() < 24 * 60 * 60 * 1000) {
+      return toLocalInputValue(d);
+    }
+  } catch {
+    // Fall through to the default.
+  }
+  return toLocalInputValue(new Date(Date.now() - 30 * 60 * 1000));
+}
+
 const QUALITY_OPTIONS = [
   { value: "focused", label: "Focused" },
   { value: "neutral", label: "Neutral" },
@@ -32,7 +48,7 @@ export default function ManualEntryForm({ tags, tasks, onSessionCreated, onDataC
   const [tagId, setTagId] = useState("");
   const [taskId, setTaskId] = useState("");
   const [markTaskDone, setMarkTaskDone] = useState(true);
-  const [start, setStart] = useState(toLocalInputValue(new Date(Date.now() - 30 * 60 * 1000)));
+  const [start, setStart] = useState(initialStartValue);
   const [end, setEnd] = useState(toLocalInputValue(new Date()));
   const [note, setNote] = useState("");
   const [quality, setQuality] = useState(null);

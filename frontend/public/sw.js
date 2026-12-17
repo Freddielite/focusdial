@@ -139,7 +139,11 @@ self.addEventListener("notificationclick", (event) => {
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
         if (client.url.includes(self.location.origin) && "focus" in client) {
-          return client.focus();
+          // An open tab is normally just brought forward. The "Forgot to
+          // log?" nudge carries a deep link that has to be loaded to
+          // open the manual-entry form, so that one navigates the tab.
+          const wantsLogForm = targetUrl.includes("log=1");
+          return client.focus().then((focused) => (wantsLogForm && focused && "navigate" in focused ? focused.navigate(targetUrl).catch(() => focused) : focused));
         }
       }
       if (self.clients.openWindow) return self.clients.openWindow(targetUrl);

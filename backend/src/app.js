@@ -25,6 +25,7 @@ import { notifyRouter } from "./routes/notify.js";
 import { dataRouter } from "./routes/data.js";
 import { googleAuthRouter } from "./routes/googleAuth.js";
 import { qualityModelRouter } from "./routes/qualityModel.js";
+import { habitRouter } from "./routes/habit.js";
 
 export function allowedOrigins() {
   const raw = process.env.CORS_ORIGIN || "*";
@@ -156,6 +157,7 @@ export function createApp() {
     notifyRouter,
     dataRouter,
     qualityModelRouter,
+    habitRouter,
     googleAuthRouter,
   ]) {
     app.use("/api", router);

@@ -7,7 +7,7 @@ import TasksWidget from "./TasksWidget.jsx";
 import PriorityCard from "./PriorityCard.jsx";
 import SuggestionCard from "./SuggestionCard.jsx";
 import OpenSlotsCard from "./OpenSlotsCard.jsx";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 // Same hand-drawn feather-style icon convention as NotificationBell.jsx/
 // InsightCard.jsx (stroke=currentColor, no fill) rather than an icon
@@ -57,7 +57,18 @@ export default function TodayView({
   onSessionDeleted,
   onDataChanged,
 }) {
-  const [backfillOpen, setBackfillOpen] = useState(false);
+  // "Forgot to log?" notifications open the app at /?tab=today&log=1 -
+  // start with the manual-entry form open. The form reads logStart itself
+  // on its first render; both are removed from the address afterwards so a
+  // refresh doesn't reopen it.
+  const [backfillOpen, setBackfillOpen] = useState(() => new URLSearchParams(window.location.search).get("log") === "1");
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has("log") && !params.has("logStart")) return;
+    params.delete("log");
+    params.delete("logStart");
+    window.history.replaceState({}, "", `${window.location.pathname}${params.toString() ? `?${params}` : ""}`);
+  }, []);
   return (
     <div className="fd-view fd-view--today">
       <HeroCard

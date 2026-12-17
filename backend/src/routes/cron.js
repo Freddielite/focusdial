@@ -3,7 +3,9 @@ import { pool } from "../db.js";
 import { sendPushToUser } from "../lib/push.js";
 import { googleConfigured, getAuthedClient, getCalendarClient, fetchSyncTokenBaseline } from "../lib/google.js";
 import { trainQualityModel } from "../lib/qualityModel.js";
-import { shiftToLocal, localDateISO, localHour, localWeekKey, nextOccurrenceLocal } from "../lib/time.js";
+import { shiftToLocal, localToUtc, localDateISO, localHour, localWeekKey, nextOccurrenceLocal } from "../lib/time.js";
+import { computePeakHours } from "../lib/habitModel.js";
+import { fetchHabitHistory } from "../lib/habitData.js";
 import { safeEqual } from "../lib/crypto.js";
 import { log } from "../lib/log.js";
 
@@ -272,7 +274,7 @@ async function checkStreakAtRisk(userId, tz, settings) {
 // logging a session (or one still running) resets it. Skipped on the
 // configured rest day, and for accounts with no sessions in the last two
 // weeks, so a dormant account isn't nagged daily.
-async function checkIdleNudge(userId, tz, settings, now = new Date()) {
+export async function checkIdleNudge(userId, tz, settings, now = new Date()) {
   const nowLocal = shiftToLocal(now, tz);
   const hour = localHour(nowLocal);
   const start = settings.active_hours_start ?? 9;
@@ -284,6 +286,14 @@ async function checkIdleNudge(userId, tz, settings, now = new Date()) {
 
   const { rows: running } = await pool.query(`SELECT 1 FROM sessions WHERE user_id = $1 AND ended_at IS NULL LIMIT 1`, [userId]);
   if (running.length > 0) return false;
+
+  // A "your usual time" nudge just went out: don't stack a second,
+  // generic one on top of it.
+  const { rows: habitRecent } = await pool.query(`SELECT 1 FROM habit_nudges WHERE user_id = $1 AND sent_at > $2 LIMIT 1`, [
+    userId,
+    new Date(now.getTime() - HABIT_QUIET_MINUTES * 60000),
+  ]);
+  if (habitRecent.length > 0) return false;
 
   const { rows: recent } = await pool.query(
     `SELECT started_at, ended_at FROM sessions
@@ -321,6 +331,129 @@ async function checkIdleNudge(userId, tz, settings, now = new Date()) {
     url: "/?tab=today",
   });
   await pool.query(`UPDATE settings SET last_idle_nudge_at = $1, updated_at = now() WHERE user_id = $2`, [now, userId]);
+  return true;
+}
+
+// --- "Your usual times" ---------------------------------------------
+// Nudges at the hours this person normally starts working (learned from
+// their own session history - see lib/habitModel.js), because the
+// problem it solves is forgetting the app exists, not a lack of
+// willpower. Two kinds, both once per window:
+//   start    in the hour they usually start, if nothing is running or
+//            logged yet: "start the timer?"
+//   catchup  two hours later, if there's still nothing: "did you work?
+//            log it now" - opens the manual-entry form with the usual
+//            start time filled in.
+// Guard rails so it stays welcome: only inside active hours, never on the
+// rest day, at most HABIT_MAX_PER_DAY a day, nothing within 90 minutes
+// of the previous one, not for accounts with no session in 28 days, and
+// three delivered start-nudges in a row that were never answered (no
+// session within three hours of them) pause it for three days.
+const HABIT_MAX_PER_DAY = 2;
+const HABIT_CATCHUP_AFTER_HOURS = 2;
+const HABIT_QUIET_MINUTES = 90;
+const HABIT_DORMANT_DAYS = 28;
+const HABIT_BACKOFF_DAYS = 3;
+const WEEKDAY_PLURAL = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
+
+function hourLabel(hour) {
+  return `${hour % 12 || 12} ${hour >= 12 ? "PM" : "AM"}`;
+}
+
+export async function checkHabitNudge(userId, tz, settings, now = new Date()) {
+  const nowLocal = shiftToLocal(now, tz);
+  const hour = localHour(nowLocal);
+  const activeStart = settings.active_hours_start ?? 9;
+  const activeEnd = settings.active_hours_end ?? 21;
+  if (hour < activeStart || hour >= activeEnd) return false;
+  const weekday = nowLocal.getUTCDay();
+  if (settings.rest_day_of_week !== null && settings.rest_day_of_week !== undefined && weekday === settings.rest_day_of_week) {
+    return false;
+  }
+
+  const history = await fetchHabitHistory(userId, settings.habit_nudge_tag_id, now);
+  const peaks = computePeakHours(history, tz, now)[weekday];
+  if (peaks.length === 0) return false;
+
+  // A start nudge beats a catch-up when both are due in the same hour.
+  const startPeak = peaks.find((p) => p.hour === hour);
+  const catchupPeak = peaks.find((p) => p.hour + HABIT_CATCHUP_AFTER_HOURS === hour);
+  const due = startPeak ? { kind: "start", peakHour: startPeak.hour } : catchupPeak ? { kind: "catchup", peakHour: catchupPeak.hour } : null;
+  if (!due) return false;
+
+  const windowStart = localToUtc(
+    new Date(Date.UTC(nowLocal.getUTCFullYear(), nowLocal.getUTCMonth(), nowLocal.getUTCDate(), due.peakHour)),
+    tz
+  );
+
+  // Already working or already logged since the usual start -> nothing to
+  // remind about. No session at all lately -> a dormant account.
+  const { rows: activity } = await pool.query(
+    `SELECT
+       EXISTS (SELECT 1 FROM sessions WHERE user_id = $1 AND (ended_at IS NULL OR ended_at >= $2)) AS logged_since,
+       EXISTS (SELECT 1 FROM sessions WHERE user_id = $1 AND started_at >= $3) AS recent`,
+    [userId, windowStart, new Date(now.getTime() - HABIT_DORMANT_DAYS * 24 * 60 * 60 * 1000)]
+  );
+  if (activity[0].logged_since || !activity[0].recent) return false;
+
+  const todayKey = localDateISO(nowLocal);
+  const { rows: sent } = await pool.query(`SELECT sent_at, local_date FROM habit_nudges WHERE user_id = $1 AND sent_at >= $2`, [
+    userId,
+    new Date(now.getTime() - 24 * 60 * 60 * 1000),
+  ]);
+  if (sent.filter((r) => r.local_date === todayKey).length >= HABIT_MAX_PER_DAY) return false;
+  if (due.kind === "start" && sent.some((r) => now.getTime() - new Date(r.sent_at).getTime() < HABIT_QUIET_MINUTES * 60000)) return false;
+
+  const { rows: lastStarts } = await pool.query(
+    `SELECT n.sent_at,
+            EXISTS (SELECT 1 FROM sessions s
+                    WHERE s.user_id = n.user_id
+                      AND s.started_at BETWEEN n.sent_at - interval '30 minutes' AND n.sent_at + interval '3 hours') AS answered
+     FROM habit_nudges n
+     WHERE n.user_id = $1 AND n.kind = 'start' AND n.delivered_to > 0
+     ORDER BY n.sent_at DESC LIMIT 3`,
+    [userId]
+  );
+  if (
+    lastStarts.length === 3 &&
+    lastStarts.every((r) => !r.answered) &&
+    now.getTime() - new Date(lastStarts[0].sent_at).getTime() < HABIT_BACKOFF_DAYS * 24 * 60 * 60 * 1000
+  ) {
+    return false;
+  }
+
+  // Claim first, send second: the unique key means only one of two
+  // overlapping ticks gets to send this window's nudge.
+  const claim = await pool.query(
+    `INSERT INTO habit_nudges (user_id, kind, local_date, local_hour, sent_at) VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (user_id, kind, local_date, local_hour) DO NOTHING RETURNING id`,
+    [userId, due.kind, todayKey, due.peakHour, now]
+  );
+  if (claim.rowCount === 0) return false;
+
+  let tagName = null;
+  if (settings.habit_nudge_tag_id) {
+    const { rows } = await pool.query(`SELECT name FROM tags WHERE id = $1 AND user_id = $2`, [settings.habit_nudge_tag_id, userId]);
+    tagName = rows[0]?.name || null;
+  }
+  const when = hourLabel(due.peakHour);
+  const what = tagName ? `${tagName} session` : "session";
+  const payload =
+    due.kind === "start"
+      ? {
+          title: "Your usual focus time",
+          body: greet(settings.display_name, `You usually start a ${what} around ${when} on ${WEEKDAY_PLURAL[weekday]}. Start the timer?`),
+          tag: `habit-start-${todayKey}-${due.peakHour}`,
+          url: "/?tab=today",
+        }
+      : {
+          title: "Forgot to log?",
+          body: greet(settings.display_name, `Nothing's logged since your usual ${when} start. If you worked, add it now before you forget.`),
+          tag: `habit-catchup-${todayKey}-${due.peakHour}`,
+          url: `/?tab=today&log=1&logStart=${encodeURIComponent(windowStart.toISOString())}`,
+        };
+  const result = await sendPushToUser(userId, payload);
+  await pool.query(`UPDATE habit_nudges SET delivered_to = $2 WHERE id = $1`, [claim.rows[0].id, result.sent || 0]);
   return true;
 }
 
@@ -639,6 +772,7 @@ async function pruneExpired() {
   await pool.query(`DELETE FROM idempotency_keys WHERE created_at < now() - interval '24 hours'`);
   await pool.query(`DELETE FROM password_reset_tokens WHERE expires_at < now() - interval '1 day'`);
   await pool.query(`DELETE FROM audit_log WHERE created_at < now() - interval '365 days'`);
+  await pool.query(`DELETE FROM habit_nudges WHERE sent_at < now() - interval '90 days'`);
 }
 
 async function handleTick(req, res) {
@@ -718,6 +852,11 @@ async function runTick(res) {
         const runawayNudged = settings.automation_runaway_timer
           ? await checkRunawayTimer(userId, settings.display_name)
           : false;
+        // Runs before the generic idle nudge, which stays quiet for 90
+        // minutes after a "your usual time" nudge so they never stack.
+        const habitNudged = settings.automation_habit_nudge
+          ? await checkHabitNudge(userId, tz, settings)
+          : false;
         const idleNudged = settings.automation_idle_nudge
           ? await checkIdleNudge(userId, tz, settings)
           : false;
@@ -737,6 +876,7 @@ async function runTick(res) {
           paceChanges,
           streakNudged,
           runawayNudged,
+          habitNudged,
           idleNudged,
           digestSent,
           googleSync,

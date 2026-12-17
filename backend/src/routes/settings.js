@@ -18,6 +18,7 @@ const BOOLEAN_FIELDS = [
   "automation_category_nudge",
   "automation_risk_reminders",
   "automation_idle_nudge",
+  "automation_habit_nudge",
   "notify_session_completed",
   "notify_deadline_completed",
   "notify_budget_reached",
@@ -161,6 +162,15 @@ settingsRouter.put("/settings", async (req, res) => {
     }
     updates.push(`active_hours_start = $${i++}`, `active_hours_end = $${i++}`);
     values.push(start, end);
+  }
+
+  // Which tag the "your usual times" nudges learn from (null = all
+  // sessions). Format and ownership are checked by requireOwnedReferences
+  // before this handler runs, so a tag from another account never gets here.
+  if ("habit_nudge_tag_id" in req.body) {
+    const v = req.body.habit_nudge_tag_id;
+    updates.push(`habit_nudge_tag_id = $${i++}`);
+    values.push(v === undefined || v === null || v === "" ? null : v);
   }
 
   for (const field of BOOLEAN_FIELDS) {

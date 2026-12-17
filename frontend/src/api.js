@@ -308,6 +308,11 @@ export const getSettings = () => apiFetch("/settings");
 // without enough labeled sessions yet - see routes/qualityModel.js.
 // Not an error case the caller needs to handle specially.
 export const getQualityModel = () => apiFetch("/quality-model");
+// What the "your usual times" nudges have learned: { days: [{ weekday,
+// hours: [{ hour, hits }] }], lookbackWeeks, minHits }. Pass the tag the
+// screen is showing (or null for all sessions) so the answer matches the
+// dropdown even while a change is still being saved.
+export const getHabitPeaks = (tagId) => apiFetch(tagId ? `/habit/peaks?tag_id=${encodeURIComponent(tagId)}` : "/habit/peaks?all=1");
 export const updateSettings = (payload) =>
   apiFetch("/settings", { method: "PUT", body: JSON.stringify(payload) });
 

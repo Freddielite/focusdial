@@ -16,6 +16,7 @@ const REFERENCE_FIELDS = {
   tag_id: "tags",
   task_id: "tasks",
   budget_id: "budgets",
+  habit_nudge_tag_id: "tags",
 };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
