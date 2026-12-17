@@ -9932,3 +9932,173 @@ body::after {
   z-index: 50;
   pointer-events: none;
 }
+
+/* ---------- Calendar (DateTimeField CalendarGrid) ----------
+   Fills whatever it's in: the full-width sheet on phones, the anchored
+   popover on desktop. Day cells are round and scale with the width. */
+.fd-datefield__calendar {
+  width: 100%;
+  min-width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+@media (max-width: 480px) {
+  .fd-datefield__calendar {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+.fd-datefield__popover--sheet {
+  max-width: 420px;
+  padding: 20px 18px 18px;
+  border-radius: 32px;
+}
+
+.fd-cal__summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 4px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.fd-cal__eyebrow {
+  font: 600 11px/1 var(--font-body);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--parchment-dim);
+}
+
+.fd-cal__selected {
+  font-family: var(--font-serif);
+  font-size: 34px;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--parchment);
+}
+
+.fd-cal__selected--empty {
+  color: var(--parchment-dim);
+}
+
+.fd-datefield__cal-head {
+  margin: 0;
+  padding: 0 4px;
+}
+
+.fd-datefield__cal-title {
+  font: 700 17px/1 var(--font-body);
+  color: var(--parchment);
+}
+
+.fd-cal__year {
+  color: var(--parchment-dim);
+  font-weight: 500;
+}
+
+.fd-cal__navs {
+  display: flex;
+  gap: 8px;
+}
+
+.fd-datefield__nav {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  background: var(--walnut-raised);
+  color: var(--parchment);
+}
+
+.fd-datefield__weekdays {
+  margin: 0;
+  font: 600 12px/1 var(--font-body);
+  color: var(--parchment-dim);
+}
+
+.fd-cal__weekend {
+  opacity: 0.55;
+}
+
+.fd-cal__viewport {
+  position: relative;
+  overflow: hidden;
+  touch-action: pan-y;
+}
+
+.fd-datefield__grid {
+  gap: 4px;
+  cursor: grab;
+}
+
+.fd-datefield__day,
+.fd-cal__blank {
+  aspect-ratio: 1;
+  width: 100%;
+  max-width: 46px;
+  justify-self: center;
+}
+
+.fd-datefield__day {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  font: 500 15px/1 var(--font-body);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Today: a ring, so it's findable without looking selected. */
+.fd-datefield__day--today {
+  color: var(--orange-ink);
+  font-weight: 700;
+  box-shadow: inset 0 0 0 1.5px var(--orange);
+}
+
+.fd-datefield__day--selected {
+  background: var(--orange);
+  color: var(--on-accent);
+  font-weight: 700;
+  box-shadow: none;
+  animation: fd-check-pop 380ms var(--ease-bounce);
+}
+
+.fd-cal__quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.fd-cal__chip {
+  flex: 1 1 auto;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--walnut-raised);
+  color: var(--parchment);
+  font: 600 14px/1 var(--font-body);
+  transition: border-radius 480ms var(--ease-bounce), transform 520ms var(--ease-bounce), background 140ms ease-out,
+    color 140ms ease-out;
+}
+
+/* Selected quick pick morphs to a rounded square, like other chips. */
+.fd-cal__chip--on {
+  background: var(--orange-soft);
+  color: var(--orange-ink);
+  border-radius: 12px;
+}
+
+.fd-cal__chip:disabled {
+  opacity: 0.35;
+}
+
+/* The old standalone "Today" link is replaced by the quick picks. */
+.fd-datefield__today-btn {
+  display: none;
+}

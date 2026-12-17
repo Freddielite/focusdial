@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { spring } from "../motion.js";
+import { haptic, spring } from "../motion.js";
 import {
   formatDateValue,
   formatDateDisplay,
@@ -195,17 +195,32 @@ function PopoverPanel({ open, coords, panelRef, className, onClose, children }) 
   );
 }
 
-// Calendar grid for a single month. Pure display + click -- the caller
-// owns what "selecting a day" means (commit-and-close for DatePicker,
+// Calendar for a single month. Pure display + click -- the caller owns
+// what "selecting a day" means (commit-and-close for DatePicker,
 // stay-open for DateTimePicker's combined panel).
+//
+// Layout: the chosen date in large type at the top, the month with
+// prev/next, a full-width grid of round day cells (today ringed, the
+// selection filled with the accent), then quick picks. Months slide in
+// from the direction you moved, and the grid can be swiped sideways.
 //
 // `maxDate`, when passed, disables every day after it (cell renders
 // unclickable and dimmed) and disables navigating to a month that would
 // only contain such days -- otherwise "no future days" would still let
 // someone flip forward into an all-disabled month and stare at it.
+const LONG_WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+function addDays(date, n) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  d.setDate(d.getDate() + n);
+  return d;
+}
+
 function CalendarGrid({ selected, onSelect, maxDate = null }) {
   const today = new Date();
   const [viewDate, setViewDate] = useState(() => selected || today);
+  // Direction of the last month change, for the slide: 1 = forward.
+  const [dir, setDir] = useState(0);
 
   const year = viewDate.getFullYear();
   const month = viewDate.getMonth();
@@ -222,60 +237,146 @@ function CalendarGrid({ selected, onSelect, maxDate = null }) {
   const nextMonthDisabled = maxMonthStart ? viewMonthStart >= maxMonthStart : false;
 
   function goMonth(delta) {
+    if (delta > 0 && nextMonthDisabled) return;
+    haptic("tick");
+    setDir(delta);
     setViewDate(new Date(year, month + delta, 1));
   }
 
+  function pick(d) {
+    haptic("tick");
+    onSelect(d);
+  }
+
+  // Quick picks: looking back for past-only fields (session filters),
+  // looking ahead otherwise (deadlines, reminders).
+  const quick = maxDate
+    ? [
+        { label: "Today", date: addDays(today, 0) },
+        { label: "Yesterday", date: addDays(today, -1) },
+        { label: "A week ago", date: addDays(today, -7) },
+      ]
+    : [
+        { label: "Today", date: addDays(today, 0) },
+        { label: "Tomorrow", date: addDays(today, 1) },
+        { label: "Next week", date: addDays(today, 7) },
+      ];
+
+  const heading = selected
+    ? `${LONG_WEEKDAYS[selected.getDay()]}, ${selected.getDate()} ${MONTH_LABELS[selected.getMonth()]}`
+    : "Pick a date";
+
   return (
     <div className="fd-datefield__calendar">
-      <div className="fd-datefield__cal-head">
-        <button type="button" className="fd-datefield__nav" onClick={() => goMonth(-1)} aria-label="Previous month">
-          ‹
-        </button>
-        <span className="fd-datefield__cal-title">
-          {MONTH_LABELS[month]} {year}
-        </span>
-        <button
-          type="button"
-          className="fd-datefield__nav"
-          onClick={() => goMonth(1)}
-          disabled={nextMonthDisabled}
-          aria-label="Next month"
-        >
-          ›
-        </button>
+      <div className="fd-cal__summary">
+        <span className="fd-cal__eyebrow">{selected ? "Selected" : "Date"}</span>
+        <span className={`fd-cal__selected ${selected ? "" : "fd-cal__selected--empty"}`}>{heading}</span>
       </div>
+
+      <div className="fd-datefield__cal-head">
+        <span className="fd-datefield__cal-title">
+          {MONTH_LABELS[month]} <span className="fd-cal__year">{year}</span>
+        </span>
+        <div className="fd-cal__navs">
+          <button type="button" className="fd-datefield__nav" onClick={() => goMonth(-1)} aria-label="Previous month">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M15 6l-6 6 6 6" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="fd-datefield__nav"
+            onClick={() => goMonth(1)}
+            disabled={nextMonthDisabled}
+            aria-label="Next month"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M9 6l6 6-6 6" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
       <div className="fd-datefield__weekdays">
-        {WEEKDAY_LABELS.map((w) => (
-          <span key={w}>{w}</span>
+        {WEEKDAY_LABELS.map((w, i) => (
+          <span key={w} className={i === 0 || i === 6 ? "fd-cal__weekend" : ""}>
+            {w}
+          </span>
         ))}
       </div>
-      <div className="fd-datefield__grid">
-        {cells.map((d, i) => {
-          if (!d) return <span key={i} />;
-          const disabled = maxDate ? d > maxDate : false;
+
+      <div className="fd-cal__viewport">
+        <AnimatePresence initial={false} mode="popLayout" custom={dir}>
+          <motion.div
+            key={`${year}-${month}`}
+            className="fd-datefield__grid"
+            custom={dir}
+            variants={{
+              enter: (d) => ({ x: d > 0 ? 60 : d < 0 ? -60 : 0, opacity: 0 }),
+              center: { x: 0, opacity: 1 },
+              exit: (d) => ({ x: d > 0 ? -60 : d < 0 ? 60 : 0, opacity: 0 }),
+            }}
+            initial="enter"
+            animate="center"
+            exit="exit"
+            transition={spring.smooth}
+            // Swipe sideways to change month.
+            drag="x"
+            dragConstraints={{ left: 0, right: 0 }}
+            dragElastic={0.25}
+            dragDirectionLock
+            onDragEnd={(_, info) => {
+              if (info.offset.x < -50 || info.velocity.x < -400) goMonth(1);
+              else if (info.offset.x > 50 || info.velocity.x > 400) goMonth(-1);
+            }}
+          >
+            {cells.map((d, i) => {
+              if (!d) return <span key={i} className="fd-cal__blank" />;
+              const disabled = maxDate ? d > maxDate : false;
+              const isSelected = sameDay(d, selected);
+              return (
+                <button
+                  type="button"
+                  key={i}
+                  className={[
+                    "fd-datefield__day",
+                    sameDay(d, today) ? "fd-datefield__day--today" : "",
+                    isSelected ? "fd-datefield__day--selected" : "",
+                    disabled ? "fd-datefield__day--disabled" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                  disabled={disabled}
+                  aria-pressed={isSelected}
+                  aria-label={d.toDateString()}
+                  onClick={() => pick(d)}
+                >
+                  {d.getDate()}
+                </button>
+              );
+            })}
+          </motion.div>
+        </AnimatePresence>
+      </div>
+
+      <div className="fd-cal__quick">
+        {quick.map((q) => {
+          // Compare by calendar day: maxDate is "now", and a pick for today
+          // must never count as being in the future.
+          const disabled = maxDate ? q.date > maxDate && !sameDay(q.date, maxDate) : false;
           return (
             <button
+              key={q.label}
               type="button"
-              key={i}
-              className={[
-                "fd-datefield__day",
-                sameDay(d, today) ? "fd-datefield__day--today" : "",
-                sameDay(d, selected) ? "fd-datefield__day--selected" : "",
-                disabled ? "fd-datefield__day--disabled" : "",
-              ]
-                .filter(Boolean)
-                .join(" ")}
+              className={`fd-cal__chip ${sameDay(q.date, selected) ? "fd-cal__chip--on" : ""}`}
               disabled={disabled}
-              onClick={() => onSelect(d)}
+              onClick={() => pick(q.date)}
             >
-              {d.getDate()}
+              {q.label}
             </button>
           );
         })}
       </div>
-      <button type="button" className="fd-link-btn fd-datefield__today-btn" onClick={() => onSelect(today)}>
-        Today
-      </button>
     </div>
   );
 }

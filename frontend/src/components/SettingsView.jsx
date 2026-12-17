@@ -204,7 +204,13 @@ function DevicePush({ onChange }) {
   }
 
   if (status === "unsupported") {
-    return <div className="fd-pace-note">Push notifications aren't supported in this browser.</div>;
+    return (
+      <div className="fd-pace-note">
+        {isNativeApp()
+          ? "Phone notifications aren't connected in the Android app yet, so alerts only show while the app is open. Your other devices still get push."
+          : "Push notifications aren't supported in this browser."}
+      </div>
+    );
   }
   if (status === "denied") {
     return (

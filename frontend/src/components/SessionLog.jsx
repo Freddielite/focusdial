@@ -249,9 +249,9 @@ export default function SessionLog({ sessionsVersion, tags, tasks, onSessionDele
           ))}
         </Dropdown>
         <div className="fd-log-filters__date-range">
-          <DatePicker value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} placeholder="From" className="fd-log-filters__date" />
+          <DatePicker value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} placeholder="From" className="fd-log-filters__date" restrictFuture />
           <span className="fd-log-filters__date-sep">to</span>
-          <DatePicker value={dateTo} onChange={(e) => setDateTo(e.target.value)} placeholder="To" className="fd-log-filters__date" />
+          <DatePicker value={dateTo} onChange={(e) => setDateTo(e.target.value)} placeholder="To" className="fd-log-filters__date" restrictFuture />
         </div>
         {hasFilters && (
           <button type="button" className="fd-link-btn fd-log-filters__clear" onClick={clearFilters}>
