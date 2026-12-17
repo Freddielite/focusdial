@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import FocusMark from "./FocusMark.jsx";
-import { getAuthConfig, register, login, verifyMfa, requestPasswordReset, confirmPasswordReset, googleLoginStartUrl } from "../api.js";
+import { getAuthConfig, register, login, verifyMfa, requestPasswordReset, confirmPasswordReset, googleLoginStartUrl, googleLoginStartUrlForApp, exchangeAppLoginCode } from "../api.js";
+import { isNativeApp, onDeepLink, openInSystemBrowser } from "../native.js";
 
 const MESSAGES = {
   error: "Couldn't sign in with Google. Please try again.",
@@ -29,10 +30,36 @@ export default function AuthGate({ onAuthenticated, initialMode = "login" }) {
   // it again.
   const [googleRedirecting, setGoogleRedirecting] = useState(false);
 
+  // Android app: Google sign-in finished in the phone's browser and sent
+  // us back with focusdial://auth?code=... (or ?error=...).
+  useEffect(() => {
+    if (!isNativeApp()) return undefined;
+    return onDeepLink(async (url) => {
+      if (url.host !== "auth") return;
+      setGoogleRedirecting(false);
+      const code = url.searchParams.get("code");
+      const result = url.searchParams.get("authResult") || url.searchParams.get("error");
+      if (!code) {
+        setError(MESSAGES[result] || "Google sign-in didn't finish. Please try again.");
+        return;
+      }
+      try {
+        const r = await exchangeAppLoginCode(code);
+        if (r?.mfaRequired) switchMode("mfa");
+        else onAuthenticated(r);
+      } catch (err) {
+        setError(err.message || "Google sign-in didn't finish. Please try again.");
+      }
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     getAuthConfig()
       .then((c) => {
-        setGoogleLoginEnabled(c.googleLoginEnabled);
+        // In the Android app Google sign-in needs the backend's app flow
+        // (android/BACKEND_CHANGES.md); until the server advertises it,
+        // hide the button rather than show one Google will refuse.
+        setGoogleLoginEnabled(isNativeApp() ? Boolean(c.googleLoginEnabled && c.appGoogleLoginEnabled) : c.googleLoginEnabled);
         setPasswordResetEnabled(c.passwordResetEnabled !== false);
       })
       .catch(() => setGoogleLoginEnabled(false));
@@ -246,6 +273,14 @@ export default function AuthGate({ onAuthenticated, initialMode = "login" }) {
                   return;
                 }
                 setGoogleRedirecting(true);
+                if (isNativeApp()) {
+                  // Google blocks its sign-in page inside app WebViews -
+                  // run it in the phone's browser instead (see native.js).
+                  e.preventDefault();
+                  openInSystemBrowser(googleLoginStartUrlForApp()).catch(() => setGoogleRedirecting(false));
+                  // If they close the browser without finishing, re-enable.
+                  setTimeout(() => setGoogleRedirecting(false), 4000);
+                }
               }}
               aria-disabled={googleRedirecting}
             >

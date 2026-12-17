@@ -1,0 +1,21 @@
+{
+  "appId": "app.focusdial",
+  "appName": "FocusDial",
+  "webDir": "dist",
+  "server": {
+    "url": "https://focusdial.vercel.app",
+    "cleartext": false,
+    "allowNavigation": [
+      "focusdial.vercel.app"
+    ]
+  },
+  "android": {
+    "backgroundColor": "#16130f"
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "css",
+      "style": "DEFAULT"
+    }
+  }
+}

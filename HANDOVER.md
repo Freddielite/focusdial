@@ -4039,3 +4039,27 @@ check pop, no console errors). Not yet felt on a real phone.
 - **Paper grain:** `body::after` fixed SVG-turbulence tile at 7% (9% dark).
   If it ever costs scroll performance on low-end Android, set
   `--grain-opacity: 0` or remove the rule.
+
+## Android app (Dec 2026)
+
+`frontend/android/` is a Capacitor 8 Android project (app id
+`app.focusdial`) that loads the live site https://focusdial.vercel.app
+in Android System WebView (`capacitor.config.json` → `server.url`), so UI
+deploys reach the app without a new APK. Build steps: `android/BUILD.md`.
+Capacitor 8 (not 9) on purpose: 9's CLI requires Node 24.
+
+- `src/native.js` is the only web-side bridge, and is a no-op outside the
+  app: native Material You seed (`DynamicColorPlugin.java` reads
+  `system_accent1_500`), native haptics (motion.js calls it first), status
+  bar icon style from `--page`, and Google flows via Custom Tab + deep link.
+- Themed icon: `res/mipmap-anydpi-v26/ic_launcher.xml` has a
+  `<monochrome>` layer (vector, `res/drawable/ic_launcher_monochrome.xml`).
+- Downloads: `MainActivity` hands WebView downloads to DownloadManager
+  with the session cookie.
+- **Pending backend work:** `android/BACKEND_CHANGES.md` (Google sign-in
+  and Calendar connect in the app). Until `/api/auth/config` returns
+  `appGoogleLoginEnabled: true`, the app hides the Google button.
+- Not yet: native push (needs FCM). Web Push doesn't work in WebViews.
+- Not compiled in this environment (no Android SDK access); XML was
+  validated and `cap sync` ran clean. First Gradle build happens on the
+  developer's machine.

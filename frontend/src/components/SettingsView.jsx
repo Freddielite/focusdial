@@ -7,7 +7,8 @@ import TagManager from "./TagManager.jsx";
 import BudgetManager from "./BudgetManager.jsx";
 import ThemeToggle from "./ThemeToggle.jsx";
 import Dropdown from "./Dropdown.jsx";
-import { resetData, sessionsExportUrl, getGoogleAuthStatus, googleAuthStartUrl, disconnectGoogleAccount, updateProfile, accountExportUrl, getHabitPeaks } from "../api.js";
+import { resetData, sessionsExportUrl, getGoogleAuthStatus, googleAuthStartUrl, disconnectGoogleAccount, updateProfile, accountExportUrl, getHabitPeaks, startGoogleCalendarLinkForApp } from "../api.js";
+import { isNativeApp, onDeepLink, openInSystemBrowser } from "../native.js";
 import { isPushSupported, getPushStatus, enablePush, disablePush } from "../push.js";
 import { useDeviceName } from "../hooks/useDeviceName.js";
 import { useToast } from "./Toast.jsx";
@@ -282,6 +283,39 @@ function GoogleCalendarSection({ settings, onUpdateSetting }) {
       .catch(() => setStatus({ configured: false, connected: false }));
   }, []);
 
+  // Android app: Calendar connect finished in the phone's browser and
+  // came back as focusdial://calendar?result=connected|error.
+  useEffect(() => {
+    if (!isNativeApp()) return undefined;
+    return onDeepLink((url) => {
+      if (url.host !== "calendar") return;
+      setConnectRedirecting(false);
+      const ok = url.searchParams.get("result") === "connected";
+      toast(
+        ok
+          ? { title: "Google Calendar connected", tone: "success" }
+          : { title: "Couldn't connect Google Calendar", body: "Please try again.", tone: "danger" }
+      );
+      getGoogleAuthStatus().then(setStatus).catch(() => {});
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function connectInApp() {
+    setConnectRedirecting(true);
+    try {
+      const { url } = await startGoogleCalendarLinkForApp();
+      await openInSystemBrowser(url);
+    } catch (err) {
+      toast({
+        title: "Couldn't start Google sign-in",
+        body: err.status === 404 ? "Connecting Calendar from the app isn't enabled on the server yet - use the website for now." : err.message,
+        tone: "danger",
+      });
+    } finally {
+      setTimeout(() => setConnectRedirecting(false), 4000);
+    }
+  }
+
   async function disconnect() {
     setBusy(true);
     try {
@@ -317,6 +351,12 @@ function GoogleCalendarSection({ settings, onUpdateSetting }) {
           onClick={(e) => {
             if (connectRedirecting) {
               e.preventDefault();
+              return;
+            }
+            if (isNativeApp()) {
+              // Google blocks sign-in inside app WebViews; see native.js.
+              e.preventDefault();
+              connectInApp();
               return;
             }
             setConnectRedirecting(true);

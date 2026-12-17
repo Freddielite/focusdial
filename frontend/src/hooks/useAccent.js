@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { startThemeFade } from "./themeFade.js";
 import { buildAccentCss, isValidHex, readSystemAccent } from "../dynamicColor.js";
+import { getNativeSystemAccent, isNativeApp, setNativeBarsFor } from "../native.js";
 
 const STORAGE_KEY = "focusdial-accent";
 // For "custom": the colour the person picked.
@@ -68,15 +69,23 @@ export function useAccent() {
     return isValidHex(saved) ? saved : "#6750a4";
   });
   // The OS accent as last read; null where the browser doesn't share it.
-  const [systemColor, setSystemColor] = useState(() => readSystemAccent());
+  // In the Android app the browser keyword is useless (WebView doesn't
+  // share it either), so start empty and ask the native plugin instead.
+  const [systemColor, setSystemColor] = useState(() => (isNativeApp() ? null : readSystemAccent()));
   const mounted = useRef(false);
 
   // The OS accent can change while the app is backgrounded (new
   // wallpaper) - re-read whenever it comes back to the foreground.
   useEffect(() => {
     const refresh = () => {
-      if (document.visibilityState === "visible") setSystemColor(readSystemAccent());
+      if (document.visibilityState !== "visible") return;
+      if (isNativeApp()) {
+        getNativeSystemAccent().then((c) => setSystemColor(c));
+      } else {
+        setSystemColor(readSystemAccent());
+      }
     };
+    refresh();
     document.addEventListener("visibilitychange", refresh);
     return () => document.removeEventListener("visibilitychange", refresh);
   }, []);
@@ -127,6 +136,7 @@ export function useStatusBarColor(theme, accent, seed) {
         m.setAttribute("content", page);
         m.removeAttribute("media");
       });
+      setNativeBarsFor(page);
     };
     apply();
     const mq = window.matchMedia?.("(prefers-color-scheme: dark)");

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="colorPrimary">#FF5A1F</color>
+    <color name="colorPrimaryDark">#16130F</color>
+    <color name="colorAccent">#FF5A1F</color>
+    <color name="splash_background">#16130F</color>
+    <!-- Shown for a moment while the live site loads: matches the app's
+         paper background so there's no white flash. -->
+    <color name="window_background">#F2EEE6</color>
+</resources>

@@ -184,6 +184,16 @@ export const deleteAccount = (password, confirmEmail) =>
 // Full-page redirect, not a fetch - same reasoning as googleAuthStartUrl
 // below.
 export const googleLoginStartUrl = () => `${BASE_URL}/auth/google/login/start`;
+// Android app only (see android/BACKEND_CHANGES.md): Google sign-in runs
+// in the phone's browser and returns a one-time code via a focusdial://
+// deep link, which is swapped here for a session cookie in the app.
+export const googleLoginStartUrlForApp = () => `${BASE_URL}/auth/google/login/start?client=app`;
+export const exchangeAppLoginCode = (code) =>
+  apiFetch("/auth/app-exchange", { method: "POST", body: JSON.stringify({ code }) });
+// Android app only: asks the backend for a Calendar-connect URL that
+// carries a short-lived signed token for this (already signed-in) user,
+// since the phone's browser doesn't share the app's login cookie.
+export const startGoogleCalendarLinkForApp = () => apiFetch("/auth/google/app-link-start", { method: "POST" });
 
 export const listTags = (includeArchived = false) =>
   apiFetch(includeArchived ? "/tags?include_archived=1" : "/tags");

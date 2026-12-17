@@ -40,11 +40,16 @@ function StopGlyph() {
 
 // 60 ticks around a circle, clockwise from 12 o'clock. Every 15th tick is
 // longest and every 5th a little longer, like a watch bezel. Ticks up to
-// `progress` (0..1) are lit, and a dot rides the inner ring at the
-// current position.
+// `progress` (0..1) are lit, and a dot rides the tick band itself at the
+// leading edge of the lit ticks, so it reads as the tip of the progress
+// (it used to sit on the thin inner ring, visibly detached from it).
 function TickDial({ progress }) {
-  const lit = Math.round(Math.min(1, Math.max(0, progress)) * TICKS);
-  const dotAngle = (Math.min(1, progress) * 360 - 90) * (Math.PI / 180);
+  const p = Math.min(1, Math.max(0, progress));
+  // Every tick at or behind the current position is lit, so the dot
+  // always sits right at the end of the lit run, never ahead of a gap.
+  const lit = p > 0 ? Math.min(TICKS, Math.floor(p * TICKS) + 1) : 0;
+  const dotAngle = (p * 360 - 90) * (Math.PI / 180);
+  const DOT_R = OUTER_R - 13; // middle of the regular tick length
   return (
     <svg className="fd-room__dial-svg" viewBox={`0 0 ${VIEW} ${VIEW}`} aria-hidden="true">
       <circle cx={C} cy={C} r={INNER_R} fill="none" className="fd-room__dial-ring" />
@@ -64,7 +69,7 @@ function TickDial({ progress }) {
         );
       })}
       {progress > 0 && (
-        <circle cx={C + INNER_R * Math.cos(dotAngle)} cy={C + INNER_R * Math.sin(dotAngle)} r="9" className="fd-room__dial-dot" />
+        <circle cx={C + DOT_R * Math.cos(dotAngle)} cy={C + DOT_R * Math.sin(dotAngle)} r="11" className="fd-room__dial-dot" />
       )}
     </svg>
   );

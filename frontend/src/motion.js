@@ -1,3 +1,5 @@
+import { nativeHaptic } from "./native.js";
+
 // One motion vocabulary for the whole app. Every animated thing should
 // pick one of these springs instead of inventing its own duration/ease,
 // so presses, sheets, tabs and lists all feel like the same physical
@@ -54,6 +56,8 @@ const PATTERNS = {
 export function haptic(kind = "light") {
   try {
     if (prefersReducedMotion()) return;
+    // In the Android app, use the real haptics engine.
+    if (nativeHaptic(kind)) return;
     if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
       navigator.vibrate(PATTERNS[kind] ?? PATTERNS.light);
     }
