@@ -9287,7 +9287,7 @@ input[type="checkbox"] {
 
 .fd-accent-picker__options {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -9321,6 +9321,43 @@ input[type="checkbox"] {
 
 .fd-accent-option__name {
   font: 600 13px/1 var(--font-body);
+}
+
+/* Custom: a native colour input stretched invisibly over the whole tile,
+   so tapping anywhere opens the OS colour picker. */
+.fd-accent-option--custom {
+  position: relative;
+  cursor: pointer;
+}
+
+.fd-accent-option__input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+}
+
+.fd-accent-option__plus {
+  font: 500 22px/1 var(--font-body);
+  color: var(--parchment-dim);
+}
+
+.fd-accent-picker__note {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--parchment-dim);
+  background: var(--walnut-raised);
+  border-radius: 16px;
+  padding: 10px 14px;
+}
+
+/* Selected swatch pops when chosen. */
+.fd-accent-option--on .fd-accent-option__swatch {
+  animation: fd-check-pop 420ms var(--ease-bounce);
 }
 
 .fd-priority-card .fd-priority-card__skip {

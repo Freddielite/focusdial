@@ -198,8 +198,8 @@ export default function App({ user, onLogout, onUserUpdated }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab]);
   const [theme, setTheme] = useTheme();
-  const [accent, setAccent] = useAccent();
-  useStatusBarColor(theme, accent);
+  const [accent, setAccent, accentExtras] = useAccent();
+  useStatusBarColor(theme, accent, accentExtras.seed + (accentExtras.systemColor || ""));
   const [nowTick, setNowTick] = useState(Date.now());
   const toast = useToast();
   const notifications = useNotifications();
@@ -1209,6 +1209,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
                     onThemeChange={setTheme}
                     accent={accent}
                     onAccentChange={setAccent}
+                    accentExtras={accentExtras}
                     tags={tags}
                     budgets={budgetsWithProgress}
                     onDataChanged={loadAll}

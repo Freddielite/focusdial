@@ -3985,3 +3985,34 @@ moves on springs with a deliberate, solid bounce.
 Verified in headless Chrome against a stubbed API (tab slide overshoot,
 sheet drag/spring-back/dismiss, swipe armed state, cancel spring-back,
 check pop, no console errors). Not yet felt on a real phone.
+
+## Material You dynamic colour + adaptive icons (Dec 2026)
+
+- **Any colour → full palette.** `src/dynamicColor.js` uses Google's
+  `@material/material-color-utilities` (HCT + tonal palettes) to turn one
+  seed colour into every accent/surface token for light and dark, emitted as
+  CSS scoped to `[data-accent="dynamic"]` with the same selector shapes as
+  the preset blocks in `App.css`. Action colour keeps the seed's own chroma
+  (fidelity-style), surfaces are tinted gently toward the seed hue, soft
+  fills use a capped chroma so vivid seeds don't go neon. The second accent
+  (`--blue`) rotates away if the seed is itself bluish.
+- **Picker** (Settings → Appearance): System, the 5 hand-tuned presets
+  (unchanged), and Custom (native colour input). Stored in localStorage:
+  `focusdial-accent` (id), `focusdial-accent-seed` (custom hex),
+  `focusdial-accent-css` (generated CSS, injected by `public/boot-theme.js`
+  before first paint so there's no flash).
+- **System accent** reads CSS `AccentColor` via a probe element
+  (`readSystemAccent`), re-read on every return to foreground. Availability
+  as of Dec 2026: Firefox for Android shares the Material You colour;
+  Chrome shares the OS accent on desktop (scoped to installed apps); Chrome
+  on Android does not (privacy, since it's wallpaper-derived). Where it's
+  unavailable the app falls back to Ember and shows a short note. A browser
+  that supports the keyword but isn't scoped in may return its own default
+  (often blue); there's no way to tell those apart from script.
+- **Icons.** Added `icon-maskable-*` (mark shrunk into the 80% safe zone so
+  circular/squircle launchers don't clip the corners) and
+  `icon-monochrome-*` (white mark on transparent). The manifest declares
+  `monochrome` so Android themed icons will work if/when Chrome's WebAPK
+  minting supports it; the monochrome icon is already used now as the
+  notification badge (`sw.js`, `push.js`), where Android requires a
+  single-colour silhouette.

@@ -679,6 +679,7 @@ export default function SettingsView({
   onThemeChange,
   accent,
   onAccentChange,
+  accentExtras,
   tags,
   budgets,
   onDataChanged,
@@ -1095,29 +1096,56 @@ export default function SettingsView({
           <div className="fd-accent-picker">
             <div className="fd-accent-picker__head">
               <span className="fd-set-row__title">Accent colour</span>
-              <span className="fd-set-row__desc">Buttons, highlights and the tint of every background.</span>
+              <span className="fd-set-row__desc">
+                Buttons, highlights and the tint of every background. Any colour generates a full light and dark palette.
+              </span>
             </div>
             <div className="fd-accent-picker__options" role="radiogroup" aria-label="Accent colour">
+              <AccentOption
+                id="system"
+                name="System"
+                swatch={accentExtras?.systemColor || "conic-gradient(from 200deg, #ff5a1f, #f2b640, #22a866, #3156f5, #7c4dff, #ff5a1f)"}
+                on={accent === "system"}
+                onSelect={() => onAccentChange?.("system")}
+              />
               {ACCENTS.map((a) => (
-                <button
+                <AccentOption
                   key={a.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={accent === a.id}
-                  className={`fd-accent-option ${accent === a.id ? "fd-accent-option--on" : ""}`}
-                  onClick={() => onAccentChange?.(a.id)}
-                >
-                  <span className="fd-accent-option__swatch" style={{ "--swatch": a.swatch }} aria-hidden="true">
-                    {accent === a.id && (
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M5 12.5l4.5 4.5L19 7.5" />
-                      </svg>
-                    )}
-                  </span>
-                  <span className="fd-accent-option__name">{a.name}</span>
-                </button>
+                  id={a.id}
+                  name={a.name}
+                  swatch={a.swatch}
+                  on={accent === a.id}
+                  onSelect={() => onAccentChange?.(a.id)}
+                />
               ))}
+              <label
+                className={`fd-accent-option fd-accent-option--custom ${accent === "custom" ? "fd-accent-option--on" : ""}`}
+                role="radio"
+                aria-checked={accent === "custom"}
+              >
+                <span
+                  className="fd-accent-option__swatch"
+                  style={{ "--swatch": accent === "custom" ? accentExtras?.seed : "var(--chip)" }}
+                  aria-hidden="true"
+                >
+                  {accent === "custom" ? <CheckGlyph /> : <span className="fd-accent-option__plus">+</span>}
+                </span>
+                <span className="fd-accent-option__name">Custom</span>
+                <input
+                  type="color"
+                  className="fd-accent-option__input"
+                  value={accentExtras?.seed || "#6750a4"}
+                  onChange={(e) => accentExtras?.setSeed(e.target.value)}
+                  aria-label="Pick a custom accent colour"
+                />
+              </label>
             </div>
+            {accent === "system" && !accentExtras?.systemAvailable && (
+              <div className="fd-accent-picker__note">
+                This browser doesn&apos;t share your phone&apos;s accent colour with apps yet, so the default colours are
+                showing. It will follow your system colour automatically wherever the browser allows it.
+              </div>
+            )}
           </div>
         </SettingsSection>
 
@@ -1158,5 +1186,30 @@ export default function SettingsView({
         </SettingsSection>
       </div>
     </div>
+  );
+}
+
+function CheckGlyph() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M5 12.5l4.5 4.5L19 7.5" />
+    </svg>
+  );
+}
+
+function AccentOption({ name, swatch, on, onSelect }) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={on}
+      className={`fd-accent-option ${on ? "fd-accent-option--on" : ""}`}
+      onClick={onSelect}
+    >
+      <span className="fd-accent-option__swatch" style={{ "--swatch": swatch }} aria-hidden="true">
+        {on && <CheckGlyph />}
+      </span>
+      <span className="fd-accent-option__name">{name}</span>
+    </button>
   );
 }

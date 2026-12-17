@@ -95,7 +95,7 @@ export async function showRunningSessionNotification(session) {
     await reg.showNotification("Session running", {
       body: session.tag_name ? `Tracking: ${session.tag_name}` : "Untitled session",
       icon: "/icons/icon-192.png",
-      badge: "/icons/icon-192.png",
+      badge: "/icons/icon-monochrome-192.png",
       tag: "running-session", // replaces itself rather than stacking on repeated calls
       renotify: false,
       silent: true, // this is a status indicator, not an alert - no sound/vibration on (re)show

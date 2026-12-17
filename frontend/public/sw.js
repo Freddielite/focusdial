@@ -96,7 +96,7 @@ self.addEventListener("push", (event) => {
     self.registration.showNotification(data.title || "FocusDial", {
       body: data.body || "",
       icon: "/icons/icon-192.png",
-      badge: "/icons/icon-192.png",
+      badge: "/icons/icon-monochrome-192.png",
       tag: data.tag,
       data: { url: data.url || "/" },
     })
