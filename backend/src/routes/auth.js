@@ -10,7 +10,9 @@ import {
   destroySession,
   revokeUserSessions,
 } from "../lib/auth.js";
-import { googleLoginConfigured, getLoginAuthUrl, exchangeLoginCode } from "../lib/google.js";
+import { googleLoginConfigured, getLoginAuthUrl, exchangeLoginCode, googleConfigured, getAuthUrl } from "../lib/google.js";
+import { mintHandoffCode, consumeHandoffCode, appLink } from "../lib/appHandoff.js";
+import { completeCalendarLink } from "./googleAuth.js";
 import { loginRateLimit, registerRateLimit, resetRateLimit, mfaRateLimit } from "../lib/rateLimit.js";
 import { audit } from "../lib/audit.js";
 import { hashToken, randomToken, decryptSecret } from "../lib/crypto.js";
@@ -51,7 +53,14 @@ function cleanDisplayName(v) {
 }
 
 authRouter.get("/auth/config", (req, res) => {
-  res.json({ googleLoginEnabled: googleLoginConfigured, passwordResetEnabled: mailConfigured || process.env.NODE_ENV !== "production" });
+  res.json({
+    googleLoginEnabled: googleLoginConfigured,
+    // The Android app shows its Google button only when the server
+    // supports the browser-handoff flow below.
+    appGoogleLoginEnabled: googleLoginConfigured,
+    appCalendarLinkEnabled: googleConfigured,
+    passwordResetEnabled: mailConfigured || process.env.NODE_ENV !== "production",
+  });
 });
 
 authRouter.post("/auth/register", registerRateLimit, async (req, res) => {
@@ -292,12 +301,20 @@ authRouter.get("/auth/google/login/start", (req, res) => {
   // and get the victim's browser signed into it (login CSRF).
   const nonce = crypto.randomBytes(24).toString("base64url");
   req.session.googleLoginState = nonce;
+  // ?client=app: started from the Android app, running in the phone's
+  // browser. The callback then hands the result back to the app with a
+  // one-time code instead of signing this browser in (lib/appHandoff.js).
+  if (req.query.client === "app") req.session.googleLoginClient = "app";
+  else delete req.session.googleLoginClient;
   req.session.save(() => res.redirect(getLoginAuthUrl(nonce)));
 });
 
 authRouter.get("/auth/google/login/callback", async (req, res) => {
   const frontendUrl = (process.env.FRONTEND_URL || "").replace(/\/$/, "");
-  const redirectTo = (status) => res.redirect(`${frontendUrl}/?authResult=${status}`);
+  const forApp = req.session?.googleLoginClient === "app";
+  if (req.session) delete req.session.googleLoginClient;
+  const redirectTo = (status) =>
+    res.redirect(forApp ? appLink("auth", { authResult: status }) : `${frontendUrl}/?authResult=${status}`);
 
   if (!googleLoginConfigured) return res.status(503).send("Google sign-in is not configured");
   const { code, error, state } = req.query;
@@ -346,6 +363,14 @@ authRouter.get("/auth/google/login/callback", async (req, res) => {
         await audit(req, rows[0].id, "register", { method: "google" });
       }
     }
+    if (forApp) {
+      // Don't sign this browser in - the app does that itself by
+      // exchanging the code (POST /auth/app-exchange), which also takes
+      // care of MFA. Saving the session persists the cleared state above.
+      const handoff = await mintHandoffCode(rows[0].id, "login");
+      await audit(req, rows[0].id, "google_app_handoff");
+      return req.session.save(() => res.redirect(appLink("auth", { code: handoff })));
+    }
     if (rows[0].totp_enabled) {
       await establishPendingMfa(req, rows[0].id);
       return redirectTo("mfa");
@@ -357,4 +382,62 @@ authRouter.get("/auth/google/login/callback", async (req, res) => {
     log.error("google login callback failed", { err });
     redirectTo("error");
   }
+});
+
+// --- Android app: Google via the phone's browser (lib/appHandoff.js) --
+
+// The app swaps the one-time code from focusdial://auth?code=… for a
+// session in its own WebView. Same response shape as POST /auth/login.
+authRouter.post("/auth/app-exchange", loginRateLimit, async (req, res) => {
+  const userId = await consumeHandoffCode(req.body?.code, "login");
+  if (!userId) return res.status(400).json({ error: "that sign-in link expired, please try again" });
+  const { rows } = await pool.query(`SELECT * FROM users WHERE id = $1`, [userId]);
+  const user = rows[0];
+  if (!user) return res.status(400).json({ error: "that sign-in link expired, please try again" });
+  if (user.totp_enabled) {
+    await establishPendingMfa(req, user.id);
+    return res.json({ mfaRequired: true });
+  }
+  await establishSession(req, user.id);
+  await audit(req, user.id, "login", { method: "google_app" });
+  res.json(publicUser(user));
+});
+
+// Signed-in app asks to connect Google Calendar. The phone's browser has
+// no FocusDial session, so it gets a one-time token bound to this user.
+authRouter.post("/auth/google/app-link-start", async (req, res) => {
+  if (!req.session?.userId) return res.status(401).json({ error: "not signed in" });
+  if (!googleConfigured) return res.status(503).json({ error: "Google Calendar linking is not configured on this server" });
+  const token = await mintHandoffCode(req.session.userId, "calendar");
+  res.json({ url: `/api/auth/google/app-link?token=${encodeURIComponent(token)}` });
+});
+
+// Opened in the phone's browser: trade the token for a browser-session
+// marker of whose Calendar is being linked, then go to Google.
+authRouter.get("/auth/google/app-link", async (req, res) => {
+  if (!googleConfigured) return res.redirect(appLink("calendar", { result: "error" }));
+  const userId = await consumeHandoffCode(req.query.token, "calendar");
+  if (!userId) return res.redirect(appLink("calendar", { result: "expired" }));
+  const nonce = crypto.randomUUID();
+  req.session.googleOAuthState = nonce;
+  req.session.appCalendarUserId = userId;
+  req.session.save(() => res.redirect(getAuthUrl(nonce)));
+});
+
+// Google's Calendar callback, for the app flow only. This router is
+// mounted before requireAuth, so it sees the callback first; when the
+// browser isn't in an app flow it passes through to the normal
+// (signed-in) handler in routes/googleAuth.js.
+authRouter.get("/auth/google/callback", async (req, res, next) => {
+  const userId = req.session?.appCalendarUserId;
+  if (!userId) return next();
+  delete req.session.appCalendarUserId;
+  const expectedState = req.session.googleOAuthState;
+  delete req.session.googleOAuthState;
+  const done = (result) => req.session.save(() => res.redirect(appLink("calendar", { result })));
+  const { code, error, state } = req.query;
+  if (error || typeof code !== "string" || !code || !expectedState || state !== expectedState) return done("error");
+  const result = await completeCalendarLink(userId, code);
+  if (result === "connected") await audit(req, userId, "google_calendar_connected", { via: "app" });
+  done(result);
 });

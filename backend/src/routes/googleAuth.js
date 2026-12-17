@@ -79,8 +79,15 @@ googleAuthRouter.get("/auth/google/callback", async (req, res) => {
   if (!expectedState || state !== expectedState) {
     return redirectTo("error");
   }
-  const userId = req.userId;
+  redirectTo(await completeCalendarLink(req.userId, code));
+});
 
+// Exchanges a Calendar OAuth code and links the account to `userId`:
+// stores the (encrypted) tokens, backfills active deadlines/reminders to
+// the calendar, and baselines the sync cursor. Returns "connected" or
+// "error". Shared by the web callback above and the Android app flow in
+// routes/auth.js (/auth/google/app-link), so both link identically.
+export async function completeCalendarLink(userId, code) {
   try {
     const tokens = await exchangeCodeForTokens(code);
     if (!tokens.refresh_token) {
@@ -88,9 +95,10 @@ googleAuthRouter.get("/auth/google/callback", async (req, res) => {
       // one on file for this app+account, even with prompt=consent, in
       // some edge cases. Without one the connection can't survive the
       // ~1h access-token expiry, so this is treated as a failed connect
-      // rather than silently storing something that breaks later - // disconnecting any existing grant at https://myaccount.google.com/permissions
+      // rather than silently storing something that breaks later -
+      // disconnecting any existing grant at https://myaccount.google.com/permissions
       // before retrying forces a fresh one.
-      return redirectTo("error");
+      return "error";
     }
 
     const authClient = buildClientWithTokens(tokens);
@@ -132,12 +140,12 @@ googleAuthRouter.get("/auth/google/callback", async (req, res) => {
       log.error("failed to establish google sync token baseline", { message: err.message });
     }
 
-    redirectTo("connected");
+    return "connected";
   } catch (err) {
     log.error("google oauth callback failed", { message: err.message });
-    redirectTo("error");
+    return "error";
   }
-});
+}
 
 googleAuthRouter.get("/calendar/today-busy", async (req, res) => {
   if (!googleConfigured) return res.json({ connected: false, blocks: [] });

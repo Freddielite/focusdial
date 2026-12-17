@@ -4063,3 +4063,16 @@ Capacitor 8 (not 9) on purpose: 9's CLI requires Node 24.
 - Not compiled in this environment (no Android SDK access); XML was
   validated and `cap sync` ran clean. First Gradle build happens on the
   developer's machine.
+
+**Gradle pin (Dec 2026):** the Android wrapper is on **Gradle 9.5.0**, so it
+builds with Android Studio's bundled Java 25. Gradle 8.14 can't run on Java
+25, and Gradle 9.6+ removed an internal API that AGP 8.13 (Capacitor 8)
+depends on. Don't bump past 9.5 until moving to Capacitor 9 / AGP 9.
+`android/build.gradle` uses `rootProject.layout.buildDirectory` because
+`buildDir` was removed in Gradle 9. First successful build: 23:36, 17 Dec,
+on the developer's machine.
+
+**Google in the Android app, done:** see `frontend/android/BACKEND_CHANGES.md`.
+The website's Google flows are unchanged (the app paths are keyed on
+`?client=app` and a browser-session marker). Backend suite: 54 existing + 7
+new tests pass against Postgres 16.
