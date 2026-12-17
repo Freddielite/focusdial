@@ -4016,3 +4016,26 @@ check pop, no console errors). Not yet felt on a real phone.
   minting supports it; the monochrome icon is already used now as the
   notification badge (`sw.js`, `push.js`), where Android requires a
   single-colour silhouette.
+
+## Visual identity pass (Dec 2026)
+
+- **Expressive shapes:** scalloped "cookie" silhouettes (`--shape-cookie-9`,
+  `--shape-cookie-12` at the end of `App.css`, generated as
+  r = 1 + a·cos(nθ) SVG masks) on the avatar, the Start button's play
+  badge (breathes), the selected accent swatch, and a slowly rotating plate
+  behind the focus-room dial. Start button morphs pill → rounded rect under
+  the finger; selected chips morph pill → rounded square.
+- **Living focus room:** `.fd-room__aura` (FocusRoom.jsx): three large
+  accent-coloured radial blobs drifting/breathing (~7s cycle) behind the
+  timer; `--aura` (0→1 over 50 min) raises their strength as the session
+  goes on. Transforms only, no blur filters.
+- **Scoreboard:** HeroCard now shows today's focus time and the streak in
+  big 800-weight numerals (`.fd-score`), counting up once per app launch
+  only. The streak pill moved into the scoreboard; week/all-time pills stay.
+- **Milestones:** `src/confetti.js` (no dependency, canvas, removes itself)
+  plus a success haptic and toast when the daily goal is crossed or the
+  streak grows while the app is open; once per kind per day
+  (`focusdial-celebrated-goal` / `-streak` in localStorage).
+- **Paper grain:** `body::after` fixed SVG-turbulence tile at 7% (9% dark).
+  If it ever costs scroll performance on low-end Android, set
+  `--grain-opacity: 0` or remove the rule.

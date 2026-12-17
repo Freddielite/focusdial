@@ -5,6 +5,7 @@ import TopLoadingBar from "./components/TopLoadingBar.jsx";
 import PullToRefresh from "./components/PullToRefresh.jsx";
 import TabNav, { TABS } from "./components/TabNav.jsx";
 import { haptic } from "./motion.js";
+import { fireConfetti } from "./confetti.js";
 import { useNotifications } from "./hooks/useNotifications.js";
 import FocusMark from "./components/FocusMark.jsx";
 import NotificationBell from "./components/NotificationBell.jsx";
@@ -1013,6 +1014,44 @@ export default function App({ user, onLogout, onUserUpdated }) {
     prevStreakRef.current = streakAtRisk;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streakAtRisk]);
+
+  // Milestone celebrations: confetti + a success haptic the moment the
+  // daily goal is crossed or the streak grows. Only on a change seen
+  // while the app is open (never on first load), and at most once per
+  // kind per day, remembered across reloads.
+  const milestoneRef = useRef(null);
+  useEffect(() => {
+    if (!loaded) return;
+    const goal = settings.daily_focus_goal_seconds;
+    const now = { today: summary.todaySeconds, streak: summary.streakDays };
+    const prev = milestoneRef.current;
+    milestoneRef.current = now;
+    if (!prev) return;
+
+    const dayKey = new Date().toDateString();
+    const once = (kind) => {
+      try {
+        const key = `focusdial-celebrated-${kind}`;
+        if (localStorage.getItem(key) === dayKey) return false;
+        localStorage.setItem(key, dayKey);
+      } catch {
+        // Storage unavailable - celebrate anyway.
+      }
+      return true;
+    };
+
+    let message = null;
+    if (goal > 0 && prev.today < goal && now.today >= goal && once("goal")) {
+      message = { title: "Daily goal reached", body: `${formatDuration(goal)} of focus today. Nicely done.` };
+    } else if (now.streak > prev.streak && prev.streak >= 0 && now.streak >= 2 && once("streak")) {
+      message = { title: `${now.streak}-day streak`, body: "Another day kept. Keep it rolling." };
+    }
+    if (message) {
+      haptic("success");
+      fireConfetti();
+      notify({ ...message, tone: "success", tab: "today" });
+    }
+  }, [loaded, summary.todaySeconds, summary.streakDays, settings.daily_focus_goal_seconds]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function handleSessionCompleted(completed) {
     if (completed?.started_at && completed?.ended_at && settings.notify_session_completed) {

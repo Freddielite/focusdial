@@ -185,6 +185,19 @@ export default function FocusRoom({
           exit={{ opacity: 0, y: 40, scale: 0.94, transition: { duration: 0.22, ease: [0.4, 0, 1, 1] } }}
           transition={spring.bouncy}
         >
+          {/* Living backdrop: slow drifting blobs of the accent colours
+              that "breathe" and grow stronger as the session goes on
+              (full strength at 50 minutes). Pure CSS transforms on
+              gradient layers, so it stays on the compositor. */}
+          <div
+            className="fd-room__aura"
+            aria-hidden="true"
+            style={{ "--aura": Math.min(1, (wrap ? wrap.elapsed : elapsed) / (50 * 60)).toFixed(3) }}
+          >
+            <span className="fd-room__aura-blob fd-room__aura-blob--a" />
+            <span className="fd-room__aura-blob fd-room__aura-blob--b" />
+            <span className="fd-room__aura-blob fd-room__aura-blob--c" />
+          </div>
           <div className="fd-room__inner">
             <div className="fd-room__top">
               <button

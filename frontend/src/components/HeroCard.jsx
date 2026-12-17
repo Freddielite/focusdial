@@ -1,7 +1,77 @@
+import { useEffect, useRef, useState } from "react";
+import { animate } from "framer-motion";
 import { formatDuration } from "../format.js";
+import { prefersReducedMotion } from "../motion.js";
 
-// The Today headline: a large serif greeting, one plain sentence about
-// how today is going, then three pills (streak / this week / all time).
+// The big numbers count up from zero once per app launch (not on every
+// return to the Today tab - replaying on each tab switch reads as a
+// website scroll-reveal; see HANDOVER "Entrance animations").
+let countedUp = false;
+let countUpTimer = null;
+function markCountUpStarted() {
+  // The intro count-up lasts ~1.1s; after that every change is instant,
+  // whether or not an individual animation happened to finish.
+  if (!countUpTimer) countUpTimer = setTimeout(() => (countedUp = true), 1200);
+}
+
+function useCountUp(target) {
+  const [value, setValue] = useState(() => (countedUp || prefersReducedMotion() ? target : 0));
+  // Where the number currently is, so a target that changes mid-count
+  // (today's total ticks live while a session runs) continues from here
+  // instead of restarting from zero.
+  const current = useRef(value);
+  useEffect(() => {
+    if (countedUp || prefersReducedMotion()) {
+      current.current = target;
+      setValue(target);
+      return undefined;
+    }
+    markCountUpStarted();
+    const controls = animate(current.current, target, {
+      duration: 1.1,
+      ease: [0.16, 1, 0.3, 1],
+      onUpdate: (v) => {
+        current.current = v;
+        setValue(v);
+      },
+    });
+    return () => controls.stop();
+  }, [target]);
+  return value;
+}
+
+// "6h 20m" as big numerals with small units, like a fitness app's
+// rings summary. Under an hour shows minutes only.
+function BigDuration({ seconds }) {
+  const s = useCountUp(Math.max(0, seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return (
+    <span className="fd-score__value">
+      {h > 0 && (
+        <>
+          <span className="fd-score__num">{h}</span>
+          <span className="fd-score__unit">h</span>
+        </>
+      )}
+      <span className="fd-score__num">{h > 0 ? String(m).padStart(2, "0") : m}</span>
+      <span className="fd-score__unit">m</span>
+    </span>
+  );
+}
+
+function BigCount({ n }) {
+  const v = useCountUp(n);
+  return (
+    <span className="fd-score__value">
+      <span className="fd-score__num">{Math.round(v)}</span>
+    </span>
+  );
+}
+
+// The Today headline: a large serif greeting, a scoreboard with today's
+// focus time and the streak in big numerals, then this-week / all-time
+// pills.
 // Daily goal, the evening goal projection, the late-start note and the
 // streak-grace shield all still live here, just quieter than the old
 // balance-card layout.
@@ -64,18 +134,44 @@ export default function HeroCard({
         )}
       </h1>
 
-      <p className="fd-hero__summary">
-        {summary.todaySeconds > 0 ? (
-          <>
-            You&rsquo;ve done <strong>{formatDuration(summary.todaySeconds)}</strong> of deep work across{" "}
-            {sessionsWord(Math.max(todaySessionCount, 1))} today.
-          </>
-        ) : summary.streakDays > 0 ? (
-          <>Nothing logged yet today. One session keeps your streak going.</>
-        ) : (
-          <>Nothing logged yet today. A short session is a fine place to start.</>
+      {/* Scoreboard: today's focus time and the streak, big. */}
+      <div className="fd-score">
+        <div className="fd-score__item">
+          <BigDuration seconds={summary.todaySeconds} />
+          <span className="fd-score__label">
+            {summary.todaySeconds > 0 ? `focused today · ${sessionsWord(Math.max(todaySessionCount, 1))}` : "focused today"}
+          </span>
+        </div>
+        {summary.streakDays > 0 && (
+          <div className={`fd-score__item fd-score__item--streak ${streakAtRisk ? "fd-score__item--risk" : ""}`}>
+            <BigCount n={summary.streakDays} />
+            <span className="fd-score__label">
+              <FlameIcon />
+              day streak{streakAtRisk ? " · at risk" : ""}
+              {showGraceNote && (
+                <span
+                  className={`fd-pill__grace ${summary.streakGraceAvailable ? "" : "fd-pill__grace--used"}`}
+                  title={
+                    summary.streakGraceAvailable
+                      ? "This week's protected miss hasn't been used yet"
+                      : "This week's protected miss has already been used"
+                  }
+                >
+                  {summary.streakGraceAvailable ? "🛡" : "🛡︎"}
+                </span>
+              )}
+            </span>
+          </div>
         )}
-      </p>
+      </div>
+
+      {summary.todaySeconds === 0 && (
+        <p className="fd-hero__summary">
+          {summary.streakDays > 0
+            ? "Nothing logged yet today. One session keeps your streak going."
+            : "Nothing logged yet today. A short session is a fine place to start."}
+        </p>
+      )}
 
       {startTimeAnomaly && (
         <p className="fd-hero__note">
@@ -85,24 +181,6 @@ export default function HeroCard({
       )}
 
       <div className="fd-hero__pills">
-        {summary.streakDays > 0 && (
-          <span className={`fd-pill fd-pill--streak ${streakAtRisk ? "fd-pill--risk" : ""}`}>
-            <FlameIcon />
-            {summary.streakDays}-day streak{streakAtRisk ? " at risk" : ""}
-            {showGraceNote && (
-              <span
-                className={`fd-pill__grace ${summary.streakGraceAvailable ? "" : "fd-pill__grace--used"}`}
-                title={
-                  summary.streakGraceAvailable
-                    ? "This week's protected miss hasn't been used yet"
-                    : "This week's protected miss has already been used"
-                }
-              >
-                {summary.streakGraceAvailable ? "🛡" : "🛡︎"}
-              </span>
-            )}
-          </span>
-        )}
         <span className="fd-pill">{formatDuration(summary.weekSeconds)} this week</span>
         <span className="fd-pill">{formatDuration(summary.allTimeSeconds)} all time</span>
       </div>
