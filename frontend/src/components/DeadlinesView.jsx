@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { spring } from "../motion.js";
 import {
   createDeadline,
   deleteDeadline,
@@ -328,7 +329,7 @@ function DeadlineEditForm({ deadline, tags, onCancel, onSaved }) {
       initial={{ opacity: 0, height: 0 }}
       animate={{ opacity: 1, height: "auto" }}
       exit={{ opacity: 0, height: 0 }}
-      transition={{ duration: 0.2 }}
+      transition={spring.smooth}
     >
       <div className="fd-manual-form__row">
         <label>
@@ -614,7 +615,7 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
             exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.25 }}
+            transition={spring.smooth}
           >
             <div className="fd-manual-form__row">
               <label>
@@ -720,7 +721,7 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, x: 12 }}
-                transition={{ duration: 0.25 }}
+                transition={spring.smooth}
                 className={`fd-card fd-deadline-card fd-deadline-card--${statusKey}`}
               >
                 <div className="fd-deadline-card__top">
@@ -746,7 +747,7 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
                         className={`fd-pace-bars__fill fd-pace-bars__fill--${risky ? "risk" : avgHours > 0 ? "good" : "plain"}`}
                         initial={{ width: 0 }}
                         animate={{ width: `${Math.min(1, pacePerDay / scale) * 100}%` }}
-                        transition={{ duration: 0.6, ease: "easeOut" }}
+                        transition={spring.fill}
                       />
                     </div>
                     <span className="fd-pace-bars__value">{formatHours(pacePerDay)}</span>
@@ -758,7 +759,7 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
                             className="fd-pace-bars__fill fd-pace-bars__fill--ink"
                             initial={{ width: 0 }}
                             animate={{ width: `${Math.min(1, avgHours / scale) * 100}%` }}
-                            transition={{ duration: 0.6, ease: "easeOut" }}
+                            transition={spring.fill}
                           />
                         </div>
                         <span className="fd-pace-bars__value">{formatHours(avgHours)}</span>
@@ -852,7 +853,7 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
                 initial={{ opacity: 0, height: 0 }}
                 animate={{ opacity: 1, height: "auto" }}
                 exit={{ opacity: 0, height: 0 }}
-                transition={{ duration: 0.2 }}
+                transition={spring.smooth}
               >
                 {completedPageItems.map((d) => {
                   // Same approximation computeDeadlineTrackRecord uses:

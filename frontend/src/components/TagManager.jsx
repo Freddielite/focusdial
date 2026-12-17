@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { spring } from "../motion.js";
 import { createTag, deleteTag, listTags, setTagArchived, updateTag } from "../api.js";
 import { useConfirm } from "./ConfirmDialog.jsx";
 import { useUndoableDelete } from "../hooks/useUndoableDelete.js";
@@ -188,8 +189,8 @@ export default function TagManager({ tags, onTagsChanged, embedded = false }) {
               <motion.form
                 key={t.id}
                 layout
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
+                initial={{ opacity: 0, scale: 0.92 }}
+                animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0 }}
                 className="fd-tag-chip fd-tag-chip--editing"
                 style={{ borderColor: editColor }}
@@ -246,8 +247,8 @@ export default function TagManager({ tags, onTagsChanged, embedded = false }) {
               <motion.span
                 key={t.id}
                 layout
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
+                initial={{ opacity: 0, scale: 0.92 }}
+                animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, x: 20 }}
                 className="fd-tag-chip"
                 style={{ borderColor: t.color }}
@@ -321,7 +322,7 @@ export default function TagManager({ tags, onTagsChanged, embedded = false }) {
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
             exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.32, ease: [0.4, 0, 0.2, 1] }}
+            transition={spring.smooth}
             className="fd-tag-manager__list fd-tag-manager__list--archived"
             style={{ overflow: "hidden" }}
           >
@@ -335,8 +336,8 @@ export default function TagManager({ tags, onTagsChanged, embedded = false }) {
                   <motion.span
                     key={t.id}
                     layout
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
+                    initial={{ opacity: 0, scale: 0.92 }}
+                    animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0, x: -20 }}
                     className="fd-tag-chip fd-tag-chip--archived"
                     style={{ borderColor: t.color }}

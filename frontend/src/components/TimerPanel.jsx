@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { haptic, spring } from "../motion.js";
 import { getRunningSession, startSession, stopSession, updateSession, updateTask } from "../api.js";
 import { formatClock, formatDuration } from "../format.js";
 import { showRunningSessionNotification, clearRunningSessionNotification } from "../push.js";
@@ -7,6 +8,7 @@ import { matchTagForText } from "../analytics.js";
 import { useDeviceName } from "../hooks/useDeviceName.js";
 import Dropdown from "./Dropdown.jsx";
 import FocusRoom from "./FocusRoom.jsx";
+import RollingClock from "./RollingClock.jsx";
 
 function PlayGlyph() {
   return (
@@ -392,6 +394,7 @@ export default function TimerPanel({
     };
     reportRunning(optimistic);
     minimizedSessionId = null;
+    haptic("medium");
     setRoomOpen(true);
     setEditing(false);
     try {
@@ -506,6 +509,7 @@ export default function TimerPanel({
       setRetagging(false);
       setEditing(false);
       clearRunningSessionNotification();
+      haptic("success");
       onSessionCompleted(completed);
       return true;
     } catch (err) {
@@ -587,7 +591,7 @@ export default function TimerPanel({
           initial={{ opacity: 0, height: 0 }}
           animate={{ opacity: 1, height: "auto" }}
           exit={{ opacity: 0, height: 0 }}
-          transition={{ duration: 0.2 }}
+          transition={spring.smooth}
         >
           <span className="fd-timer-conflict__text">
             Already running on {conflict.device_name ? <strong>{conflict.device_name}</strong> : "another device"}:{" "}
@@ -695,7 +699,7 @@ export default function TimerPanel({
             <span className="fd-session-card__live">
               <span className="fd-room__live-dot" /> In focus
             </span>
-            <span className="fd-session-card__clock fd-session-card__clock--live">{formatClock(elapsed)}</span>
+            <RollingClock className="fd-session-card__clock fd-session-card__clock--live" value={formatClock(elapsed)} />
           </div>
           <div className="fd-session-card__running-title">{roomTitle}</div>
           <div className="fd-session-card__running-meta">

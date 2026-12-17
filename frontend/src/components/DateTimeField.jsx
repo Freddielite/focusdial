@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
+import { spring } from "../motion.js";
 import {
   formatDateValue,
   formatDateDisplay,
@@ -160,7 +161,7 @@ function PopoverPanel({ open, coords, panelRef, className, onClose, children }) 
       initial={{ scale: 0.92, y: isSheet ? 0 : coords.bottom != null ? 6 : -6 }}
       animate={{ scale: 1, y: 0 }}
       exit={{ opacity: 0, scale: 0.95, y: isSheet ? 0 : coords.bottom != null ? 4 : -4 }}
-      transition={{ type: "spring", stiffness: 420, damping: 30 }}
+      transition={spring.bouncy}
     >
       {children}
     </motion.div>

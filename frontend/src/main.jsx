@@ -4,6 +4,8 @@ import AuthRoot from "./AuthRoot.jsx";
 import { ToastProvider } from "./components/Toast.jsx";
 import { ConfirmProvider } from "./components/ConfirmDialog.jsx";
 import ErrorBoundary from "./components/ErrorBoundary.jsx";
+import { MotionConfig } from "framer-motion";
+import { spring } from "./motion.js";
 // Self-hosted fonts (bundled by Vite), so the installed app renders in
 // its real typefaces offline and with no third-party font request.
 import "@fontsource/instrument-serif/latin-400.css";
@@ -20,13 +22,19 @@ import "./App.css";
 
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
-    <ErrorBoundary>
-      <ToastProvider>
-        <ConfirmProvider>
-          <AuthRoot />
-        </ConfirmProvider>
-      </ToastProvider>
-    </ErrorBoundary>
+    {/* Every motion element without its own transition (layout reflow
+        in lists especially) uses the shared spring. reducedMotion="user"
+        makes framer-motion drop transform/layout animation for people
+        with the OS "reduce motion" setting on. */}
+    <MotionConfig transition={spring.smooth} reducedMotion="user">
+      <ErrorBoundary>
+        <ToastProvider>
+          <ConfirmProvider>
+            <AuthRoot />
+          </ConfirmProvider>
+        </ToastProvider>
+      </ErrorBoundary>
+    </MotionConfig>
   </React.StrictMode>
 );
 

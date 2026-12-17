@@ -3940,3 +3940,48 @@ session export and reset (`AccountSecurity` takes
 `showDataDownload={false}` there); "This device" name moved to Account;
 time zone moved to Notifications. `scrollTarget` deep links ("budgets",
 "tags", "notifications") open their section before scrolling to it.
+
+## Motion pass: app-like springs (Dec 2026)
+
+Goal: motion should feel like a native app, not a website. Everything now
+moves on springs with a deliberate, solid bounce.
+
+- **One motion vocabulary.** `src/motion.js` exports four springs
+  (`snappy`, `smooth`, `bouncy`, `fill`), press presets and `haptic()`.
+  `main.jsx` wraps the app in `<MotionConfig transition={spring.smooth}
+  reducedMotion="user">`, so any motion element without its own transition
+  (list layout reflow especially) springs too, and framer-motion drops
+  transform/layout motion for OS "reduce motion" users. CSS-driven motion
+  uses the matching `--ease-spring` / `--ease-bounce` `linear()` curves at
+  the top of `App.css`, with bezier fallbacks for older browsers.
+- **Taps feel instant.** The old permanent universal 0.35s colour transition
+  is gone; `hooks/themeFade.js` adds `.fd-theming` to `<html>` only while a
+  theme/accent switch (or OS light/dark flip) is happening. Note: the
+  HANDOVER rule above about adding colour terms to new `transition:` rules
+  no longer applies; the `.fd-theming` rule is `!important` and covers them.
+  Pressables squash on `:active` (90ms) and spring back on release
+  (`transform 520ms var(--ease-bounce)`). Every `:hover` rule now sits in
+  `@media (hover: hover) and (pointer: fine)` so touch never gets sticky
+  hover states.
+- **Tabs slide by direction.** `TabPanel` gets `dir` (+1/-1 from tab
+  order) and slides 36px in from that side with a spring. Same safety as
+  before: the class is removed by a timer, never by waiting on animation end.
+- **Sheets.** `components/Sheet.jsx` (portal to body) is used by
+  ConfirmDialog, NamePromptModal and DailyPlanModal: bouncy rise, drag down
+  to dismiss (distance 120px or flick 650px/s), backdrop dims with the drag,
+  rubber-band when pulled up. Sheets whose content scrolls are only draggable
+  by the handle.
+- **Swipe rows** run on motion values (no per-frame re-render), tick a haptic
+  and pop the icon when crossing the threshold, and fly off on delete (the
+  action fires at the same time, so the confirm sheet rises immediately);
+  they spring home if the delete is cancelled.
+- **Moments.** Task checkbox fills and draws a tick for ~320ms before the
+  row leaves; list items pop in with scale; the timer and focus-room clocks
+  roll changed digits (`RollingClock.jsx`); the focus room expands up with a
+  bounce; the active tab label pops in. Haptics (Android only, since iOS has
+  no web vibration API) on tab tap, session start, session saved, task done,
+  swipe threshold and sheet dismiss.
+
+Verified in headless Chrome against a stubbed API (tab slide overshoot,
+sheet drag/spring-back/dismiss, swipe armed state, cancel spring-back,
+check pop, no console errors). Not yet felt on a real phone.

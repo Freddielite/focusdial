@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
-import { motion } from "framer-motion";
 import { startSession } from "../api.js";
 import { useDeviceName } from "../hooks/useDeviceName.js";
 import { formatDuration } from "../format.js";
+import Sheet from "./Sheet.jsx";
 
 const MAX_PICKS = 3;
 
@@ -65,32 +65,7 @@ export default function DailyPlanModal({
   const greetingName = displayName ? `, ${displayName}` : "";
 
   return (
-    <motion.div
-      className="fd-modal-overlay fd-modal-overlay--sheet"
-      onClick={onClose}
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.15 }}
-    >
-      <motion.div
-        className="fd-panel fd-modal-panel fd-modal-panel--sheet fd-confirm-panel fd-daily-plan-modal"
-        onClick={(e) => e.stopPropagation()}
-        // Slides up from the bottom edge rather than popping in from the
-        // center - see the App.css comment on .fd-modal-panel--sheet.
-        // This one especially benefits: it's the longest of the three
-        // modals (morning plan or evening reflection can run several
-        // sections), and a bottom sheet's own max-height + scroll fits
-        // that better than a centered card competing for vertical space.
-        // No opacity fade on the panel itself - it has a solid
-        // background, so fading it in over the (also still-fading)
-        // backdrop briefly shows its text through both layers.
-        initial={{ y: "100%" }}
-        animate={{ y: 0 }}
-        exit={{ y: "100%" }}
-        transition={{ type: "spring", stiffness: 380, damping: 34 }}
-      >
-        <div className="fd-modal-panel--sheet__handle" />
+    <Sheet onClose={onClose} className="fd-confirm-panel fd-daily-plan-modal">
         <div className="fd-panel__label">
           {mode === "morning" ? `Good morning${greetingName}` : `How did today go${greetingName}?`}
         </div>
@@ -173,7 +148,6 @@ export default function DailyPlanModal({
             {mode === "morning" ? "Let's go" : "Done"}
           </button>
         </div>
-      </motion.div>
-    </motion.div>
+      </Sheet>
   );
 }

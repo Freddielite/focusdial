@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { spring } from "../motion.js";
 import { createBudget, updateBudget, deleteBudget, assignTagToBudget } from "../api.js";
 import { formatDuration } from "../format.js";
 import { useConfirm } from "./ConfirmDialog.jsx";
@@ -50,7 +51,7 @@ function BudgetEditForm({ budget, onCancel, onSaved }) {
       initial={{ opacity: 0, height: 0 }}
       animate={{ opacity: 1, height: "auto" }}
       exit={{ opacity: 0, height: 0 }}
-      transition={{ duration: 0.2 }}
+      transition={spring.smooth}
     >
       <div className="fd-manual-form__row">
         <label>

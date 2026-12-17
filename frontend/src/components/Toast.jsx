@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { spring } from "../motion.js";
 import FocusMark from "./FocusMark.jsx";
 
 const ToastContext = createContext(null);
@@ -100,7 +101,7 @@ export function ToastProvider({ children }) {
               initial={{ y: 16, scale: 0.96 }}
               animate={{ y: 0, scale: 1 }}
               exit={{ x: 40, scale: 0.96 }}
-              transition={{ type: "spring", stiffness: 380, damping: 30 }}
+              transition={spring.bouncy}
             >
               <span className="fd-toast__icon"><ToneIcon tone={t.tone} /></span>
               <div className="fd-toast__body">

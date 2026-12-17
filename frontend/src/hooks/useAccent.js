@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { startThemeFade } from "./themeFade.js";
 
 const STORAGE_KEY = "focusdial-accent";
 
@@ -27,7 +28,12 @@ export function useAccent() {
     }
   });
 
+  const mounted = useRef(false);
+
   useEffect(() => {
+    // Fade only on a real switch, never on first paint.
+    if (mounted.current) startThemeFade();
+    mounted.current = true;
     document.documentElement.setAttribute("data-accent", accent);
     try {
       localStorage.setItem(STORAGE_KEY, accent);

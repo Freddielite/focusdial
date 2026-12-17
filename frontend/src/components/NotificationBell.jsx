@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { spring } from "../motion.js";
 
 function BellIcon() {
   return (
@@ -120,7 +121,7 @@ export default function NotificationBell({ notifications, onNavigate }) {
             initial={{ scale: 0.85, y: -8 }}
             animate={{ scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.9, y: -6 }}
-            transition={{ type: "spring", stiffness: 420, damping: 30 }}
+            transition={spring.bouncy}
           >
             <div className="fd-bell-panel__head">
               <span>Notifications</span>

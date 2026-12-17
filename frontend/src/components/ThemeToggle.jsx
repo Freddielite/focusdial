@@ -1,4 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
+import { spring } from "../motion.js";
 
 // Cycle order matches the label order people expect from the old
 // segmented control: Auto → Light → Dark → Auto. One button, and the
@@ -60,7 +61,7 @@ export default function ThemeToggle({ theme, onChange }) {
           initial={{ rotate: -35, opacity: 0, scale: 0.6 }}
           animate={{ rotate: 0, opacity: 1, scale: 1 }}
           exit={{ rotate: 35, opacity: 0, scale: 0.6 }}
-          transition={{ duration: 0.22 }}
+          transition={spring.bouncy}
         >
           <Icon theme={current} />
         </motion.span>

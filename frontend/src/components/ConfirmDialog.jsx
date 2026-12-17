@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence } from "framer-motion";
+import Sheet from "./Sheet.jsx";
 
 const ConfirmContext = createContext(null);
 
@@ -40,29 +41,7 @@ export function ConfirmProvider({ children }) {
         {dialog && (
           // Clicking the backdrop cancels, same as the Cancel button -
           // matches how SessionEditModal's overlay already behaves.
-          <motion.div
-            className="fd-modal-overlay fd-modal-overlay--sheet"
-            onClick={() => choose(false)}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.15 }}
-          >
-            <motion.div
-              className="fd-panel fd-modal-panel fd-modal-panel--sheet fd-confirm-panel"
-              onClick={(e) => e.stopPropagation()}
-              // Slides up from the bottom edge rather than popping in
-              // from the center - see the App.css comment on
-              // .fd-modal-panel--sheet for why. No opacity fade on the
-              // panel itself: solid background, so fading it in over the
-              // (also still-fading) backdrop would briefly show its text
-              // through both layers.
-              initial={{ y: "100%" }}
-              animate={{ y: 0 }}
-              exit={{ y: "100%" }}
-              transition={{ type: "spring", stiffness: 380, damping: 34 }}
-            >
-              <div className="fd-modal-panel--sheet__handle" />
+          <Sheet onClose={() => choose(false)} className="fd-confirm-panel">
               <div className="fd-panel__label">{dialog.title}</div>
               {dialog.body && <div className="fd-confirm-body">{dialog.body}</div>}
               <div className="fd-confirm-actions">
@@ -78,8 +57,7 @@ export function ConfirmProvider({ children }) {
                   {dialog.confirmLabel}
                 </button>
               </div>
-            </motion.div>
-          </motion.div>
+            </Sheet>
         )}
       </AnimatePresence>
     </ConfirmContext.Provider>

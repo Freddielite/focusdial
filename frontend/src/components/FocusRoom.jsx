@@ -1,7 +1,9 @@
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
+import { spring } from "../motion.js";
 import { formatDuration, formatHour } from "../format.js";
+import RollingClock from "./RollingClock.jsx";
 
 // The full-screen "focus room" shown while a session runs, and the
 // wrap-up step after Stop & save. Purely presentational: TimerPanel owns
@@ -175,10 +177,13 @@ export default function FocusRoom({
           role="dialog"
           aria-modal="true"
           aria-label="Focus room"
-          initial={{ opacity: 0, y: 24 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: 24 }}
-          transition={{ duration: 0.28, ease: [0.2, 0.8, 0.2, 1] }}
+          // Opens like an app surface expanding up out of the Start
+          // button: rises and scales up with a bounce, shrinks back down
+          // on close.
+          initial={{ opacity: 0, y: 60, scale: 0.9 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: 40, scale: 0.94, transition: { duration: 0.22, ease: [0.4, 0, 1, 1] } }}
+          transition={spring.bouncy}
         >
           <div className="fd-room__inner">
             <div className="fd-room__top">
@@ -219,7 +224,7 @@ export default function FocusRoom({
                   initial={{ opacity: 0, height: 0 }}
                   animate={{ opacity: 1, height: "auto" }}
                   exit={{ opacity: 0, height: 0 }}
-                  transition={{ duration: 0.2 }}
+                  transition={spring.smooth}
                 >
                   <div className="fd-room__edit-inner">
                     <div className="fd-room__edit-label">Tag</div>
@@ -262,7 +267,7 @@ export default function FocusRoom({
                 <div className="fd-room__dial">
                   <TickDial progress={progress} />
                   <div className="fd-room__dial-center">
-                    <div className="fd-room__clock">{bigClock(elapsed)}</div>
+                    <div className="fd-room__clock"><RollingClock value={bigClock(elapsed)} /></div>
                     <div className="fd-room__caption">{caption}</div>
                   </div>
                 </div>

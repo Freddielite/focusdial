@@ -57,10 +57,10 @@ export default function TaskEditForm({ task, tags, onCancel, onSaved }) {
       // shared layout-projection system for the WHOLE page, not just
       // this element - not worth the risk of it touching unrelated
       // popovers/modals elsewhere for a purely cosmetic upgrade here.)
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
+      initial={{ opacity: 0, scale: 0.92 }}
+      animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.2 }}
+      transition={{ duration: 0.18, ease: "easeOut" }}
     >
       <div className="fd-manual-form__row">
         <label>

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
+import { spring } from "../motion.js";
 
 // Inline stroke icons (no icon dependency), drawn in a 24-box.
 function TabIcon({ id }) {
@@ -75,7 +76,7 @@ export default function TabNav({ active, onChange }) {
           aria-hidden="true"
           initial={false}
           animate={{ left: indicator.left, width: indicator.width }}
-          transition={{ type: "spring", stiffness: 520, damping: 42 }}
+          transition={spring.bouncy}
         />
       )}
       {TABS.map((tab) => {
@@ -88,11 +89,20 @@ export default function TabNav({ active, onChange }) {
             onClick={() => onChange(tab.id)}
             aria-current={isActive ? "page" : undefined}
             aria-label={tab.label}
-            whileTap={{ scale: 0.9 }}
-            transition={{ type: "spring", stiffness: 500, damping: 30 }}
+            whileTap={{ scale: 0.86 }}
+            transition={spring.snappy}
           >
             <span className="fd-tabnav__icon"><TabIcon id={tab.id} /></span>
-            {isActive && <span className="fd-tabnav__label">{tab.label}</span>}
+            {isActive && (
+              <motion.span
+                className="fd-tabnav__label"
+                initial={{ opacity: 0, scale: 0.6, x: -6 }}
+                animate={{ opacity: 1, scale: 1, x: 0 }}
+                transition={spring.bouncy}
+              >
+                {tab.label}
+              </motion.span>
+            )}
           </motion.button>
         );
       })}

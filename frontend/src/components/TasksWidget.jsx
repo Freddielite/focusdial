@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { haptic, spring } from "../motion.js";
 import { createTask, updateTask, deleteTask, bumpTask } from "../api.js";
 import { useConfirm } from "./ConfirmDialog.jsx";
 import { useToast } from "./Toast.jsx";
@@ -144,6 +145,7 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChang
   // screen changes. Rolled back on failure; cleared on the next
   // successful onDataChanged either way, since the real task list will
   // already reflect "done" by then.
+  const [checkingIds, setCheckingIds] = useState(() => new Set());
   const [optimisticDoneIds, setOptimisticDoneIds] = useState(() => new Set());
   // Which task row (by id) has its edit form expanded, or null - same
   // single-row-at-a-time toggle shape as SessionLog's editingId, so
@@ -190,9 +192,22 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChang
     // on the network. Only rolled back if the request actually fails -
     // on success we leave it hidden and let onDataChanged's refetch
     // bring in the real, server-confirmed state.
+    // Let the checkbox fill and pop first (~300ms) so completing a task
+    // registers as a small moment, then the row leaves and its
+    // neighbours glide up. The request goes out immediately either way.
+    haptic("success");
+    setCheckingIds((prev) => new Set(prev).add(task.id));
+    const request = updateTask(task.id, { status: "done" });
+    request.catch(() => {}); // handled below; silences the early-rejection warning
+    await new Promise((r) => setTimeout(r, 320));
+    setCheckingIds((prev) => {
+      const next = new Set(prev);
+      next.delete(task.id);
+      return next;
+    });
     setOptimisticDoneIds((prev) => new Set(prev).add(task.id));
     try {
-      await updateTask(task.id, { status: "done" });
+      await request;
       onDataChanged();
     } catch (err) {
       setOptimisticDoneIds((prev) => {
@@ -247,7 +262,7 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChang
         initial={{ opacity: 0, height: 0 }}
         animate={{ opacity: 1, height: "auto" }}
         exit={{ opacity: 0, height: 0 }}
-        transition={{ duration: 0.2 }}
+        transition={spring.smooth}
       >
       <form className="fd-quick-task-form" onSubmit={handleAdd}>
         <input
@@ -368,9 +383,9 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChang
               <motion.div
                 key={t.id}
                 layout
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0, x: 20 }}
+                initial={{ opacity: 0, scale: 0.92 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.9, transition: { duration: 0.18 } }}
                 className="fd-task-row-wrap"
               >
                 <SwipeableRow
@@ -386,7 +401,15 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChang
                     }`}
                     style={{ "--check-accent": t.tag_color || "var(--accent-session)" }}
                   >
-                  <button className="fd-task-checkbox" onClick={() => handleToggle(t)} aria-label="Mark done" />
+                  <button
+                    className={`fd-task-checkbox ${checkingIds.has(t.id) ? "fd-task-checkbox--checked" : ""}`}
+                    onClick={() => handleToggle(t)}
+                    aria-label="Mark done"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M5 12.5l4.5 4.5L19 7.5" />
+                    </svg>
+                  </button>
                   <button
                     type="button"
                     className="fd-check-card__body fd-task-row__body"

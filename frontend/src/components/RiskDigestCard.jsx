@@ -30,8 +30,8 @@ export default function RiskDigestCard({ digest }) {
             <motion.div
               key={item.key}
               layout
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
+              initial={{ opacity: 0, scale: 0.92 }}
+              animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0 }}
               className={`fd-risk-card__item fd-risk-card__item--${item.tone}`}
             >

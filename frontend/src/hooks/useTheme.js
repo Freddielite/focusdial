@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { startThemeFade } from "./themeFade.js";
 
 const STORAGE_KEY = "focusdial-theme";
 
@@ -12,7 +13,12 @@ export function useTheme() {
     return localStorage.getItem(STORAGE_KEY) || "system";
   });
 
+  const mounted = useRef(false);
+
   useEffect(() => {
+    // Fade only on a real switch, never on first paint.
+    if (mounted.current) startThemeFade();
+    mounted.current = true;
     const root = document.documentElement;
     if (theme === "system") {
       root.removeAttribute("data-theme");

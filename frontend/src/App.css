@@ -916,26 +916,37 @@
   box-sizing: border-box;
 }
 
-/* Smooth cross-fade when switching themes (Auto/Light/Dark, see
-   ThemeToggle.jsx + hooks/useTheme.js). Scoped to color-related
-   properties only - background, text, borders, shadows, and SVG
-   stroke/fill (for the inline icon set) - deliberately never layout
-   properties (width/height/padding/etc), so this can't introduce any
-   visual jank on its own, just a smoother color transition.
-   `background` (not just `background-color`) is included so panels
-   using a gradient variable also ease rather than snap; how smoothly an
-   actual multi-stop gradient interpolates varies a little by browser,
-   but this codebase's gradients are single-stop (effectively flat
-   colors), so in practice this reads as a clean fade in every browser
-   tested. Wrapped in the reduced-motion media query so anyone with that
-   OS preference gets an instant switch instead, per usual accessibility
-   practice for this kind of ambient motion. */
+/* ---------- Motion system ----------
+   Spring curves shared by every CSS-driven animation (framer-motion
+   animations use the matching springs in src/motion.js). --ease-spring
+   overshoots ~12% and settles; --ease-bounce overshoots ~25% - the
+   "solid bounce" used for presses and things popping into place.
+   Browsers without linear() fall back to a single-overshoot bezier. */
+:root {
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --ease-bounce: cubic-bezier(0.34, 1.8, 0.64, 1);
+  --ease-out-quick: cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --ease-spring: linear(0, 0.028, 0.103, 0.208, 0.331, 0.461, 0.589, 0.708, 0.815, 0.906, 0.980, 1.038, 1.079, 1.107, 1.122, 1.126, 1.123, 1.114, 1.101, 1.085, 1.069, 1.053, 1.038, 1.024, 1.012, 1.003, 0.996, 0.990, 0.987, 0.985, 0.984, 0.984, 0.986, 0.987, 0.989, 0.991, 0.993, 0.995, 0.997, 0.998, 1);
+    --ease-bounce: linear(0, 0.053, 0.191, 0.378, 0.584, 0.783, 0.956, 1.092, 1.186, 1.238, 1.254, 1.240, 1.204, 1.156, 1.104, 1.054, 1.010, 0.976, 0.952, 0.939, 0.936, 0.939, 0.948, 0.961, 0.974, 0.987, 0.998, 1.006, 1.012, 1.015, 1.016, 1.015, 1.013, 1.010, 1.007, 1.003, 1.001, 0.998, 0.997, 0.996, 1);
+  }
+}
+
+/* Theme cross-fade. This used to be a permanent universal 0.35s colour
+   transition, which made every tap feel laggy (a pressed button's colour
+   drifted in a third of a second late). Now hooks/useTheme.js and
+   hooks/useAccent.js add .fd-theming to <html> only for the duration of
+   an actual theme/accent switch. !important so it also wins over the
+   component-level transitions for that brief window. */
 @media (prefers-reduced-motion: no-preference) {
-  *,
-  *::before,
-  *::after {
-    transition: background 0.35s ease, background-color 0.35s ease, color 0.35s ease,
-      border-color 0.35s ease, box-shadow 0.35s ease, fill 0.35s ease, stroke 0.35s ease;
+  :root.fd-theming *,
+  :root.fd-theming *::before,
+  :root.fd-theming *::after {
+    transition: background 0.4s ease, background-color 0.4s ease, color 0.4s ease,
+      border-color 0.4s ease, box-shadow 0.4s ease, fill 0.4s ease, stroke 0.4s ease !important;
   }
 }
 
@@ -960,7 +971,6 @@ body {
   background-attachment: fixed;
   color: var(--parchment);
   font-family: var(--font-body);
-  transition: background 0.3s ease, color 0.3s ease;
   overscroll-behavior-y: contain;
   -webkit-tap-highlight-color: transparent;
   /* Backstop against a horizontally-overflowing child dragging the
@@ -1099,8 +1109,11 @@ button {
   font-weight: 700;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-crash__btn:hover {
   background: var(--grad-brass-hover);
+}
 }
 
 /* ---------- Splash ---------- */
@@ -1772,11 +1785,14 @@ button {
   border-radius: 20px;
   padding: 18px;
   box-shadow: var(--shadow-soft);
-  transition: box-shadow 0.2s ease, transform 0.2s ease, background 0.35s ease, color 0.35s ease, border-color 0.35s ease;
+  transition: box-shadow 200ms ease-out, transform 520ms var(--ease-bounce), background 140ms ease-out, color 140ms ease-out, border-color 140ms ease-out;
 }
+
+@media (hover: hover) and (pointer: fine) {
 
 .fd-panel:hover {
   box-shadow: 0 10px 24px -12px rgba(0, 0, 0, 0.55);
+}
 }
 
 .fd-panel__label {
@@ -1987,8 +2003,11 @@ button {
   line-height: 1.3;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-dropdown__trigger:hover:not(:disabled) {
   border-color: rgba(224, 169, 61, 0.4);
+}
 }
 
 .fd-dropdown__trigger:focus-visible {
@@ -2020,7 +2039,7 @@ button {
 .fd-dropdown__chevron {
   flex: none;
   color: var(--parchment-dim);
-  transition: transform 0.15s ease;
+  transition: transform 520ms var(--ease-bounce);
 }
 
 .fd-dropdown__chevron--open {
@@ -2154,9 +2173,12 @@ button {
   cursor: pointer;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-datefield__nav:hover {
   border-color: rgba(224, 169, 61, 0.4);
   color: var(--brass-strong);
+}
 }
 
 .fd-datefield__weekdays {
@@ -2185,8 +2207,11 @@ button {
   cursor: pointer;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-datefield__day:hover {
   background: rgba(224, 169, 61, 0.14);
+}
 }
 
 .fd-datefield__day--today {
@@ -2257,8 +2282,11 @@ button {
   flex-shrink: 0;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-datefield__time-opt:hover {
   background: rgba(224, 169, 61, 0.14);
+}
 }
 
 .fd-datefield__time-opt--selected {
@@ -2295,7 +2323,7 @@ button {
   letter-spacing: 0.03em;
   text-transform: uppercase;
   text-decoration: none;
-  transition: transform 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease, background 0.35s ease, color 0.35s ease;
+  transition: transform 520ms var(--ease-bounce), box-shadow 200ms ease-out, filter 180ms ease-out, background 140ms ease-out, color 140ms ease-out;
 }
 
 .fd-btn--start {
@@ -2304,10 +2332,13 @@ button {
   box-shadow: 0 6px 16px -6px rgba(201, 150, 44, 0.5);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-btn--start:hover:not(:disabled) {
   background: var(--grad-brass-hover);
   transform: translateY(-1px);
   box-shadow: 0 10px 20px -6px rgba(201, 150, 44, 0.6);
+}
 }
 
 .fd-btn--stop {
@@ -2316,9 +2347,12 @@ button {
   color: var(--focus-green);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-btn--stop:hover:not(:disabled) {
   background: linear-gradient(135deg, rgba(111, 162, 135, 0.15), transparent);
   transform: translateY(-1px);
+}
 }
 
 .fd-btn:disabled {
@@ -2460,7 +2494,7 @@ button {
 
 .fd-deadline-completed__chevron {
   color: var(--parchment-dim);
-  transition: transform 0.2s ease;
+  transition: transform 520ms var(--ease-bounce);
 }
 
 .fd-deadline-completed__chevron--open {
@@ -2654,16 +2688,19 @@ button {
   font-weight: 600;
   text-align: left;
   box-shadow: var(--shadow-soft);
-  transition: box-shadow 0.2s ease, transform 0.15s ease, border-color 0.2s ease;
+  transition: box-shadow 200ms ease-out, transform 520ms var(--ease-bounce), border-color 140ms ease-out;
 }
+
+@media (hover: hover) and (pointer: fine) {
 
 .fd-daily-ritual-card:hover {
   box-shadow: 0 10px 24px -12px rgba(0, 0, 0, 0.55);
   border-color: var(--brass);
 }
+}
 
 .fd-daily-ritual-card:active {
-  transform: scale(0.98);
+  transform: scale(0.975);
 }
 
 .fd-daily-ritual-card__icon {
@@ -2753,8 +2790,11 @@ button {
   min-height: 32px;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-daily-plan-modal__event .fd-link-btn:hover:not(:disabled) {
   border-color: rgba(224, 169, 61, 0.4);
+}
 }
 
 .fd-day-detail-panel {
@@ -2868,12 +2908,18 @@ button {
   border-radius: 3px 3px 0 0;
   padding: 0;
   cursor: pointer;
-  transition: height 0.3s ease, background 0.35s ease, opacity 0.15s ease;
+  transition: height 800ms var(--ease-spring), background 140ms ease-out, opacity 180ms ease-out, transform 520ms var(--ease-bounce);
 }
 
-.fd-trend-bar:hover,
 .fd-trend-bar:focus-visible {
   opacity: 0.8;
+}
+
+@media (hover: hover) and (pointer: fine) {
+
+.fd-trend-bar:hover {
+  opacity: 0.8;
+}
 }
 
 .fd-trend-bar--current {
@@ -2944,12 +2990,18 @@ button {
   border-radius: 3px 3px 0 0;
   padding: 0;
   cursor: pointer;
-  transition: height 0.3s ease, background 0.35s ease, opacity 0.15s ease;
+  transition: height 800ms var(--ease-spring), background 140ms ease-out, opacity 180ms ease-out, transform 520ms var(--ease-bounce);
 }
 
-.fd-weekday-bar:hover,
 .fd-weekday-bar:focus-visible {
   opacity: 0.8;
+}
+
+@media (hover: hover) and (pointer: fine) {
+
+.fd-weekday-bar:hover {
+  opacity: 0.8;
+}
 }
 
 /* Same sage-green used for the best-hour wedge in HourDial - one
@@ -3055,7 +3107,7 @@ button {
 .fd-tag-row__bar {
   height: 100%;
   position: relative;
-  transition: width 0.6s ease, background 0.35s ease;
+  transition: width 800ms var(--ease-spring), background 140ms ease-out, transform 520ms var(--ease-bounce);
 }
 
 .fd-tag-row__bar::after {
@@ -3083,7 +3135,7 @@ button {
 .fd-log-list {
   display: flex;
   flex-direction: column;
-  transition: opacity 0.15s ease;
+  transition: opacity 180ms ease-out;
 }
 
 .fd-log-list--loading {
@@ -3293,8 +3345,11 @@ button {
   padding: 4px;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-icon-btn:hover {
   color: var(--rust);
+}
 }
 
 .fd-icon-btn--active {
@@ -3311,9 +3366,13 @@ button {
    a button that's actually just correctly toggled on. Matching
    specificity (two classes) plus later source order makes the active
    state win instead, on both touch and real mouse hover. */
-.fd-icon-btn.fd-icon-btn--active,
+.fd-icon-btn.fd-icon-btn--active {
+  color: var(--brass);
+}
+@media (hover: hover) and (pointer: fine) {
 .fd-icon-btn.fd-icon-btn--active:hover {
   color: var(--brass);
+}
 }
 
 /* ---------- Tag manager ---------- */
@@ -3358,21 +3417,27 @@ button {
   background: var(--grad-input);
   color: var(--parchment-dim);
   line-height: 1;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background 140ms ease-out, color 140ms ease-out, transform 520ms var(--ease-bounce);
 }
+
+@media (hover: hover) and (pointer: fine) {
 
 .fd-tag-chip .fd-icon-btn:hover {
   background: rgba(201, 150, 44, 0.18);
   color: var(--brass);
+}
 }
 
 .fd-tag-chip .fd-icon-btn--delete {
   padding: 3px 8px;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-tag-chip .fd-icon-btn--delete:hover {
   background: rgba(178, 74, 58, 0.18);
   color: var(--rust);
+}
 }
 
 .fd-tag-chip--archived {
@@ -3418,7 +3483,7 @@ button {
 
 .fd-tag-manager__chevron {
   font-size: 10px;
-  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform 520ms var(--ease-bounce);
 }
 
 .fd-tag-manager__list--archived {
@@ -3559,7 +3624,7 @@ button {
   font-family: var(--font-body);
   font-size: 12px;
   cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  transition: background 140ms ease-out, color 140ms ease-out, border-color 140ms ease-out, transform 520ms var(--ease-bounce);
 }
 
 /* Each quality has its own tint once selected - green/gray/rust, same
@@ -3859,8 +3924,11 @@ button {
   border-color: var(--accent-deadline);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-task-row--deadline .fd-task-checkbox:hover {
   background: rgba(255, 122, 92, 0.2);
+}
 }
 
 .fd-task-row__badge {
@@ -3978,11 +4046,14 @@ button {
   font-family: var(--font-display);
   font-weight: 600;
   font-size: 13.5px;
-  transition: background 0.2s ease, opacity 0.15s ease;
+  transition: background 140ms ease-out, opacity 180ms ease-out, transform 520ms var(--ease-bounce);
 }
+
+@media (hover: hover) and (pointer: fine) {
 
 .fd-priority-card__start:hover:not(:disabled) {
   background: var(--grad-brass-hover);
+}
 }
 
 .fd-priority-card__start:disabled {
@@ -4063,11 +4134,14 @@ button {
   font-family: var(--font-display);
   font-weight: 600;
   font-size: 12.5px;
-  transition: background 0.15s ease, opacity 0.15s ease;
+  transition: background 140ms ease-out, opacity 180ms ease-out, transform 520ms var(--ease-bounce);
 }
+
+@media (hover: hover) and (pointer: fine) {
 
 .fd-open-slots-card__row-start:hover:not(:disabled) {
   background: rgba(77, 163, 255, 0.14);
+}
 }
 
 .fd-open-slots-card__row-start:disabled {
@@ -4124,11 +4198,14 @@ button {
   font-family: var(--font-display);
   font-weight: 600;
   font-size: 13px;
-  transition: background 0.2s ease, opacity 0.15s ease;
+  transition: background 140ms ease-out, opacity 180ms ease-out, transform 520ms var(--ease-bounce);
 }
+
+@media (hover: hover) and (pointer: fine) {
 
 .fd-suggestion-card__start:hover:not(:disabled) {
   background: rgba(217, 146, 44, 0.12);
+}
 }
 
 .fd-suggestion-card__start:disabled {
@@ -4143,19 +4220,33 @@ button {
   gap: 20px;
 }
 
-/* Tab-switch fade-in. Applied by TabPanel (App.jsx) and removed again by
-   a timer after 250ms - deliberately not left to the animation itself to
-   finish. When a browser freezes animations (iOS/installed PWAs do this
-   under throttling), a paused fade sits on its first frame, opacity 0,
-   indefinitely; dropping the class unconditionally guarantees the tab
-   ends up fully visible either way. */
+/* Tab switch: the new tab slides in from the side you're travelling
+   towards (--tab-dir is +1 or -1, set by TabPanel in App.jsx) and lands
+   with a spring overshoot, while a short fade hides the swap.
+   The class is removed by a timer after ~480ms - deliberately not left
+   to the animation to finish. When a browser freezes animations
+   (iOS/installed PWAs do this under throttling), a paused animation sits
+   on its first frame indefinitely; dropping the class unconditionally
+   guarantees the tab ends up visible and in place either way. The same
+   timer also limits the window in which the transform makes the panel
+   the containing block for position:fixed descendants to that ~480ms;
+   every modal in the app is rendered outside the panel anyway. */
 .fd-tab-panel--entering {
-  animation: fd-view-in 160ms ease-out;
+  animation:
+    fd-view-slide 440ms var(--ease-spring),
+    fd-view-fade 180ms ease-out;
 }
 
-@keyframes fd-view-in {
-  /* Opacity only - a transform here would briefly make the panel the
-     containing block for any position:fixed modal opened inside it. */
+@keyframes fd-view-slide {
+  from {
+    transform: translateX(calc(var(--tab-dir, 1) * 36px));
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes fd-view-fade {
   from {
     opacity: 0;
   }
@@ -4166,7 +4257,7 @@ button {
 
 @media (prefers-reduced-motion: reduce) {
   .fd-tab-panel--entering {
-    animation: none;
+    animation: fd-view-fade 120ms ease-out;
   }
 }
 
@@ -4287,13 +4378,16 @@ button {
   border: 1px solid var(--glass-border);
   background: color-mix(in srgb, var(--brass) 10%, transparent);
   color: var(--brass);
-  transition: background 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease, color 0.35s ease, border-color 0.35s ease;
+  transition: background 140ms ease-out, transform 520ms var(--ease-bounce), box-shadow 200ms ease-out, color 140ms ease-out, border-color 140ms ease-out;
 }
+
+@media (hover: hover) and (pointer: fine) {
 
 .fd-theme-btn:hover {
   background: color-mix(in srgb, var(--brass) 18%, transparent);
   transform: translateY(-1px);
   box-shadow: 0 6px 16px -8px rgba(201, 150, 44, 0.55);
+}
 }
 
 .fd-theme-btn__icon {
@@ -4372,8 +4466,11 @@ button {
   line-height: 1;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-bell-panel__close:hover {
   color: var(--parchment);
+}
 }
 
 .fd-bell-panel__actions {
@@ -4413,15 +4510,18 @@ button {
   border: none;
   border-bottom: 1px solid var(--glass-border);
   text-align: left;
-  transition: background 0.15s ease, color 0.35s ease, border-color 0.35s ease;
+  transition: background 140ms ease-out, color 140ms ease-out, border-color 140ms ease-out, transform 520ms var(--ease-bounce);
 }
 
 .fd-bell-item:last-child {
   border-bottom: none;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-bell-item:hover {
   background: color-mix(in srgb, var(--brass) 6%, transparent);
+}
 }
 
 .fd-bell-item--unread {
@@ -4544,12 +4644,15 @@ button {
   font-size: 12.5px;
   padding: 6px 12px;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  transition: background 140ms ease-out, border-color 140ms ease-out, transform 520ms var(--ease-bounce);
 }
+
+@media (hover: hover) and (pointer: fine) {
 
 .fd-toast__action:hover {
   background: rgba(242, 195, 104, 0.1);
   border-color: var(--brass-strong);
+}
 }
 
 .fd-toast__close {
@@ -4562,7 +4665,9 @@ button {
   padding: 0;
   line-height: 1;
 }
+@media (hover: hover) and (pointer: fine) {
 .fd-toast__close:hover { color: var(--parchment); }
+}
 
 @media (max-width: 720px) {
   .fd-toast-region {
@@ -4585,7 +4690,7 @@ button {
   padding: 2px;
   display: inline-flex;
   align-items: center;
-  transition: background 0.2s ease, border-color 0.2s ease;
+  transition: background 140ms ease-out, border-color 140ms ease-out, transform 520ms var(--ease-bounce);
   flex-shrink: 0;
 }
 
@@ -4594,7 +4699,7 @@ button {
   height: 21px;
   border-radius: 50%;
   background: var(--parchment-dim);
-  transition: transform 0.2s ease, background 0.2s ease;
+  transition: transform 520ms var(--ease-bounce), background 140ms ease-out;
 }
 
 .fd-switch--on {
@@ -4669,7 +4774,7 @@ button {
   opacity: 0.45;
   filter: blur(1.5px);
   pointer-events: none;
-  transition: opacity 0.2s ease, filter 0.2s ease;
+  transition: opacity 180ms ease-out, filter 180ms ease-out;
 }
 
 .fd-set-card--danger {
@@ -4789,11 +4894,14 @@ button {
   box-shadow: 0 6px 16px -6px rgba(232, 90, 62, 0.5);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-btn--danger:hover:not(:disabled) {
   background: #ff7c64;
   border-color: #ff7c64;
   transform: translateY(-1px);
   box-shadow: 0 10px 20px -6px rgba(232, 90, 62, 0.6);
+}
 }
 
 /* ---------- Export section ---------- */
@@ -4846,7 +4954,7 @@ button {
   font-size: 13px;
   color: var(--parchment);
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition: border-color 140ms ease-out, background 140ms ease-out, transform 520ms var(--ease-bounce);
 }
 
 .fd-reset__item--on {
@@ -5089,12 +5197,15 @@ button {
   letter-spacing: 0.15px;
   padding: 10px 12px;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
-  transition: background 0.15s ease, box-shadow 0.15s ease;
+  transition: background 140ms ease-out, box-shadow 200ms ease-out, transform 520ms var(--ease-bounce);
 }
+
+@media (hover: hover) and (pointer: fine) {
 
 .fd-auth-google:hover {
   background: #f8f9fa;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
 }
 
 .fd-auth-google:active {
@@ -5218,7 +5329,10 @@ button {
   background: none; border: 0; padding: 0.25rem 0; margin-top: 0.25rem;
   color: inherit; opacity: 0.75; text-decoration: underline; cursor: pointer; font: inherit; align-self: center;
 }
-.fd-auth-link:hover, .fd-auth-link:focus-visible { opacity: 1; }
+.fd-auth-link:focus-visible { opacity: 1; }
+@media (hover: hover) and (pointer: fine) {
+.fd-auth-link:hover { opacity: 1; }
+}
 
 /* Settings -> Account & security */
 .fd-sec { display: flex; flex-direction: column; }
@@ -5385,8 +5499,11 @@ body {
   font-size: 16px;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-text-link:hover {
   color: var(--orange);
+}
 }
 
 .fd-empty {
@@ -5419,8 +5536,11 @@ body {
   box-shadow: none;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-panel:hover {
   box-shadow: none;
+}
 }
 
 .fd-panel__label {
@@ -5514,9 +5634,12 @@ body {
   box-shadow: none;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-btn--start:hover:not(:disabled) {
   background: var(--orange-hover);
   box-shadow: none;
+}
 }
 
 .fd-btn--stop {
@@ -5533,8 +5656,11 @@ body {
   text-underline-offset: 3px;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-link-btn:hover:not(:disabled) {
   color: var(--orange);
+}
 }
 
 .fd-icon-btn {
@@ -5562,9 +5688,12 @@ body {
   line-height: 0.6;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-ink-btn:hover {
   background: var(--orange);
   color: var(--on-accent);
+}
 }
 
 .fd-cream-btn {
@@ -5578,8 +5707,11 @@ body {
   font-size: 15px;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-cream-btn:hover {
   background: #fff;
+}
 }
 
 .fd-outline-pill {
@@ -5592,8 +5724,11 @@ body {
   font-size: 15px;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-outline-pill:hover {
   border-color: var(--parchment);
+}
 }
 
 .fd-wide-btn {
@@ -5615,8 +5750,11 @@ body {
   color: var(--on-accent);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-wide-btn--primary:hover:not(:disabled) {
   background: var(--orange-hover);
+}
 }
 
 .fd-wide-btn--outline {
@@ -5625,9 +5763,12 @@ body {
   border-color: var(--parchment);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-wide-btn--outline:hover:not(:disabled) {
   background: var(--parchment);
   color: var(--page);
+}
 }
 
 .fd-wide-btn:disabled {
@@ -5650,12 +5791,18 @@ body {
   font-size: 14px;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-card-actions button:hover {
   color: var(--parchment);
 }
+}
+
+@media (hover: hover) and (pointer: fine) {
 
 .fd-card-actions__danger:hover {
   color: var(--rust) !important;
+}
 }
 
 .fd-pill {
@@ -5748,8 +5895,11 @@ body {
   font-size: 16px;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-chip:hover:not(:disabled) {
   border-color: var(--on-ink-dim);
+}
 }
 
 .fd-chip--on {
@@ -5759,8 +5909,11 @@ body {
   font-weight: 600;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-chip--on:hover:not(:disabled) {
   border-color: var(--on-ink);
+}
 }
 
 .fd-chip--static {
@@ -5901,8 +6054,11 @@ body {
   font-size: 18px;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-avatar:hover {
   filter: brightness(1.05);
+}
 }
 
 @media (max-width: 720px) {
@@ -6050,7 +6206,7 @@ body {
   height: 100%;
   border-radius: 999px;
   background: var(--orange);
-  transition: width 0.6s ease;
+  transition: width 800ms var(--ease-spring);
 }
 
 .fd-hero__goal-fill--met {
@@ -6186,16 +6342,19 @@ body {
   background: var(--orange);
   color: var(--on-accent);
   font: 700 21px/1 var(--font-body);
-  transition: transform 0.15s ease, background 0.2s ease;
+  transition: transform 520ms var(--ease-bounce), background 140ms ease-out;
   font-size: 18px;
 }
+
+@media (hover: hover) and (pointer: fine) {
 
 .fd-session-card__start:hover:not(:disabled) {
   background: var(--orange-hover);
 }
+}
 
 .fd-session-card__start:active:not(:disabled) {
-  transform: scale(0.985);
+  transform: scale(0.975);
 }
 
 .fd-session-card__start:disabled {
@@ -6214,8 +6373,11 @@ body {
   font-size: 15px;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-session-card__backfill:hover {
   color: var(--on-ink);
+}
 }
 
 .fd-session-card .fd-inline-error {
@@ -6296,8 +6458,11 @@ body {
   white-space: nowrap;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-session-card__ghost:hover:not(:disabled) {
   border-color: var(--on-ink);
+}
 }
 
 /* ---------- Today: "Do this next" ---------- */
@@ -6355,8 +6520,11 @@ body {
   font-size: 16px;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-priority-card__start:hover:not(:disabled) {
   background: #f2eee6;
+}
 }
 
 .fd-priority-card__start:disabled {
@@ -6373,9 +6541,12 @@ body {
   font-size: 16px;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-priority-card .fd-priority-card__skip:hover {
   border-color: #fff;
   color: #fff;
+}
 }
 
 .fd-priority-card .fd-inline-error {
@@ -6435,8 +6606,11 @@ body {
   padding: 0;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-task-checkbox:hover {
   background: var(--chip);
+}
 }
 
 .fd-task-row__body {
@@ -6576,9 +6750,15 @@ body {
   color: var(--on-ink);
 }
 
-.fd-room__round-btn:hover:not(:disabled),
 .fd-room__round-btn--on {
   border-color: var(--on-ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
+
+.fd-room__round-btn:hover:not(:disabled) {
+  border-color: var(--on-ink);
+}
 }
 
 .fd-room__round-btn:disabled {
@@ -6787,8 +6967,11 @@ body {
   font: 700 24px/1 var(--font-body);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-room__primary:hover:not(:disabled) {
   background: var(--orange-hover);
+}
 }
 
 .fd-room__primary:disabled {
@@ -6799,8 +6982,11 @@ body {
   background: #f2eee6;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-room__primary--light:hover:not(:disabled) {
   background: #fff;
+}
 }
 
 .fd-room__stop-glyph {
@@ -6820,8 +7006,11 @@ body {
   text-underline-offset: 4px;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-room__back:hover {
   color: #fff;
+}
 }
 
 .fd-room__wrap {
@@ -6868,8 +7057,11 @@ body {
   font: 700 clamp(15px, 4.3vw, 20px)/1 var(--font-body);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-room__rate:hover {
   border-color: #6b6255;
+}
 }
 
 .fd-room__rate--on {
@@ -6878,8 +7070,11 @@ body {
   color: var(--on-accent);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-room__rate--on:hover {
   border-color: var(--orange);
+}
 }
 
 .fd-room__input {
@@ -7099,9 +7294,12 @@ body {
   padding: 0;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 button.fd-heatmap__cell:hover:not(:disabled) {
   outline: 2px solid var(--parchment-dim);
   outline-offset: 1px;
+}
 }
 
 .fd-heatmap__cell--0 { background: var(--heat-0); }
@@ -7752,12 +7950,18 @@ select,
 }
 
 a,
-a:hover,
 button,
-button:hover,
 .fd-link-btn,
 .fd-text-link {
   text-decoration: none !important;
+}
+
+@media (hover: hover) and (pointer: fine) {
+
+a:hover,
+button:hover {
+  text-decoration: none !important;
+}
 }
 
 button {
@@ -7770,12 +7974,41 @@ button {
 button:not(:disabled),
 a.fd-btn,
 .fd-heatmap__cell {
-  transition: transform 0.12s ease, background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease, opacity 0.2s ease;
+  transition: transform 520ms var(--ease-bounce), background-color 140ms ease-out, color 140ms ease-out, border-color 140ms ease-out, opacity 180ms ease-out;
+}
+
+/* Press feedback: things you can tap squash the instant a finger lands
+   (fast, no bounce) and spring back with overshoot on release. The
+   release timing lives on the base state so it applies when :active
+   ends; :active swaps in a near-instant press-down. Elements with their
+   own `transition` rule include `transform ... var(--ease-bounce)` too. */
+@media (prefers-reduced-motion: no-preference) {
+  :where(button, a.fd-btn, [role="button"], [role="tab"], [role="radio"], [role="switch"], summary, label.fd-check-card) {
+    transition: transform 520ms var(--ease-bounce), background 140ms ease-out, color 140ms ease-out,
+      border-color 140ms ease-out, box-shadow 200ms ease-out, opacity 180ms ease-out;
+  }
 }
 
 button:not(:disabled):active,
-a.fd-btn:active {
-  transform: scale(0.97);
+a.fd-btn:active,
+[role="button"]:active,
+summary:active {
+  transform: scale(0.94);
+  transition-duration: 90ms;
+  transition-timing-function: var(--ease-out-quick);
+}
+
+/* Big surfaces squash less - a whole card at 0.94 looks like it fell. */
+.fd-panel:active:has(> button:only-child),
+.fd-daily-ritual-card:active,
+.fd-session-card__start:active:not(:disabled),
+.fd-priority-card__start:active,
+.fd-suggestion-card__start:active,
+.fd-open-slots-card__row-start:active,
+.fd-bell-item:active,
+.fd-reset__item:active {
+  transform: scale(0.975);
+  transition-duration: 90ms;
 }
 
 :focus:not(:focus-visible) {
@@ -7806,10 +8039,13 @@ a.fd-btn:active {
   text-align: center;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-link-btn:hover:not(:disabled),
 .fd-text-link:hover {
   color: var(--parchment);
   background: color-mix(in srgb, var(--chip) 80%, var(--parchment) 20%);
+}
 }
 
 .fd-link-btn:disabled {
@@ -7821,9 +8057,12 @@ a.fd-btn:active {
   color: var(--page);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-text-link:hover {
   background: var(--orange);
   color: var(--on-accent);
+}
 }
 
 .fd-section-head {
@@ -7998,9 +8237,12 @@ a.fd-btn:active {
   font: 600 16px/1 var(--font-body);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-room__back:hover {
   background: var(--room-input);
   color: #fff;
+}
 }
 
 .fd-room__edit-inner {
@@ -8019,9 +8261,12 @@ a.fd-btn:active {
   margin-top: -6px;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-session-card__backfill:hover {
   background: var(--ink-2);
   color: var(--on-ink);
+}
 }
 
 /* ---------- Shared: card titles, labels, numbers ---------- */
@@ -8180,8 +8425,11 @@ a.fd-btn:active {
   margin-top: 2px;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-bell-item:hover {
   background: var(--walnut-raised);
+}
 }
 
 .fd-bell-item--unread {
@@ -8327,6 +8575,42 @@ a.fd-btn:active {
   border-radius: 999px;
   background: var(--line);
   margin-bottom: 14px;
+  position: relative;
+  cursor: grab;
+  touch-action: none;
+}
+
+/* Bigger invisible grab zone around the 5px handle bar. */
+.fd-modal-panel--sheet__handle::before {
+  content: "";
+  position: absolute;
+  inset: -14px -60px -10px;
+}
+
+/* Short sheets can be dragged from anywhere, so the browser mustn't
+   claim the vertical pan for scrolling. */
+.fd-modal-panel--draggable {
+  touch-action: none;
+}
+
+/* The sheet overlay itself is transparent; its dim + blur live on a
+   separate layer (Sheet.jsx) whose opacity follows the drag. */
+.fd-modal-overlay.fd-sheet-overlay {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.fd-sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(16, 14, 11, 0.55);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+.fd-modal-panel--sheet {
+  position: relative;
 }
 
 .fd-confirm-body {
@@ -8554,8 +8838,11 @@ input[type="checkbox"] {
   background: transparent;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-log-row .fd-icon-btn:hover {
   background: var(--chip);
+}
 }
 
 .fd-log-period-stats {
@@ -8922,9 +9209,12 @@ input[type="checkbox"] {
   font: 600 15px/1 var(--font-body);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .fd-auth-link:hover {
   background: var(--chip);
   color: var(--parchment);
+}
 }
 
 .fd-auth-google {
@@ -9033,10 +9323,17 @@ input[type="checkbox"] {
   font: 600 13px/1 var(--font-body);
 }
 
-.fd-priority-card .fd-priority-card__skip,
+.fd-priority-card .fd-priority-card__skip {
+  background: transparent;
+  color: #fff;
+}
+
+@media (hover: hover) and (pointer: fine) {
+
 .fd-priority-card .fd-priority-card__skip:hover {
   background: transparent;
   color: #fff;
+}
 }
 
 /* ---------- Settings: ordered, collapsible sections ---------- */
@@ -9105,7 +9402,7 @@ input[type="checkbox"] {
   border-radius: 50%;
   background: var(--chip);
   color: var(--parchment);
-  transition: transform 0.24s ease, background-color 0.2s ease;
+  transition: transform 520ms var(--ease-bounce), background-color 140ms ease-out;
 }
 
 .fd-set-section--open > .fd-set-section__header .fd-set-section__chevron,
@@ -9208,4 +9505,89 @@ input[type="checkbox"] {
 .fd-set-static {
   white-space: normal;
   text-align: right;
+}
+
+/* Swipe action background deepens once the swipe will commit. */
+.fd-swipe-row__action {
+  transition: filter 160ms ease-out;
+}
+
+.fd-swipe-row__action--armed {
+  filter: saturate(1.25) brightness(1.08);
+}
+
+/* Task checkbox: an empty box whose tick draws in and pops when a task
+   is completed (TasksWidget holds the --checked class for ~320ms before
+   the row leaves the list). */
+.fd-task-checkbox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fd-task-checkbox svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 22;
+  stroke-dashoffset: 22;
+}
+
+.fd-task-checkbox--checked {
+  background: var(--check-accent, var(--focus-green)) !important;
+  border-color: var(--check-accent, var(--focus-green)) !important;
+  animation: fd-check-pop 420ms var(--ease-bounce);
+}
+
+.fd-task-checkbox--checked svg {
+  animation: fd-check-draw 220ms 60ms ease-out forwards;
+}
+
+@keyframes fd-check-pop {
+  0% { transform: scale(0.7); }
+  100% { transform: scale(1); }
+}
+
+@keyframes fd-check-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fd-task-checkbox--checked { animation: none; }
+  .fd-task-checkbox--checked svg { animation: none; stroke-dashoffset: 0; }
+}
+
+/* Rolling clock digits (RollingClock.jsx). Only digits whose value
+   changed remount, so only they replay the roll. */
+.fd-roll {
+  display: inline-flex;
+  font-variant-numeric: tabular-nums;
+}
+
+.fd-roll__digit {
+  display: inline-block;
+  animation: fd-digit-in 460ms var(--ease-spring);
+}
+
+@keyframes fd-digit-in {
+  from {
+    transform: translateY(55%);
+    opacity: 0;
+  }
+  45% {
+    opacity: 1;
+  }
+  to {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fd-roll__digit {
+    animation: none;
+  }
 }

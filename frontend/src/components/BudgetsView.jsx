@@ -1,4 +1,5 @@
 import { motion, AnimatePresence } from "framer-motion";
+import { spring } from "../motion.js";
 import { formatDuration } from "../format.js";
 
 // Weekly time budgets as dark cards: a ring for progress against the
@@ -45,7 +46,7 @@ function Ring({ pct }) {
           strokeDasharray={RING_C}
           initial={{ strokeDashoffset: RING_C }}
           animate={{ strokeDashoffset: RING_C * (1 - p) }}
-          transition={{ duration: 0.8, ease: "easeOut" }}
+          transition={spring.fill}
           transform="rotate(-90 80 80)"
         />
       )}
@@ -85,7 +86,7 @@ export default function BudgetsView({ budgets, onManageBudgets }) {
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.97 }}
-              transition={{ duration: 0.25 }}
+              transition={spring.smooth}
               className="fd-dark-card fd-budget-card"
               style={{ "--budget-color": b.color || "var(--orange)" }}
             >
@@ -132,7 +133,7 @@ export default function BudgetsView({ budgets, onManageBudgets }) {
                             className={`fd-budget-days__bar ${i === todayIdx ? "fd-budget-days__bar--today" : ""}`}
                             initial={{ height: "0%" }}
                             animate={{ height: `${Math.min(1, secs / scale) * 100}%` }}
-                            transition={{ duration: 0.6, ease: "easeOut" }}
+                            transition={spring.fill}
                             title={formatDuration(secs)}
                           />
                         )}

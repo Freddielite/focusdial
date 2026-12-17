@@ -3,7 +3,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import Splash from "./components/Splash.jsx";
 import TopLoadingBar from "./components/TopLoadingBar.jsx";
 import PullToRefresh from "./components/PullToRefresh.jsx";
-import TabNav from "./components/TabNav.jsx";
+import TabNav, { TABS } from "./components/TabNav.jsx";
+import { haptic } from "./motion.js";
 import { useNotifications } from "./hooks/useNotifications.js";
 import FocusMark from "./components/FocusMark.jsx";
 import NotificationBell from "./components/NotificationBell.jsx";
@@ -91,14 +92,30 @@ const LEGACY_TABS = { budgets: "plan", reminders: "plan" };
 // remounts on every switch. Plays a short CSS fade-in, then drops the
 // class on a plain timer - see .fd-tab-panel--entering in App.css for
 // why the timer, not the animation, decides when the fade is over.
-const TAB_FADE_MS = 250;
-function TabPanel({ children }) {
-  const [entering, setEntering] = useState(true);
+// How long the entering class stays on. The slide itself is ~440ms; the
+// class is then removed by a timer regardless of whether the animation
+// reports finishing (see the CSS comment on .fd-tab-panel--entering).
+const TAB_FADE_MS = 480;
+const TAB_ORDER = TABS.map((t) => t.id);
+
+// `dir` is +1 when moving right along the tab bar, -1 when moving left,
+// 0 for the first view shown (no slide). The new content arrives from
+// the side you're travelling towards, like a native pager.
+function TabPanel({ children, dir = 0 }) {
+  const [entering, setEntering] = useState(dir !== 0);
   useEffect(() => {
+    if (!entering) return undefined;
     const timer = setTimeout(() => setEntering(false), TAB_FADE_MS);
     return () => clearTimeout(timer);
-  }, []);
-  return <div className={entering ? "fd-tab-panel fd-tab-panel--entering" : "fd-tab-panel"}>{children}</div>;
+  }, [entering]);
+  return (
+    <div
+      className={entering ? "fd-tab-panel fd-tab-panel--entering" : "fd-tab-panel"}
+      style={entering ? { "--tab-dir": dir } : undefined}
+    >
+      {children}
+    </div>
+  );
 }
 
 export default function App({ user, onLogout, onUserUpdated }) {
@@ -117,11 +134,21 @@ export default function App({ user, onLogout, onUserUpdated }) {
   // link via ?tab=... - read once at mount rather than defaulting to
   // "today" and switching in an effect, so there's no visible flash of
   // the wrong tab before the switch happens.
-  const [activeTab, setActiveTab] = useState(() => {
+  // The tab and the direction we arrived from travel together, so the
+  // slide direction is always consistent with the tab that rendered it.
+  const [tabState, setTabState] = useState(() => {
     const raw = new URLSearchParams(window.location.search).get("tab");
     const tab = LEGACY_TABS[raw] || raw;
-    return VALID_TABS.has(tab) ? tab : "today";
+    return { tab: VALID_TABS.has(tab) ? tab : "today", dir: 0 };
   });
+  const activeTab = tabState.tab;
+  const setActiveTab = useCallback((next) => {
+    setTabState((prev) => {
+      if (prev.tab === next) return prev;
+      const dir = TAB_ORDER.indexOf(next) >= TAB_ORDER.indexOf(prev.tab) ? 1 : -1;
+      return { tab: next, dir };
+    });
+  }, []);
   // Set when a link elsewhere (e.g. Budgets tab's "Manage budgets")
   // wants Settings to open scrolled to and highlighting a specific
   // section, instead of just landing at the top. SettingsView consumes
@@ -1020,7 +1047,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
           className="fd-shell"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          transition={{ duration: 0.5 }}
+          transition={{ duration: 0.18, ease: "easeOut" }}
         >
           <TopLoadingBar active={!loaded || waking} />
 
@@ -1097,7 +1124,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
               // one never mounted (the blank-screen-on-tab-switch bug).
               // Tabs now swap in the same commit; TabPanel's fade-in gives
               // the transition without anything having to "finish" first.
-              <TabPanel key={activeTab}>
+              <TabPanel key={activeTab} dir={tabState.dir}>
                 {activeTab === "today" && (
                   <TodayView
                     key="today"
@@ -1203,6 +1230,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
             onChange={(id) => {
               // Re-tapping the tab you're already on scrolls back to the
               // top (standard tab-bar behaviour) instead of doing nothing.
+              haptic("tick");
               if (id === activeTab) window.scrollTo({ top: 0, behavior: "smooth" });
               else setActiveTab(id);
             }}

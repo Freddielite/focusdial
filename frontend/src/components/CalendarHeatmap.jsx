@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { spring } from "../motion.js";
 import { formatDuration } from "../format.js";
 import { startOfLocalDay } from "../analytics.js";
 import { QUALITY_LABEL } from "./SessionLog.jsx";
@@ -150,7 +151,7 @@ export default function CalendarHeatmap({ daily, streakDays, history }) {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.15 }}
+            transition={{ duration: 0.18, ease: "easeOut" }}
           >
             <motion.div
               className="fd-panel fd-modal-panel fd-day-detail-panel"
@@ -158,7 +159,7 @@ export default function CalendarHeatmap({ daily, streakDays, history }) {
               initial={{ opacity: 0, scale: 0.95, y: 8 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.97, y: 6 }}
-              transition={{ duration: 0.2 }}
+              transition={spring.bouncy}
             >
               <div className="fd-panel__label" style={{ marginBottom: 0 }}>
                 {dayLabel(selectedDay)}

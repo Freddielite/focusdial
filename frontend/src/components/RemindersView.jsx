@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { spring } from "../motion.js";
 import {
   createReminder,
   updateReminder,
@@ -214,7 +215,7 @@ function ReminderEditForm({ reminder, onCancel, onSaved }) {
       initial={{ opacity: 0, height: 0 }}
       animate={{ opacity: 1, height: "auto" }}
       exit={{ opacity: 0, height: 0 }}
-      transition={{ duration: 0.2 }}
+      transition={spring.smooth}
     >
       <div className="fd-manual-form__row">
         <label>
@@ -388,7 +389,7 @@ export default function RemindersView({ reminders, tags, onDataChanged }) {
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
             exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.25 }}
+            transition={spring.smooth}
           >
             <div className="fd-manual-form__row">
               <label>

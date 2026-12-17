@@ -2,6 +2,7 @@ import { ACCENTS } from "../hooks/useAccent.js";
 import AccountSecurity from "./AccountSecurity.jsx";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { spring } from "../motion.js";
 import TagManager from "./TagManager.jsx";
 import BudgetManager from "./BudgetManager.jsx";
 import ThemeToggle from "./ThemeToggle.jsx";
@@ -432,7 +433,7 @@ function ResetSection({ onDataChanged }) {
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
             exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.2 }}
+            transition={spring.smooth}
           >
             <span>This deletes the selected data. You'll have a few seconds to undo after.</span>
             <div className="fd-reset__confirm-actions">
@@ -491,7 +492,7 @@ function AccountName({ user, onUserUpdated }) {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.15 }}
+          transition={{ duration: 0.18, ease: "easeOut" }}
         >
           <Row title={user?.email || "Signed in"} desc={user?.displayName || "FocusDial account"}>
             <button className="fd-link-btn" onClick={startEditing}>Edit name</button>
@@ -504,7 +505,7 @@ function AccountName({ user, onUserUpdated }) {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.15 }}
+          transition={{ duration: 0.18, ease: "easeOut" }}
         >
           <div className="fd-set-row__text">
             <div className="fd-set-row__title">{user?.email || "Signed in"}</div>
@@ -590,7 +591,7 @@ function SettingsSection({ id, title, summary, collapsible = true, open, onToggl
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.24, ease: [0.2, 0.8, 0.2, 1] }}
+            transition={spring.smooth}
           >
             <div className="fd-set-section__inner">{children}</div>
           </motion.div>
@@ -620,7 +621,7 @@ function SettingsGroup({ title, summary, open, onToggle, children }) {
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.2 }}
+            transition={spring.smooth}
           >
             {children}
           </motion.div>

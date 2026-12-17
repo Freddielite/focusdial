@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { spring } from "../motion.js";
 import { createManualSession, updateTask } from "../api.js";
 import { toLocalInputValue } from "../format.js";
 import Dropdown from "./Dropdown.jsx";
@@ -103,7 +104,7 @@ export default function ManualEntryForm({ tags, tasks, onSessionCreated, onDataC
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.15 }}
+          transition={{ duration: 0.18, ease: "easeOut" }}
         >
           <span className="fd-daily-ritual-card__icon">
             <PlusIcon />
@@ -119,7 +120,7 @@ export default function ManualEntryForm({ tags, tasks, onSessionCreated, onDataC
           initial={{ opacity: 0, height: 0 }}
           animate={{ opacity: 1, height: "auto" }}
           exit={{ opacity: 0, height: 0 }}
-          transition={{ duration: 0.25 }}
+          transition={spring.smooth}
         >
         <div className="fd-manual-form__row">
           <label>
