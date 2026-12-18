@@ -283,14 +283,21 @@ export async function showNativeSessionNotification(session, apiBase) {
   try {
     await SessionNotification.show({
       sessionId: String(session.id),
-      startedAt: new Date(session.started_at).getTime(),
+      // Sent with a fraction on purpose: a whole-number millisecond time
+      // is too big for an int, so Android reads it as a Long, and
+      // Capacitor's getDouble() returns null for Longs (APKs built before
+      // Dec 18 2026 read it that way). "+0.5" makes it a Double; the native
+      // side drops the fraction.
+      startedAt: new Date(session.started_at).getTime() + 0.5,
       tagName: session.tag_name || "",
       taskTitle: session.task_title || "",
       quality: session.quality || "",
       apiBase,
     });
-  } catch {
-    // Never worth failing a session start over.
+  } catch (err) {
+    // Never worth failing a session start over, but leave a trace for
+    // `adb logcat` (shows up as Capacitor/Console).
+    console.warn("SessionNotification.show failed:", err?.message || err);
   }
 }
 

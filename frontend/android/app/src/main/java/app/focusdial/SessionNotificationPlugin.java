@@ -32,7 +32,10 @@ public class SessionNotificationPlugin extends Plugin {
     public void show(PluginCall call) {
         Context ctx = getContext();
         String id = call.getString("sessionId");
-        Double startedAt = call.getDouble("startedAt");
+        // Accept any number (Integer, Long or Double): PluginCall.getDouble
+        // returns null for a Long, which a millisecond timestamp is.
+        Object rawStart = call.getData().opt("startedAt");
+        Double startedAt = rawStart instanceof Number ? ((Number) rawStart).doubleValue() : null;
         String apiBase = call.getString("apiBase");
         if (id == null || startedAt == null || apiBase == null) {
             call.reject("sessionId, startedAt and apiBase are required");
