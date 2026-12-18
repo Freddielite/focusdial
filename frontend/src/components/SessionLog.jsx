@@ -8,6 +8,7 @@ import SessionEditModal from "./SessionEditModal.jsx";
 import Dropdown from "./Dropdown.jsx";
 import { DatePicker } from "./DateTimeField.jsx";
 import SwipeableRow from "./SwipeableRow.jsx";
+import OverflowMenu from "./OverflowMenu.jsx";
 
 // Revealed behind a session row while swiping left - see SwipeableRow
 // and TasksWidget's matching icons. No right-swipe action here: unlike
@@ -27,14 +28,6 @@ function SwipeTrashIcon() {
 // session's tag color when one is set, falling back to the session
 // category accent otherwise (matches how budget cards use their own
 // per-item color instead of one flat category color).
-function ClockIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="9" />
-      <path d="M12 7v5l3 2" />
-    </svg>
-  );
-}
 
 export const QUALITY_LABEL = { focused: "Focused", neutral: "Neutral", distracted: "Distracted" };
 const PAGE_SIZE = 10;
@@ -53,7 +46,50 @@ function rangeEndISO(dateStr) {
   return new Date(`${dateStr}T23:59:59.999`).toISOString();
 }
 
-export default function SessionLog({ sessionsVersion, tags, tasks, onSessionDeleted, onSessionUpdated }) {
+// "Today" / "Yesterday" / "Wed, Dec 16" for a group header.
+function dayHeading(d) {
+  const day = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const t = new Date();
+  const today = new Date(t.getFullYear(), t.getMonth(), t.getDate());
+  const diff = Math.round((today - day) / 86400000);
+  if (diff === 0) return "Today";
+  if (diff === 1) return "Yesterday";
+  return d.toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: d.getFullYear() === t.getFullYear() ? undefined : "numeric",
+  });
+}
+
+function timeOf(d) {
+  return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+// Sessions grouped by the local day they started, newest day first and
+// newest first within a day. (The API pages by ended_at, so a session
+// that ran past midnight can arrive out of start order - a Map keeps it
+// from opening a second header for the same day.)
+function groupByDay(sessions) {
+  const byKey = new Map();
+  for (const s of sessions) {
+    const start = new Date(s.started_at);
+    const key = start.toDateString();
+    let g = byKey.get(key);
+    if (!g) {
+      g = { key, date: start, items: [], seconds: 0 };
+      byKey.set(key, g);
+    }
+    g.items.push(s);
+    g.seconds += (new Date(s.ended_at) - start) / 1000;
+  }
+  const groups = [...byKey.values()].sort((a, b) => b.date - a.date);
+  for (const g of groups) g.items.sort((a, b) => new Date(b.started_at) - new Date(a.started_at));
+  return groups;
+}
+
+export default function SessionLog({ sessionsVersion, tags, tasks, onSessionDeleted, onSessionUpdated, titleId }) {
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [sessions, setSessions] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -221,17 +257,39 @@ export default function SessionLog({ sessionsVersion, tags, tasks, onSessionDele
 
   return (
     <div className="fd-panel fd-log-panel">
-      <div className="fd-panel__label">Recent Sessions</div>
+      <div className="fd-panel__label" id={titleId}>
+        All sessions
+      </div>
 
-      <div className="fd-log-filters">
+      <div className="fd-log-search">
         <input
-          type="text"
+          type="search"
           className="fd-log-filters__search"
           placeholder="Search note, tag, or task…"
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
           aria-label="Search sessions"
         />
+        <button
+          type="button"
+          className={`fd-log-search__toggle ${filtersOpen || (hasFilters && !search) ? "fd-log-search__toggle--on" : ""}`}
+          onClick={() => setFiltersOpen((v) => !v)}
+          aria-expanded={filtersOpen}
+        >
+          Filters
+          {[tagId, quality, dateFrom || dateTo].filter(Boolean).length > 0 &&
+            ` · ${[tagId, quality, dateFrom || dateTo].filter(Boolean).length}`}
+        </button>
+      </div>
+
+      <AnimatePresence initial={false}>
+      {filtersOpen && (
+      <motion.div
+        className="fd-log-filters"
+        initial={{ opacity: 0, height: 0 }}
+        animate={{ opacity: 1, height: "auto" }}
+        exit={{ opacity: 0, height: 0 }}
+      >
         <Dropdown className="fd-select fd-select--sm" value={tagId} onChange={(e) => setTagId(e.target.value)}>
           <option value="">All tags</option>
           {tags.map((t) => (
@@ -258,7 +316,9 @@ export default function SessionLog({ sessionsVersion, tags, tasks, onSessionDele
             Clear filters
           </button>
         )}
-      </div>
+      </motion.div>
+      )}
+      </AnimatePresence>
 
       {periodStats && !rangeInvalid && (
         <div className="fd-log-period-stats">
@@ -301,76 +361,78 @@ export default function SessionLog({ sessionsVersion, tags, tasks, onSessionDele
           {hasFilters ? "No sessions match your filters." : "No sessions yet. Start the timer above."}
         </div>
       )}
-      <div className={`fd-log-list ${loading ? "fd-log-list--loading" : ""}`}>
-        {visibleSessions.map((s) => {
-          const seconds =
-            (new Date(s.ended_at).getTime() - new Date(s.started_at).getTime()) / 1000;
-          return (
-            <motion.div key={s.id} layout className="fd-log-row-wrap">
-              <SwipeableRow
-                disabled={editingId === s.id}
-                onSwipeLeft={() => handleDelete(s)}
-                leftAction={{ icon: <SwipeTrashIcon />, color: "var(--rust, #a33f2e)" }}
-              >
-              <div className="fd-log-row fd-check-card" style={{ "--check-accent": s.tag_color || "var(--accent-session)" }}>
-                <span className="fd-check-card__icon">
-                  <ClockIcon />
-                </span>
-                <div className="fd-check-card__body">
-                  <span className="fd-check-card__title">{s.tag_name || "Untagged"}</span>
-                  <span className="fd-check-card__meta">
-                    {new Date(s.started_at).toLocaleString(undefined, {
-                      month: "short",
-                      day: "numeric",
-                      hour: "numeric",
-                      minute: "2-digit",
-                    })}
-                  </span>
-                  {s.note && <span className="fd-check-card__note">{s.note}</span>}
-                  {s.task_title && (
-                    <span className="fd-check-card__note fd-log-row__task-badge">✓ {s.task_title}</span>
-                  )}
-                </div>
-                <div className="fd-check-card__value">
-                  <span className="fd-check-card__value-num">
-                    {s.quality && (
-                      <span
-                        className={`fd-quality-dot fd-quality-dot--${s.quality}`}
-                        title={QUALITY_LABEL[s.quality]}
+      <div className={`fd-log-list fd-log-days ${loading ? "fd-log-list--loading" : ""}`}>
+        {groupByDay(visibleSessions).map((g) => (
+          <section key={g.key} className="fd-log-day">
+            <h3 className="fd-log-day__head">
+              <span>{dayHeading(g.date)}</span>
+              <span className="fd-log-day__total">{formatDuration(g.seconds)}</span>
+            </h3>
+            {g.items.map((s) => {
+              const start = new Date(s.started_at);
+              const end = new Date(s.ended_at);
+              const seconds = (end - start) / 1000;
+              const tagName = s.tag_name || "Untagged";
+              const title = s.task_title || s.note || tagName;
+              return (
+                <motion.div key={s.id} layout className="fd-log-row-wrap">
+                  <SwipeableRow
+                    disabled={editingId === s.id}
+                    onSwipeLeft={() => handleDelete(s)}
+                    leftAction={{ icon: <SwipeTrashIcon />, color: "var(--rust, #a33f2e)" }}
+                  >
+                    <div className="fd-log-entry" style={{ "--entry-color": s.tag_color || "var(--parchment-dim)" }}>
+                      <button
+                        type="button"
+                        className="fd-log-entry__main"
+                        onClick={() => setEditingId((id) => (id === s.id ? null : s.id))}
+                        aria-expanded={editingId === s.id}
+                        aria-label={`${title}, ${formatDuration(seconds)}, ${timeOf(start)} to ${timeOf(end)}. Edit`}
+                      >
+                        <span className="fd-log-entry__bar" aria-hidden="true" />
+                        <span className="fd-log-entry__text">
+                          <span className="fd-log-entry__title">{title}</span>
+                          <span className="fd-log-entry__meta">
+                            {title !== tagName && <>{tagName} · </>}
+                            {timeOf(start)} – {timeOf(end)}
+                            {s.task_title && s.note ? ` · ${s.note}` : ""}
+                          </span>
+                        </span>
+                        <span className="fd-log-entry__dur">
+                          {s.quality && (
+                            <span className={`fd-quality-dot fd-quality-dot--${s.quality}`} title={QUALITY_LABEL[s.quality]} />
+                          )}
+                          {formatDuration(seconds)}
+                        </span>
+                      </button>
+                      <OverflowMenu
+                        label={`More actions for the ${timeOf(start)} session`}
+                        items={[
+                          { label: "Edit", onSelect: () => setEditingId(s.id) },
+                          { label: "Delete", danger: true, onSelect: () => handleDelete(s) },
+                        ]}
+                      />
+                    </div>
+                  </SwipeableRow>
+                  <AnimatePresence initial={false}>
+                    {editingId === s.id && (
+                      <SessionEditModal
+                        session={s}
+                        tags={tags}
+                        tasks={tasks}
+                        onCancel={() => setEditingId(null)}
+                        onSaved={(updated) => {
+                          setEditingId(null);
+                          handleSaved(updated);
+                        }}
                       />
                     )}
-                    {formatDuration(seconds)}
-                  </span>
-                </div>
-                <button
-                  className="fd-icon-btn"
-                  onClick={() => setEditingId((id) => (id === s.id ? null : s.id))}
-                  aria-label="Edit session"
-                >
-                  ✎
-                </button>
-                <button className="fd-icon-btn" onClick={() => handleDelete(s)} aria-label="Delete session">
-                  ✕
-                </button>
-              </div>
-              </SwipeableRow>
-              <AnimatePresence initial={false}>
-                {editingId === s.id && (
-                  <SessionEditModal
-                    session={s}
-                    tags={tags}
-                    tasks={tasks}
-                    onCancel={() => setEditingId(null)}
-                    onSaved={(updated) => {
-                      setEditingId(null);
-                      handleSaved(updated);
-                    }}
-                  />
-                )}
-              </AnimatePresence>
-            </motion.div>
-          );
-        })}
+                  </AnimatePresence>
+                </motion.div>
+              );
+            })}
+          </section>
+        ))}
       </div>
       {total > PAGE_SIZE && (
         <div className="fd-pagination">

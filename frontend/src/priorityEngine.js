@@ -1,3 +1,4 @@
+import { endOfLocalDate, parseLocalDate } from "./format.js";
 // The priority engine: turns tasks + session history into a single
 // ranked "what to do next" list (Feature 1), an estimate-accuracy hint
 // per tag (Feature 2), a staleness score (Feature 3), a category-balance
@@ -254,9 +255,7 @@ export function computeCategoryBalance(sessions, tags, now = new Date()) {
 // moment by the local UTC offset. Tasks have no due_time (only deadlines
 // do), so "due" always means end of that calendar day, local time.
 function taskDueAt(dueDate) {
-  const datePart = String(dueDate).slice(0, 10);
-  const startOfDueDay = startOfLocalDay(new Date(datePart));
-  return new Date(startOfDueDay.getTime() + 24 * 60 * 60 * 1000 - 1);
+  return endOfLocalDate(dueDate);
 }
 
 function urgencyScore(task, now) {
@@ -377,8 +376,13 @@ function predictedQualityScore(task, qualityModel, tagTypicalSeconds, sessions, 
   return sigmoid(z);
 }
 
+// Whole calendar days from today to the due day: 0 = due today, 1 =
+// tomorrow, negative = overdue. This used to round *up* the hours left
+// until the end of the due day, so a task due today (any time before
+// midnight) read "Due tomorrow". Math.round absorbs a DST hour.
 function daysUntil(dueDate, now) {
-  return Math.ceil((taskDueAt(dueDate).getTime() - now.getTime()) / (24 * 60 * 60 * 1000));
+  const today = startOfLocalDay(now);
+  return Math.round((parseLocalDate(dueDate).getTime() - today.getTime()) / (24 * 60 * 60 * 1000));
 }
 
 /**
@@ -394,7 +398,7 @@ function buildReason(task, scores, now) {
   if (scores.urgency >= REASON_BAR && task.due_date) {
     const days = daysUntil(task.due_date, now);
     clauses.push(
-      days <= 0 ? "due today or overdue" : days === 1 ? "due tomorrow" : `deadline in ${days} days`
+      days < 0 ? "overdue" : days === 0 ? "due today" : days === 1 ? "due tomorrow" : `deadline in ${days} days`
     );
   }
   if (scores.staleness >= REASON_BAR) {

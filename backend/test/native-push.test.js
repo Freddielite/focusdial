@@ -143,6 +143,9 @@ test("the master switch silences the app too", async () => {
 
 test("/notify reaches the app when VAPID isn't configured", async () => {
   const { c } = await signUp(srv.base);
+  // Off by default for new accounts since migration 010; this test is
+  // about delivery, so switch it on.
+  await c.put("/api/settings", { notify_session_completed: true });
   await c.post("/api/push/native/register", { token: fakeToken() });
   const r = await c.post("/api/notify", { type: "session_completed", title: "Session done", body: "25m on Writing" });
   assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -173,4 +176,15 @@ test("message builder: strings only, sane defaults", () => {
   assert.equal(m.notification.body, "");
   assert.equal(m.android.notification.tag, undefined);
   for (const v of Object.values(buildMessage(["t"], { title: "x", tag: 5, url: "/a" }).data)) assert.equal(typeof v, "string");
+});
+
+test("new accounts start on the Balanced notification level", async () => {
+  const { c } = await signUp(srv.base);
+  const s = (await c.get("/api/settings")).body;
+  for (const key of ["automation_category_nudge", "automation_risk_reminders", "automation_idle_nudge", "notify_session_completed"]) {
+    assert.equal(s[key], false, key);
+  }
+  for (const key of ["automation_reminders", "automation_deadline_pace", "automation_streak", "notify_deadline_completed"]) {
+    assert.equal(s[key], true, key);
+  }
 });

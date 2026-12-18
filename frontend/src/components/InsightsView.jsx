@@ -33,11 +33,17 @@ function DeltaPill({ deltaPct, previousSeconds, periodWord }) {
   );
 }
 
+// A percentage from one or two ratings is noise ("0%" after a single
+// Distracted), so rates wait for a few ratings first.
+const MIN_RATED = 3;
+
 function Tile({ tone, label, value, sub }) {
   return (
     <div className={`fd-tile fd-tile--${tone}`}>
       <div className="fd-tile__label">{label}</div>
-      <div className="fd-tile__value">{value}</div>
+      {/* Quantities ("0%", "2 days") use the number face; words
+          ("Friday", "Deep Work") stay in the display serif. */}
+      <div className={/\d/.test(String(value)) ? "fd-tile__value fd-tile__value--num" : "fd-tile__value"}>{value}</div>
       <div className="fd-tile__sub">{sub}</div>
     </div>
   );
@@ -106,11 +112,13 @@ export default function InsightsView({
         <Tile
           tone="blue"
           label="Focus rate"
-          value={review.qualityRatePct != null ? `${Math.round(review.qualityRatePct)}%` : "—"}
+          value={review.qualityRatePct != null && review.qualityRatedCount >= MIN_RATED ? `${Math.round(review.qualityRatePct)}%` : "—"}
           sub={
-            review.qualityRatePct != null
+            review.qualityRatePct != null && review.qualityRatedCount >= MIN_RATED
               ? `of ${review.qualityRatedCount} rated session${review.qualityRatedCount === 1 ? "" : "s"}`
-              : "rate a session to see this"
+              : `rate ${Math.max(1, MIN_RATED - (review.qualityRatedCount || 0))} more session${
+                  MIN_RATED - (review.qualityRatedCount || 0) === 1 ? "" : "s"
+                } to see this`
           }
         />
         <Tile

@@ -13,6 +13,7 @@ import { isPushSupported, getPushStatus, enablePush, disablePush } from "../push
 import { useDeviceName } from "../hooks/useDeviceName.js";
 import { useToast } from "./Toast.jsx";
 import { formatDuration, formatHour } from "../format.js";
+import { NOTIFICATION_LEVELS, presetFor, currentLevel } from "../notificationLevels.js";
 
 const THEME_LABEL = { system: "Auto", light: "Light", dark: "Dark" };
 
@@ -822,9 +823,11 @@ export default function SettingsView({
       : budgets.length === 1
         ? `${budgets[0].name} · ${formatDuration(budgets[0].weekly_target_seconds ?? budgets[0].targetSeconds ?? 0)} a week`
         : `${budgets.length} budgets`;
-  const notificationsSummary = `${pushOn ? "Push on" : "Push off"} · ${onCount(settings, NOTIFICATION_KEYS)} of ${
+  const level = currentLevel(settings);
+  const levelLabel = level === "custom" ? "Custom" : NOTIFICATION_LEVELS.find((l) => l.id === level).label;
+  const notificationsSummary = `${pushOn ? "Push on" : "Push off"} · ${levelLabel} (${onCount(settings, NOTIFICATION_KEYS)} of ${
     NOTIFICATION_KEYS.length
-  } alerts on`;
+  } alerts)`;
   const accountSummary = [user?.email, user?.mfaEnabled ? "2-step on" : "2-step off"].filter(Boolean).join(" · ");
 
   const refocusSummary =
@@ -956,6 +959,32 @@ export default function SettingsView({
               Push is off, so alerts that arrive while the app is closed are paused. In-app alerts aren&rsquo;t affected.
             </div>
           )}
+
+          <div className="fd-notify-level">
+            <div className="fd-notify-level__head">
+              <span className="fd-notify-level__title">How much should FocusDial ping you?</span>
+              {level === "custom" && <span className="fd-notify-level__custom">Custom</span>}
+            </div>
+            <div className="fd-segmented fd-notify-level__control" role="radiogroup" aria-label="Notification level">
+              {NOTIFICATION_LEVELS.map((l) => (
+                <button
+                  key={l.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={level === l.id}
+                  className={`fd-segmented__btn ${level === l.id ? "fd-segmented__btn--on" : ""}`}
+                  onClick={() => onUpdateSettings(presetFor(l.id))}
+                >
+                  {l.label}
+                </button>
+              ))}
+            </div>
+            <p className="fd-notify-level__desc">
+              {level === "custom"
+                ? "You've tuned the alerts below by hand. Pick a level to reset them."
+                : NOTIFICATION_LEVELS.find((l) => l.id === level).desc}
+            </p>
+          </div>
 
           <SettingsGroup title="Your usual times" summary={habitSummary} open={isOpen("n-habit")} onToggle={() => toggle("n-habit")}>
             <Row

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { spring } from "../motion.js";
 import { formatDuration, formatHour } from "../format.js";
+import { SOUNDSCAPES } from "../focusAudio.js";
 import RollingClock from "./RollingClock.jsx";
 
 // The full-screen "focus room" shown while a session runs, and the
@@ -30,6 +31,22 @@ function PencilIcon() {
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
       <path d="M4 20h7" />
       <path d="M15.5 4.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4 10.5-10.5Z" />
+    </svg>
+  );
+}
+
+function SoundIcon({ on }) {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M11 5 6 9H3v6h3l5 4V5Z" />
+      {on ? (
+        <>
+          <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+          <path d="M18.5 5.5a9 9 0 0 1 0 13" />
+        </>
+      ) : (
+        <path d="m22 9-6 6M16 9l6 6" />
+      )}
     </svg>
   );
 }
@@ -104,6 +121,14 @@ export default function FocusRoom({
   title,
   tag,
   estimateMinutes,
+  targetMinutes = null,
+  targetKind = null,
+  timeUp = false,
+  onKeepGoing,
+  sound = "off",
+  onCycleSound,
+  breakMinutes = 5,
+  onDoneWithBreak,
   startedAt,
   elapsed,
   beforeThisSeconds,
@@ -156,14 +181,24 @@ export default function FocusRoom({
     };
   }, [open, wrap, onMinimize, onBackToTimer]);
 
-  const estimateSeconds = estimateMinutes ? estimateMinutes * 60 : null;
+  const targetSeconds = targetMinutes ? targetMinutes * 60 : null;
   const shown = wrap ? wrap.elapsed : elapsed;
-  // With an estimate the ring fills toward it; without one it sweeps
-  // once an hour, like a minute hand for the session.
-  const progress = estimateSeconds ? shown / estimateSeconds : (shown % 3600) / 3600;
+  // With a planned length (or a task estimate) the ring fills toward it
+  // and the big clock counts *down*; once past it, it shows the overtime.
+  // Open-ended sessions count up, and the ring sweeps once an hour like
+  // a minute hand.
+  const progress = targetSeconds ? shown / targetSeconds : (shown % 3600) / 3600;
+  const over = targetSeconds ? shown - targetSeconds : 0;
+  const complete = !!targetSeconds && over >= 0;
+  const startedText = new Date(startedAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  let clockValue;
   let caption;
-  if (estimateSeconds) {
-    const leftMin = Math.round((estimateSeconds - shown) / 60);
+  if (targetSeconds && targetKind === "plan") {
+    clockValue = complete ? `+${bigClock(over)}` : bigClock(targetSeconds - shown);
+    caption = complete ? `${formatDuration(targetSeconds)} done · ${bigClock(shown)} in all` : `left of ${formatDuration(targetSeconds)} · started ${startedText}`;
+  } else if (targetSeconds) {
+    clockValue = bigClock(shown);
+    const leftMin = Math.round((targetSeconds - shown) / 60);
     caption =
       leftMin > 0
         ? `${leftMin} min left of your estimate`
@@ -171,17 +206,19 @@ export default function FocusRoom({
           ? "Right on your estimate"
           : `${formatDuration(-leftMin * 60)} past your estimate`;
   } else {
-    caption = `Started at ${new Date(startedAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+    clockValue = bigClock(shown);
+    caption = `Started at ${startedText}`;
   }
 
   const metaParts = [tag?.name || "No tag"];
-  if (estimateMinutes) metaParts.push(`${formatDuration(estimateMinutes * 60)} estimate`);
+  if (estimateMinutes && targetKind !== "estimate") metaParts.push(`${formatDuration(estimateMinutes * 60)} estimate`);
+  const soundLabel = SOUNDSCAPES.find((x) => x.id === sound)?.label || "Sound off";
 
   const room = (
     <AnimatePresence>
       {open && (
         <motion.div
-          className="fd-room"
+          className={`fd-room ${complete && !wrap ? "fd-room--complete" : ""}`}
           role="dialog"
           aria-modal="true"
           aria-label="Focus room"
@@ -216,10 +253,16 @@ export default function FocusRoom({
               >
                 <ChevronDown />
               </button>
-              <div className="fd-room__eyebrow">
-                <span className="fd-room__live-dot" />
-                Focus room
-              </div>
+              <button
+                type="button"
+                className={`fd-room__sound ${sound !== "off" ? "fd-room__sound--on" : ""}`}
+                onClick={onCycleSound}
+                aria-label={`Background sound: ${soundLabel}. Tap to change.`}
+                disabled={!onCycleSound}
+              >
+                <SoundIcon on={sound !== "off"} />
+                <span>{sound === "off" ? "Focus room" : soundLabel}</span>
+              </button>
               <button
                 type="button"
                 className={`fd-room__round-btn ${editing ? "fd-room__round-btn--on" : ""}`}
@@ -288,10 +331,36 @@ export default function FocusRoom({
                 <div className="fd-room__dial">
                   <TickDial progress={progress} />
                   <div className="fd-room__dial-center">
-                    <div className="fd-room__clock"><RollingClock value={bigClock(elapsed)} /></div>
+                    <div className="fd-room__clock"><RollingClock value={clockValue} /></div>
                     <div className="fd-room__caption">{caption}</div>
                   </div>
                 </div>
+
+                <AnimatePresence>
+                  {timeUp && (
+                    <motion.div
+                      className="fd-room__notice fd-room__notice--done"
+                      initial={{ opacity: 0, y: 10, scale: 0.97 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 6 }}
+                      transition={spring.bouncy}
+                      role="status"
+                    >
+                      <span>
+                        <strong>{formatDuration(targetSeconds)} done.</strong> Nice block. Take a break, or keep going if
+                        you&rsquo;re in the zone.
+                      </span>
+                      <div className="fd-room__notice-actions">
+                        <button type="button" onClick={onStop}>
+                          Wrap up
+                        </button>
+                        <button type="button" onClick={onKeepGoing}>
+                          Keep going
+                        </button>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
 
                 {awayPrompt && (
                   <div className="fd-room__notice">
@@ -333,7 +402,14 @@ export default function FocusRoom({
             ) : (
               <>
                 <div className="fd-room__wrap">
-                  <div className="fd-room__saved">{formatDuration(wrap.elapsed)}</div>
+                  <motion.div
+                    className="fd-room__saved"
+                    initial={{ scale: 0.6, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    transition={spring.bouncy}
+                  >
+                    {formatDuration(wrap.elapsed)}
+                  </motion.div>
                   <div className="fd-room__saved-caption">
                     {tag ? `saved to ${tag.name}` : "saved to your log"} · today is now {formatDuration(todayAfterSeconds)}
                   </div>
@@ -372,8 +448,23 @@ export default function FocusRoom({
 
                 <div className="fd-room__spacer" />
                 {error && <div className="fd-room__error">{error}</div>}
-                <button type="button" className="fd-room__primary fd-room__primary--light" onClick={onDone} disabled={busy}>
-                  {busy ? "Saving…" : "Done"}
+                {onDoneWithBreak && (
+                  <button
+                    type="button"
+                    className="fd-room__primary fd-room__primary--light"
+                    onClick={() => onDoneWithBreak(breakMinutes)}
+                    disabled={busy}
+                  >
+                    {busy ? "Saving…" : `Save & take a ${breakMinutes}-min break`}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={onDoneWithBreak ? "fd-room__secondary" : "fd-room__primary fd-room__primary--light"}
+                  onClick={onDone}
+                  disabled={busy}
+                >
+                  {busy && !onDoneWithBreak ? "Saving…" : onDoneWithBreak ? "Save, no break" : "Done"}
                 </button>
                 <button type="button" className="fd-room__back" onClick={onBackToTimer} disabled={busy}>
                   Back to the timer

@@ -16,14 +16,19 @@ function trendTone(deltaPct) {
 // different question from every other Insights card, which all answer
 // "how much" or "when," never "how well."
 export default function FocusQualityCard({ quality }) {
-  const hasData = quality.ratedCount > 0;
+  // Same bar as the Focus rate tile (InsightsView): a rate from one or
+  // two ratings is noise.
+  const MIN_RATED = 3;
+  const hasData = quality.ratedCount >= MIN_RATED;
 
   return (
     <div className="fd-panel fd-quality-panel">
       <div className="fd-panel__label">Focus Quality</div>
       {!hasData ? (
         <div className="fd-empty">
-          Rate a few sessions Focused / Neutral / Distracted (Timer or Manual entry) to see your focus rate here.
+          {quality.ratedCount > 0
+            ? `${MIN_RATED - quality.ratedCount} more rated session${MIN_RATED - quality.ratedCount === 1 ? "" : "s"} and your focus rate appears here.`
+            : "Rate a few sessions Focused / Neutral / Distracted (at the end of a session) to see your focus rate here."}
         </div>
       ) : (
         <>

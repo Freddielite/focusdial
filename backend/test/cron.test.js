@@ -54,3 +54,33 @@ test("a daily 9am reminder stays at 9am local across a DST change", () => {
   const m = nextOccurrenceLocal(new Date("2026-01-31T08:00:00Z"), "monthly", lagos);
   assert.equal(shiftToLocal(m, lagos).getUTCHours(), 9);
 });
+
+test("planned_minutes is stored on start, validated, and editable", async () => {
+  const { c } = await signUp(srv.base);
+  const bad = await c.post("/api/sessions/start", { planned_minutes: 0 });
+  assert.equal(bad.status, 400);
+  const started = await c.post("/api/sessions/start", { planned_minutes: 50 });
+  assert.equal(started.status, 201, JSON.stringify(started.body));
+  assert.equal(started.body.planned_minutes, 50);
+  const patched = await c.patch(`/api/sessions/${started.body.id}`, { planned_minutes: 90 });
+  assert.equal(patched.body.planned_minutes, 90);
+  const cleared = await c.patch(`/api/sessions/${started.body.id}`, { planned_minutes: null });
+  assert.equal(cleared.body.planned_minutes, null);
+});
+
+test("deadline pace is judged against shared capacity across deadlines", async () => {
+  const { c } = await signUp(srv.base);
+  // ~2h/day of history over the last 30 days.
+  for (let d = 1; d <= 30; d++) {
+    const start = new Date(Date.now() - d * 24 * 3600 * 1000);
+    start.setUTCHours(9, 0, 0, 0);
+    await c.post("/api/sessions", { started_at: start.toISOString(), ended_at: new Date(start.getTime() + 2 * 3600 * 1000).toISOString() });
+  }
+  const iso = (days) => new Date(Date.now() + days * 24 * 3600 * 1000).toISOString().slice(0, 10);
+  // Each alone is ~1.4-1.6h/day (on track); together the second needs ~3h/day.
+  await c.post("/api/deadlines", { title: "First", due_date: iso(5), estimated_hours: 8 });
+  const second = (await c.post("/api/deadlines", { title: "Second", due_date: iso(10), estimated_hours: 16 })).body;
+  await tick();
+  const { rows } = await pool.query("SELECT last_notified_status FROM deadlines WHERE id = $1", [second.id]);
+  assert.ok(["tight", "behind"].includes(rows[0].last_notified_status), rows[0].last_notified_status);
+});

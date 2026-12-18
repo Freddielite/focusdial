@@ -65,12 +65,20 @@ live addition is purely a display-time calculation; nothing is written
 to the deadline's actual progress until the session itself is stopped
 and saved.
 
-The planner then does the actual "thinking": it calculates hours/day
-needed to finish on time (`remaining hours ÷ days left`), and compares
-that against your **real historical average daily focus time** (last 30
-days, or since your first session if you're newer than that) to give a
-feasibility read — Ahead, On Track, Tight, or Behind — rather than just a
-countdown number with no sense of whether it's realistic.
+The planner then does the actual "thinking". Your hours are shared, so
+deadlines are judged **together**, not one at a time: each deadline's
+pace is the remaining work of everything due on or before it, divided by
+the working days until it's due (a weekly rest day doesn't count as
+working time). That's compared against your **real historical average
+daily focus time** (last 30 days, or since your first session if you're
+newer) for a feasibility read — Ahead, On Track, Tight, or Behind. Two
+deadlines that each fit on their own but not together are no longer both
+"On track". When the load doesn't fit, the planner says by how much and
+offers concrete fixes (move the date to X, or cut the estimate by Y). The
+same logic (`capacity.js`, kept identical in `frontend/src` and
+`backend/src/lib`) drives the cron job's pace alerts, so pushes and cards
+agree. The Plan tab applies it to the whole week: open budget targets
+plus deadline work due this week, against what your pace fits.
 
 ## Installing it (Chrome/desktop app)
 
@@ -119,18 +127,31 @@ browser crash mid-session doesn't lose track of it; `GET
   backwards from today. If today has nothing logged yet, that's not
   treated as a broken streak (the day isn't over) — it starts counting
   from yesterday instead in that case.
-- **Peak hour** — every session's *start* hour (local time) accumulates
-  its duration into one of 24 buckets; the hour with the most total time
-  historically is "your best hour." A session that spans an hour boundary
-  is simplified to count entirely toward its start hour, not split
-  proportionally — a reasonable approximation for this kind of insight,
-  not a billing system.
+- **Peak hour** — each session's time is split across the local clock
+  hours it actually covered (2:40–4:10 puts 20m in 2pm, 60m in 3pm, 10m
+  in 4pm), and the hour with the most time is "your best hour". Rated
+  sessions count a little more (Focused ×1.25) or less (Distracted ×0.6),
+  so the peak leans toward hours that go well, not just hours you work.
 - **Most-sustained tag** — the tag with the highest *average* session
   length (not highest total time), and only among tags with at least 3
   logged sessions, so one long outlier session doesn't misleadingly crown
   a tag you barely use. Total time mostly just reflects what you do most;
   average length is a better proxy for what you actually sustain deep
   focus on.
+
+## Sessions: lengths, breaks, sound
+
+A session can be **open-ended** or have a **planned length** (25, 50,
+90 minutes or custom; your last choice is remembered per device and used
+by every Start button in the app). With a plan, the focus room counts
+down, the ring turns green and a soft chime plays when the time is up
+(plus a system notification if the app is in the background), and the
+wrap-up offers a break sized to the session (5, 10 or 15 minutes) with
+its own countdown and an end-of-break chime. The focus room keeps the
+screen awake (Screen Wake Lock) and has optional background sound (rain,
+deep noise, waves), all generated in the browser with the Web Audio API,
+so there are no audio files. The planned length is stored on the session
+(`planned_minutes`).
 
 ## Reminders, Tasks, and Automation
 
@@ -145,6 +166,13 @@ just dismiss it.
 **Tasks** are the lightweight option — a title, an optional due date, a
 checkbox. They live in a "Quick Tasks" widget on the Today tab, for stuff
 that doesn't need the full Deadline machinery.
+
+**Notification level.** Settings → Notifications starts with one
+control, *Quiet / Balanced / Everything*, which sets the individual
+switches below it (they read "Custom" once you tune them by hand). New
+accounts start on Balanced: idle nudges, category nudges, auto-created
+risk reminders and session-complete confirmations are off by default
+(migration 010; existing accounts are unchanged).
 
 **Automations**, all opt-in via enabling push notifications (Reminders
 tab):
@@ -255,7 +283,7 @@ npm run dev
 | PATCH | `/api/tags/:id` | Update a tag's name/color, or assign/unassign its budget |
 | DELETE | `/api/tags/:id` | Delete a tag (sessions keep their history, tag_id goes null) |
 | GET | `/api/sessions/running` | The currently in-progress session, if any |
-| POST | `/api/sessions/start` | Start a live timer session |
+| POST | `/api/sessions/start` | Start a live timer session (optional `planned_minutes`, 1–600) |
 | POST | `/api/sessions/:id/stop` | Stop a running session |
 | POST | `/api/sessions` | Create a manual (backfilled) session |
 | GET | `/api/sessions?limit=&offset=` | A page of completed sessions (`{ sessions, total }`), for the log UI |

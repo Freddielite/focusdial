@@ -9,6 +9,8 @@ import { useDeviceName } from "../hooks/useDeviceName.js";
 import Dropdown from "./Dropdown.jsx";
 import FocusRoom from "./FocusRoom.jsx";
 import RollingClock from "./RollingClock.jsx";
+import { LENGTH_PRESETS, readSessionPrefs, writeSessionPrefs, suggestedBreakMinutes, readBreak, writeBreak } from "../sessionPrefs.js";
+import { playChime, primeAudio, startSoundscape, stopSoundscape, SOUNDSCAPES, createWakeLock } from "../focusAudio.js";
 
 function PlayGlyph() {
   return (
@@ -40,6 +42,17 @@ const RUNAWAY_THRESHOLD_SECONDS = 4 * 60 * 60;
 // check. Below this, the away-time prompt would just be noise.
 const IDLE_THRESHOLD_MS = 5 * 60 * 1000;
 
+// A system notification for the chime moments (time's up, break over),
+// but only when the app isn't on screen - the room already shows it.
+// Uses the service worker so it also works in the installed app.
+function notifyIfHidden(title, body) {
+  if (typeof document === "undefined" || !document.hidden) return;
+  if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  navigator.serviceWorker?.ready
+    .then((reg) => reg.showNotification(title, { body, tag: "fd-focus-timer", icon: "/icons/icon-192.png" }))
+    .catch(() => {});
+}
+
 export default function TimerPanel({
   tags,
   tasks,
@@ -66,6 +79,32 @@ export default function TimerPanel({
   const [editing, setEditing] = useState(false);
   const committingRef = useRef(false);
   const [deviceName] = useDeviceName();
+
+  // ---- Planned length, breaks, sound (see sessionPrefs.js) ----
+  const [prefs, setPrefs] = useState(readSessionPrefs);
+  const [plannedMinutes, setPlannedMinutes] = useState(() => readSessionPrefs().plannedMinutes ?? null);
+  const [customOpen, setCustomOpen] = useState(false);
+  const [timeUp, setTimeUp] = useState(false);
+  // Session ids that have already chimed, so a re-render, a refresh of
+  // the running row or a reload doesn't chime twice.
+  const chimedRef = useRef(new Set());
+  const [breakState, setBreakState] = useState(readBreak); // { endsAt, minutes, tagId } | null
+  const [breakNow, setBreakNow] = useState(() => Date.now());
+  const breakChimedRef = useRef(false);
+  const wakeLockRef = useRef(null);
+  if (!wakeLockRef.current) wakeLockRef.current = createWakeLock();
+
+  function pickLength(minutes) {
+    setPlannedMinutes(minutes);
+    setPrefs(writeSessionPrefs({ plannedMinutes: minutes }));
+  }
+  function cycleSound() {
+    const ids = SOUNDSCAPES.map((x) => x.id);
+    const next = ids[(ids.indexOf(prefs.sound) + 1) % ids.length];
+    primeAudio();
+    setPrefs(writeSessionPrefs({ sound: next }));
+    startSoundscape(next);
+  }
 
   // Reports the running session (or null) up to App.jsx so totals
   // elsewhere in the app - today's total, the current week's trend bar,
@@ -401,13 +440,20 @@ export default function TimerPanel({
       note: initialNote,
       source: "timer",
     };
+    optimistic.planned_minutes = plannedMinutes;
     reportRunning(optimistic);
     minimizedSessionId = null;
     haptic("medium");
+    // Unlock audio inside this click so the end-of-session chime is
+    // allowed to play later, and start the soundscape if one is chosen.
+    primeAudio();
+    if (prefs.sound !== "off") startSoundscape(prefs.sound);
+    endBreak();
+    setTimeUp(false);
     setRoomOpen(true);
     setEditing(false);
     try {
-      const s = await startSession(tagToUse, initialNote, selectedTask || null, deviceName);
+      const s = await startSession(tagToUse, initialNote, selectedTask || null, deviceName, plannedMinutes);
       setSelectedTag(tagToUse || "");
       setUserPickedTag(true);
       // Whatever was typed into quick-start already saved as the
@@ -518,6 +564,8 @@ export default function TimerPanel({
       setRetagging(false);
       setEditing(false);
       clearRunningSessionNotification();
+      stopSoundscape();
+      setTimeUp(false);
       haptic("success");
       onSessionCompleted(completed);
       return true;
@@ -536,16 +584,87 @@ export default function TimerPanel({
     setWrap({ stopAtMs: Date.now(), elapsed, todayAfter: todaySeconds });
   }
 
-  async function commitWrap() {
+  async function commitWrap(withBreakMinutes = null) {
     if (!wrap || committingRef.current) return;
     committingRef.current = true;
+    const tagForNext = running?.tag_id || null;
     const ok = await handleStop(wrap.stopAtMs);
     committingRef.current = false;
     if (ok) {
       setWrap(null);
       setRoomOpen(false);
+      if (withBreakMinutes) beginBreak(withBreakMinutes, tagForNext);
     }
   }
+
+  // ---- Breaks ----
+  function beginBreak(minutes, tagId) {
+    const b = { endsAt: Date.now() + minutes * 60000, minutes, tagId };
+    breakChimedRef.current = false;
+    writeBreak(b);
+    setBreakState(b);
+    setBreakNow(Date.now());
+  }
+  function endBreak() {
+    writeBreak(null);
+    setBreakState(null);
+  }
+  useEffect(() => {
+    if (!breakState) return undefined;
+    const id = setInterval(() => setBreakNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [breakState]);
+  const breakLeftMs = breakState ? breakState.endsAt - breakNow : 0;
+  const breakOver = !!breakState && breakLeftMs <= 0;
+  useEffect(() => {
+    if (!breakOver || breakChimedRef.current) return;
+    breakChimedRef.current = true;
+    // Only chime for a break that ended just now, not one found already
+    // over after a reload.
+    if (breakNow - breakState.endsAt < 5000) {
+      playChime("break");
+      haptic("medium");
+      notifyIfHidden("Break's over", "Ready for the next block?");
+    }
+  }, [breakOver]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---- Planned length reached ----
+  const targetMinutes = running?.planned_minutes || null;
+  useEffect(() => {
+    if (!running || running.id == null || !targetMinutes) return;
+    const targetSec = targetMinutes * 60;
+    if (elapsed < targetSec || chimedRef.current.has(running.id)) return;
+    chimedRef.current.add(running.id);
+    // Found already past the plan on load (reopened the app much later):
+    // show the state, but don't chime for something long gone.
+    if (elapsed - targetSec > 60) {
+      setTimeUp(true);
+      return;
+    }
+    setTimeUp(true);
+    playChime("end");
+    haptic("success");
+    notifyIfHidden(`${formatDuration(targetSec)} done`, "Take a break, or keep going if you're in the zone.");
+  }, [elapsed, targetMinutes, running?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---- Screen stays on while the room is open ----
+  useEffect(() => {
+    const lock = wakeLockRef.current;
+    if (roomOpen && running) lock.on();
+    else lock.off();
+    return () => lock.off();
+  }, [roomOpen, !!running]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Resume the soundscape after a reload with a session still running
+  // (needs a gesture first, so it waits for the first tap anywhere).
+  useEffect(() => {
+    if (!running || running.id == null || prefs.sound === "off") return undefined;
+    function resume() {
+      startSoundscape(prefs.sound);
+    }
+    window.addEventListener("pointerdown", resume, { once: true });
+    return () => window.removeEventListener("pointerdown", resume);
+  }, [running?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Leaving the app on the wrap-up screen still saves the session (with
   // the end time pinned to when Stop & save was tapped) rather than
@@ -590,6 +709,15 @@ export default function TimerPanel({
 
   const runningTag = running ? tags.find((t) => t.id === running.tag_id) || null : null;
   const estimateMinutes = linkedTask?.estimate_minutes || null;
+  // The ring and countdown fill toward the planned length; a linked
+  // task's estimate is the fallback for an open-ended session.
+  const ringTargetMinutes = targetMinutes || estimateMinutes;
+  const ringTargetKind = targetMinutes ? "plan" : estimateMinutes ? "estimate" : null;
+  const lengthLabel = plannedMinutes ? `${plannedMinutes}-min` : null;
+  const breakClock = (() => {
+    const s2 = Math.max(0, Math.ceil(breakLeftMs / 1000));
+    return `${Math.floor(s2 / 60)}:${String(s2 % 60).padStart(2, "0")}`;
+  })();
   const roomTitle =
     linkedTask?.title || (running?.note || note || "").trim() || runningTag?.name || "Deep work";
   const conflictBanner = (
@@ -628,9 +756,47 @@ export default function TimerPanel({
             <h2 className="fd-session-card__title">
               <em>Start</em> a session
             </h2>
-            <span className="fd-session-card__clock">{formatClock(0)}</span>
+            <span className="fd-session-card__clock">{formatClock((plannedMinutes || 0) * 60)}</span>
           </div>
           {conflictBanner}
+          <AnimatePresence initial={false}>
+            {breakState && (
+              <motion.div
+                className={`fd-break ${breakOver ? "fd-break--over" : ""}`}
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={spring.smooth}
+                role="status"
+              >
+                <div className="fd-break__text">
+                  <span className="fd-break__label">{breakOver ? "Break's over" : "On a break"}</span>
+                  <span className="fd-break__clock">
+                    {breakOver ? "Ready when you are" : `${breakClock} left of ${breakState.minutes} min`}
+                  </span>
+                </div>
+                {breakOver ? (
+                  <div className="fd-break__actions">
+                    <button type="button" className="fd-break__go" onClick={() => handleStart(breakState.tagId ?? undefined)} disabled={busy}>
+                      <PlayGlyph /> Next block
+                    </button>
+                    <button type="button" className="fd-break__skip" onClick={endBreak} aria-label="Dismiss">
+                      ✕
+                    </button>
+                  </div>
+                ) : (
+                  <button type="button" className="fd-break__skip-text" onClick={endBreak}>
+                    Skip
+                  </button>
+                )}
+                {!breakOver && (
+                  <div className="fd-break__bar" aria-hidden="true">
+                    <div style={{ width: `${Math.min(1, 1 - breakLeftMs / (breakState.minutes * 60000)) * 100}%` }} />
+                  </div>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
           <input
             type="text"
             className="fd-session-card__input"
@@ -691,9 +857,52 @@ export default function TimerPanel({
               </Dropdown>
             </div>
           )}
+          <div className="fd-length" role="group" aria-label="Session length">
+            <div className="fd-length__chips">
+              {LENGTH_PRESETS.map((p) => {
+                const on = plannedMinutes === p.minutes;
+                return (
+                  <button
+                    key={p.label}
+                    type="button"
+                    className={`fd-length__chip ${on ? "fd-length__chip--on" : ""}`}
+                    aria-pressed={on}
+                    onClick={() => {
+                      setCustomOpen(false);
+                      pickLength(p.minutes);
+                    }}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+              {customOpen || (plannedMinutes && !LENGTH_PRESETS.some((p) => p.minutes === plannedMinutes)) ? (
+                <label className="fd-length__custom">
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min="1"
+                    max="600"
+                    aria-label="Custom length in minutes"
+                    value={plannedMinutes ?? ""}
+                    autoFocus={customOpen}
+                    onChange={(e) => {
+                      const n = Math.round(Number(e.target.value));
+                      pickLength(Number.isFinite(n) && n >= 1 ? Math.min(600, n) : null);
+                    }}
+                  />
+                  <span>min</span>
+                </label>
+              ) : (
+                <button type="button" className="fd-length__chip" onClick={() => setCustomOpen(true)}>
+                  Custom
+                </button>
+              )}
+            </div>
+          </div>
           <button type="button" className="fd-session-card__start" onClick={() => handleStart()} disabled={busy}>
             <PlayGlyph />
-            Start focus
+            {lengthLabel ? `Start ${lengthLabel} focus` : "Start focus"}
           </button>
           {error && <div className="fd-inline-error">{error}</div>}
           {onToggleBackfill && (
@@ -714,11 +923,14 @@ export default function TimerPanel({
           <div className="fd-session-card__running-meta">
             <span className="fd-tag-dot" style={{ background: runningTag?.color || "var(--on-ink-dim)" }} />
             {runningTag?.name || "No tag"}
-            {estimateMinutes ? ` · ${formatDuration(estimateMinutes * 60)} estimate` : ""}
+            {ringTargetMinutes
+              ? ` · ${formatDuration(ringTargetMinutes * 60)} ${ringTargetKind === "plan" ? "planned" : "estimate"}`
+              : ""}
+            {timeUp ? " · time's up" : ""}
           </div>
-          {estimateMinutes && (
-            <div className="fd-session-card__bar">
-              <div style={{ width: `${Math.min(1, elapsed / (estimateMinutes * 60)) * 100}%` }} />
+          {ringTargetMinutes && (
+            <div className={`fd-session-card__bar ${timeUp ? "fd-session-card__bar--done" : ""}`}>
+              <div style={{ width: `${Math.min(1, elapsed / (ringTargetMinutes * 60)) * 100}%` }} />
             </div>
           )}
           <div className="fd-session-card__running-actions">
@@ -743,6 +955,14 @@ export default function TimerPanel({
         title={roomTitle}
         tag={runningTag}
         estimateMinutes={estimateMinutes}
+        targetMinutes={ringTargetMinutes}
+        targetKind={ringTargetKind}
+        timeUp={timeUp}
+        onKeepGoing={() => setTimeUp(false)}
+        sound={prefs.sound}
+        onCycleSound={cycleSound}
+        breakMinutes={suggestedBreakMinutes(wrap ? wrap.elapsed : elapsed, prefs)}
+        onDoneWithBreak={(minutes) => commitWrap(minutes)}
         startedAt={running?.started_at || new Date().toISOString()}
         elapsed={elapsed}
         beforeThisSeconds={todaySeconds - elapsed}
@@ -770,7 +990,7 @@ export default function TimerPanel({
         busy={busy}
         onMinimize={minimizeRoom}
         onStop={beginWrap}
-        onDone={commitWrap}
+        onDone={() => commitWrap()}
         onBackToTimer={() => setWrap(null)}
       />
     </>

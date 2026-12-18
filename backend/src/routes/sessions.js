@@ -23,6 +23,15 @@ sessionsRouter.get("/sessions/running", async (req, res) => {
 // something the frontend can actually show as "already running on
 // another device: <tag>, started X ago" per the multi-device conflict
 // handling this exists for.
+// null/undefined/"" -> null (open-ended); a whole number 1-600 -> that
+// number; anything else -> undefined, which callers turn into a 400.
+function parsePlannedMinutes(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1 || n > 600) return undefined;
+  return n;
+}
+
 async function fetchRunningSessionRow(userId) {
   const { rows } = await pool.query(
     `SELECT s.*, t.name AS tag_name, t.color AS tag_color, tk.title AS task_title
@@ -34,7 +43,9 @@ async function fetchRunningSessionRow(userId) {
 }
 
 sessionsRouter.post("/sessions/start", async (req, res) => {
-  const { tag_id, note, task_id, device_name } = req.body || {};
+  const { tag_id, note, task_id, device_name, planned_minutes } = req.body || {};
+  const planned = parsePlannedMinutes(planned_minutes);
+  if (planned === undefined) return res.status(400).json({ error: "planned_minutes must be a whole number from 1 to 600, or null" });
   try {
     const { rows: existing } = await pool.query(
       `SELECT id FROM sessions WHERE user_id = $1 AND ended_at IS NULL LIMIT 1`,
@@ -57,14 +68,14 @@ sessionsRouter.post("/sessions/start", async (req, res) => {
     // round trip rather than a bare insert followed by a second lookup.
     const { rows } = await pool.query(
       `WITH inserted AS (
-         INSERT INTO sessions (tag_id, started_at, note, source, task_id, device_name, user_id)
-         VALUES ($1, now(), $2, 'timer', $3, $4, $5) RETURNING *
+         INSERT INTO sessions (tag_id, started_at, note, source, task_id, device_name, user_id, planned_minutes)
+         VALUES ($1, now(), $2, 'timer', $3, $4, $5, $6) RETURNING *
        )
        SELECT inserted.*, t.name AS tag_name, t.color AS tag_color, tk.title AS task_title
        FROM inserted
        LEFT JOIN tags t ON t.id = inserted.tag_id
        LEFT JOIN tasks tk ON tk.id = inserted.task_id`,
-      [tag_id || null, note || null, task_id || null, device_name || null, req.userId]
+      [tag_id || null, note || null, task_id || null, device_name || null, req.userId, planned]
     );
     // Starting a session against a task counts as "touching" it for the
     // priority engine's staleness clock (Feature 3) - same reasoning as
@@ -229,7 +240,7 @@ sessionsRouter.post("/sessions", async (req, res) => {
 sessionsRouter.get("/sessions/history", async (req, res) => {
   try {
     const { rows } = await pool.query(
-      `SELECT s.id, s.tag_id, s.started_at, s.ended_at, s.source, s.quality, s.note,
+      `SELECT s.id, s.tag_id, s.started_at, s.ended_at, s.source, s.quality, s.note, s.planned_minutes,
               t.name AS tag_name, t.color AS tag_color, tk.title AS task_title
        FROM sessions s LEFT JOIN tags t ON t.id = s.tag_id LEFT JOIN tasks tk ON tk.id = s.task_id
        WHERE s.user_id = $1 AND s.ended_at IS NOT NULL
@@ -484,7 +495,10 @@ sessionsRouter.get("/sessions", async (req, res) => {
 });
 
 sessionsRouter.patch("/sessions/:id", async (req, res) => {
-  const { tag_id, started_at, ended_at, note, quality, task_id } = req.body || {};
+  const { tag_id, started_at, ended_at, note, quality, task_id, planned_minutes } = req.body || {};
+  const hasPlannedField = Object.prototype.hasOwnProperty.call(req.body || {}, "planned_minutes");
+  const planned = hasPlannedField ? parsePlannedMinutes(planned_minutes) : null;
+  if (planned === undefined) return res.status(400).json({ error: "planned_minutes must be a whole number from 1 to 600, or null" });
   // COALESCE-against-null looks right for started_at/ended_at (you'd
   // never intentionally PATCH a timestamp to null), but tag_id and note
   // are legitimately clearable - "remove the tag", "clear the note" - // and COALESCE can't tell "field omitted" from "field explicitly set
@@ -526,6 +540,7 @@ sessionsRouter.patch("/sessions/:id", async (req, res) => {
            note = CASE WHEN $8 THEN $6 ELSE note END,
            quality = CASE WHEN $9 THEN $10 ELSE quality END,
            task_id = CASE WHEN $11 THEN $12 ELSE task_id END,
+           planned_minutes = CASE WHEN $13 THEN $14::int ELSE planned_minutes END,
            updated_at = now()
          WHERE id = $1 AND user_id = $2 RETURNING *
        )
@@ -546,6 +561,8 @@ sessionsRouter.patch("/sessions/:id", async (req, res) => {
         hasQualityField ? quality : null,
         hasTaskField,
         hasTaskField ? task_id : null,
+        hasPlannedField,
+        planned,
       ]
     );
     if (rows.length === 0) {

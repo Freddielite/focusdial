@@ -1,34 +1,20 @@
+import { useEffect, useState } from "react";
+import { AnimatePresence } from "framer-motion";
 import HeroCard from "./HeroCard.jsx";
-import InsightCard from "./InsightCard.jsx";
 import TimerPanel from "./TimerPanel.jsx";
 import ManualEntryForm from "./ManualEntryForm.jsx";
 import SessionLog from "./SessionLog.jsx";
 import TasksWidget from "./TasksWidget.jsx";
-import PriorityCard from "./PriorityCard.jsx";
-import SuggestionCard from "./SuggestionCard.jsx";
-import OpenSlotsCard from "./OpenSlotsCard.jsx";
-import { useEffect, useState } from "react";
+import NextUpCard from "./NextUpCard.jsx";
+import TodayTimeline from "./TodayTimeline.jsx";
+import Sheet from "./Sheet.jsx";
 
-// Same hand-drawn feather-style icon convention as NotificationBell.jsx/
-// InsightCard.jsx (stroke=currentColor, no fill) rather than an icon
-// library - sun for the morning plan, moon for the evening reflection,
-// same pairing as the dark-mode toggle already uses elsewhere in the app.
-function SunIcon() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="4" />
-      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-    </svg>
-  );
-}
-
-function MoonIcon() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79Z" />
-    </svg>
-  );
-}
+// Today answers three questions, in order: how am I doing (hero), what
+// am I doing (timer), what's next (one Next up card + tasks). Then a
+// glance at today's sessions. The full session history used to sit at
+// the bottom of this tab (search, four filters, ten rows per page) and
+// made it about four and a half phone screens long; it now opens in a
+// sheet from "All sessions".
 
 export default function TodayView({
   tags,
@@ -49,18 +35,24 @@ export default function TodayView({
   openSlots,
   onOpenDailyPlan,
   hasRunningSession,
+  todaySessions = [],
+  runningSessionId = null,
+  activeHoursStart = 9,
+  activeHoursEnd = 21,
   onRunningChange,
   onSessionCompleted,
   onSessionCreated,
   onSessionStarted,
   onDismissSuggestion,
   onSessionDeleted,
+  onSessionUpdated,
   onDataChanged,
 }) {
   // "Forgot to log?" notifications open the app at /?tab=today&log=1 -
   // start with the manual-entry form open. The form reads logStart itself
   // on its first render; both are removed from the address afterwards so a
   // refresh doesn't reopen it.
+  const [logOpen, setLogOpen] = useState(false);
   const [backfillOpen, setBackfillOpen] = useState(() => new URLSearchParams(window.location.search).get("log") === "1");
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -111,26 +103,16 @@ export default function TodayView({
             hideTrigger
           />
 
-          {/* Priority engine, Feature 1 ("Do this next") and Feature 6
-              (the unscheduled suggestion). The suggestion only ever
-              appears when PriorityCard isn't confident about something
-              (see computeUnscheduledSuggestion's gate), so they don't
-              compete. */}
-          {priorityRanking.ranked.length > 0 && (
-            <PriorityCard
-              ranked={priorityRanking.ranked}
-              hasRunningSession={hasRunningSession}
-              onSessionStarted={onSessionStarted}
-            />
-          )}
-          {suggestion && (
-            <SuggestionCard
-              suggestion={suggestion}
-              hasRunningSession={hasRunningSession}
-              onSessionStarted={onSessionStarted}
-              onDismiss={onDismissSuggestion}
-            />
-          )}
+          <NextUpCard
+            ranked={priorityRanking.ranked}
+            suggestion={suggestion}
+            openSlots={openSlots}
+            insight={insightOfTheDay}
+            hasRunningSession={hasRunningSession}
+            onSessionStarted={onSessionStarted}
+            onDismissSuggestion={onDismissSuggestion}
+            onOpenDailyPlan={onOpenDailyPlan}
+          />
         </div>
 
         <div className="fd-today-grid__side">
@@ -138,39 +120,29 @@ export default function TodayView({
         </div>
       </div>
 
-      <InsightCard insight={insightOfTheDay} />
-
-      {onOpenDailyPlan && (
-        <div className="fd-daily-ritual-cards">
-          <button type="button" className="fd-daily-ritual-card" onClick={() => onOpenDailyPlan("morning")}>
-            <span className="fd-daily-ritual-card__icon">
-              <SunIcon />
-            </span>
-            <span className="fd-daily-ritual-card__label">Plan my day</span>
-          </button>
-          <button type="button" className="fd-daily-ritual-card" onClick={() => onOpenDailyPlan("evening")}>
-            <span className="fd-daily-ritual-card__icon">
-              <MoonIcon />
-            </span>
-            <span className="fd-daily-ritual-card__label">Reflect on today</span>
-          </button>
-        </div>
-      )}
-
-      <OpenSlotsCard
-        openSlots={openSlots}
-        ranked={priorityRanking.ranked}
-        hasRunningSession={hasRunningSession}
-        onSessionStarted={onSessionStarted}
-      />
-
-      <SessionLog
-        sessionsVersion={sessionsVersion}
+      <TodayTimeline
+        sessions={todaySessions}
         tags={allTags}
-        tasks={tasks}
-        onSessionDeleted={onSessionDeleted}
-        onSessionUpdated={onDataChanged}
+        runningId={runningSessionId}
+        activeStart={activeHoursStart}
+        activeEnd={activeHoursEnd}
+        onOpenLog={() => setLogOpen(true)}
       />
+
+      <AnimatePresence>
+        {logOpen && (
+          <Sheet onClose={() => setLogOpen(false)} className="fd-log-sheet" labelledBy="fd-log-sheet-title">
+            <SessionLog
+              sessionsVersion={sessionsVersion}
+              tags={allTags}
+              tasks={tasks}
+              onSessionDeleted={onSessionDeleted}
+              onSessionUpdated={onSessionUpdated ?? onDataChanged}
+              titleId="fd-log-sheet-title"
+            />
+          </Sheet>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

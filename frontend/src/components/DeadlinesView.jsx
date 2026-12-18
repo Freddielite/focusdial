@@ -11,9 +11,11 @@ import {
   updateSession,
 } from "../api.js";
 import { formatDuration, formatCountdown } from "../format.js";
+import { computeCapacityPace } from "../capacity.js";
 import { useConfirm } from "./ConfirmDialog.jsx";
 import { useUndoableDelete } from "../hooks/useUndoableDelete.js";
 import Dropdown from "./Dropdown.jsx";
+import OverflowMenu from "./OverflowMenu.jsx";
 import { DatePicker, TimePicker } from "./DateTimeField.jsx";
 
 // How often to re-check whether a timer is running, while this tab is
@@ -74,7 +76,7 @@ function formatHours(hours) {
 // here rather than imported, since this runs against in-progress form
 // state -- strings that might not be valid dates yet -- not a saved
 // deadline row).
-function previewDeadlineStatus({ dueDate, dueTime, estHours, avgHours }) {
+function previewDeadlineStatus({ dueDate, dueTime, estHours, avgHours, existing = [], restDayOfWeek = null }) {
   if (!dueDate || !estHours || Number(estHours) <= 0) return null;
   const dueDatePart = dueDate.slice(0, 10);
   const startOfDue = new Date(`${dueDatePart}T00:00:00`);
@@ -100,8 +102,16 @@ function previewDeadlineStatus({ dueDate, dueTime, estHours, avgHours }) {
   if (avgHours <= 0) {
     return { tone: "dim", label: "Not enough history yet", text: "Log a few more sessions to get a pace read." };
   }
-  const daysLeft = hoursLeft / 24;
-  const pacePerDay = remainingHours / daysLeft;
+  // Judged together with what's already on your plate (see capacity.js),
+  // so the preview can't promise "On track" for time that's already
+  // spoken for.
+  const nowMs = Date.now();
+  const items = [
+    ...existing.map((e) => ({ id: e.id, remainingHours: e.remainingHours, dueMs: e.dueAt.getTime() })),
+    { id: "__new", remainingHours, dueMs: dueAt.getTime() },
+  ];
+  const p = computeCapacityPace(items, avgHours, { nowMs, restDayOfWeek, weekdayOf: (ms) => new Date(ms).getDay() }).get("__new");
+  const pacePerDay = p.sharedHoursPerDay;
   const ratio = pacePerDay / avgHours;
   let tone, label;
   if (ratio <= 0.7) {
@@ -117,7 +127,11 @@ function previewDeadlineStatus({ dueDate, dueTime, estHours, avgHours }) {
     tone = "rust";
     label = "Behind pace";
   }
-  return { tone, label, text: `Would need ${formatHours(pacePerDay)}/day (you average ${formatHours(avgHours)}/day).` };
+  const text =
+    p.sharedWith > 0
+      ? `With ${p.sharedWith === 1 ? "the deadline" : `the ${p.sharedWith} deadlines`} due before it, you'd need ${formatHours(pacePerDay)}/day (you average ${formatHours(avgHours)}/day). This one alone: ${formatHours(p.ownHoursPerDay)}/day.`
+      : `Would need ${formatHours(pacePerDay)}/day (you average ${formatHours(avgHours)}/day).`;
+  return { tone, label, text };
 }
 
 // Lets estimated/logged time be entered as separate Hours + Minutes
@@ -172,10 +186,11 @@ function numberWord(n, lower = false) {
 
 // "Two deadlines, / one is tight." - the screen's headline reads the
 // whole list at once. The second line is set in italics by the caller.
-function headlineFor(active, statusKeys) {
+function headlineFor(active, statusKeys, overload) {
   const n = active.length;
   if (n === 0) return ["No deadlines,", "a clear runway."];
   const first = `${numberWord(n)} deadline${n === 1 ? "" : "s"},`;
+  if (overload && n > 1) return [first, "more than your days hold."];
   const overdue = statusKeys.filter((k) => k === "overdue").length;
   const behind = statusKeys.filter((k) => k === "behind").length;
   const tight = statusKeys.filter((k) => k === "tight").length;
@@ -218,6 +233,85 @@ function BigCountdown({ dueAt, nowMs }) {
   );
 }
 
+// When the shared load is more than your usual pace can carry, name the
+// busiest deadline and the two honest ways out: move it, or shrink it.
+// Numbers come straight from the capacity pass, so they agree with the
+// cards. Returns null when everything fits.
+function overloadAdvice(active, live, avgHours) {
+  if (!(avgHours > 0)) return null;
+  let peak = null;
+  for (const d of active) {
+    const l = live.get(d.id);
+    if (!l || l.remainingHours <= 0 || l.hoursLeftLive <= 0) continue;
+    if (!peak || l.pacePerDay > peak.l.pacePerDay) peak = { d, l };
+  }
+  if (!peak || peak.l.pacePerDay <= avgHours * 1.05) return null;
+  const { d, l } = peak;
+  // Load through this deadline, and what your pace covers by then.
+  const load = l.pacePerDay * l.workingDays;
+  const fits = avgHours * l.workingDays;
+  const overBy = Math.max(0, load - fits);
+  // Extra working days needed at your pace (rest days aside, so this is
+  // a slight underestimate when one is set - rounded up to whole days).
+  const extraDays = Math.max(1, Math.ceil(overBy / avgHours));
+  const movedTo = new Date(d.dueAt.getTime() + extraDays * 86400000);
+  return {
+    deadline: d,
+    pacePerDay: l.pacePerDay,
+    sharedWith: l.sharedWith,
+    overBy,
+    extraDays,
+    movedTo,
+    canShrink: overBy < l.remainingHours,
+  };
+}
+
+function OverloadCard({ overload, avgHours }) {
+  const { deadline, pacePerDay, sharedWith, overBy, extraDays, movedTo, canShrink } = overload;
+  const dateText = movedTo.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  return (
+    <div className="fd-card fd-overload" role="status">
+      <span className="fd-eyebrow fd-overload__eyebrow">Your hours don&apos;t stretch that far</span>
+      <div className="fd-overload__compare">
+        <div>
+          <span className="fd-num fd-overload__big">{formatHours(pacePerDay)}</span>
+          <span className="fd-overload__label">needed a day</span>
+        </div>
+        <span className="fd-overload__vs" aria-hidden="true">vs</span>
+        <div>
+          <span className="fd-num fd-overload__big fd-overload__big--dim">{formatHours(avgHours)}</span>
+          <span className="fd-overload__label">you usually do</span>
+        </div>
+      </div>
+      <p className="fd-overload__body">
+        {sharedWith > 0 ? (
+          <>
+            “{deadline.title}” and the {sharedWith === 1 ? "deadline" : `${sharedWith} deadlines`} due before it add up to
+            more than your usual days hold, about <strong>{formatHours(overBy)}</strong> too much.
+          </>
+        ) : (
+          <>
+            “{deadline.title}” needs about <strong>{formatHours(overBy)}</strong> more than your usual pace fits in before it&apos;s due.
+          </>
+        )}
+      </p>
+      <ul className="fd-overload__options">
+        <li>
+          Move it to <strong>{dateText}</strong> ({extraDays} more day{extraDays === 1 ? "" : "s"})
+        </li>
+        {canShrink && (
+          <li>
+            Or cut its estimate by <strong>{formatHours(overBy)}</strong>
+          </li>
+        )}
+        <li>Or plan for longer days until then</li>
+      </ul>
+    </div>
+  );
+}
+
+const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
 const STATUS_PILL = {
   done: { label: "Done", tone: "good" },
   overdue: { label: "Overdue", tone: "risk" },
@@ -257,7 +351,8 @@ function LogProgressInline({ deadline, onLogged }) {
         type="number"
         step="0.25"
         min="0.25"
-        placeholder="Hours worked"
+        placeholder="Hours"
+        aria-label="Hours worked"
         value={value}
         onChange={(e) => setValue(e.target.value)}
         disabled={busy}
@@ -393,7 +488,7 @@ function DeadlineEditForm({ deadline, tags, onCancel, onSaved }) {
   );
 }
 
-export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, avgDailyFocusWindowDays, onDataChanged, onSessionStarted }) {
+export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, avgDailyFocusWindowDays, restDayOfWeek = null, onDataChanged, onSessionStarted }) {
   const [formOpen, setFormOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [tagId, setTagId] = useState("");
@@ -417,40 +512,57 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
   const [completedPage, setCompletedPage] = useState(1);
 
   const avgHours = avgDailyFocusSeconds / 3600;
-  const active = deadlines.filter((d) => d.status !== "done" && d.status !== "archived" && !pendingIds.has(d.id));
+  // Earliest due first: the order the capacity pass reads them in, so
+  // "includes the deadline due before this one" points up the list.
+  const active = deadlines
+    .filter((d) => d.status !== "done" && d.status !== "archived" && !pendingIds.has(d.id))
+    .sort((a, b) => a.dueAt - b.dueAt);
   // Live per-card numbers. A timer running on a deadline's linked tag
   // counts as progress in real time (display only - nothing is saved
   // until the session stops), and the pace/status are recomputed against
   // the ticking clock rather than analytics.js's last refetch, so the
   // countdown, pace and pill can never disagree. Computed once here so
   // the headline and the cards read the same numbers.
+  // Live progress first (a timer on the linked tag counts in real time),
+  // then one shared-capacity pass over every open deadline - see
+  // capacity.js for why each one is judged by everything due before it,
+  // not on its own.
+  const liveBase = active.map((d) => {
+    const liveHours =
+      d.tag_id && runningSession?.tag_id === d.tag_id
+        ? (nowMs - new Date(runningSession.started_at).getTime()) / 3_600_000
+        : 0;
+    const completedHours = d.completedHours + liveHours;
+    const remainingHours = Math.max(0, Number(d.estimated_hours) - completedHours);
+    return { d, liveHours, completedHours, remainingHours };
+  });
+  const capacity = computeCapacityPace(
+    liveBase.map(({ d, remainingHours }) => ({ id: d.id, remainingHours, dueMs: d.dueAt.getTime() })),
+    avgHours,
+    { nowMs, restDayOfWeek, weekdayOf: (ms) => new Date(ms).getDay() }
+  );
   const live = new Map(
-    active.map((d) => {
-      const liveHours =
-        d.tag_id && runningSession?.tag_id === d.tag_id
-          ? (nowMs - new Date(runningSession.started_at).getTime()) / 3_600_000
-          : 0;
-      const completedHours = d.completedHours + liveHours;
-      const remainingHours = Math.max(0, Number(d.estimated_hours) - completedHours);
+    liveBase.map(({ d, liveHours, completedHours, remainingHours }) => {
+      const p = capacity.get(d.id);
       const hoursLeftLive = (d.dueAt.getTime() - nowMs) / 3_600_000;
-      const daysLeftLive = hoursLeftLive / 24;
-      const pacePerDay = daysLeftLive > 0 ? remainingHours / daysLeftLive : remainingHours;
-      let statusKey;
-      if (d.status === "done" || d.status === "archived") statusKey = d.status;
-      else if (remainingHours <= 0) statusKey = "done";
-      else if (hoursLeftLive <= 0) statusKey = "overdue";
-      else if (avgHours <= 0) statusKey = "unknown";
-      else {
-        const ratio = pacePerDay / avgHours;
-        if (ratio <= 0.7) statusKey = "ahead";
-        else if (ratio <= 1.05) statusKey = "onTrack";
-        else if (ratio <= 1.5) statusKey = "tight";
-        else statusKey = "behind";
-      }
-      return [d.id, { liveHours, completedHours, remainingHours, hoursLeftLive, pacePerDay, statusKey }];
+      return [
+        d.id,
+        {
+          liveHours,
+          completedHours,
+          remainingHours,
+          hoursLeftLive,
+          pacePerDay: p.sharedHoursPerDay,
+          ownPacePerDay: p.ownHoursPerDay,
+          sharedWith: p.sharedWith,
+          workingDays: p.workingDays,
+          statusKey: p.status,
+        },
+      ];
     })
   );
-  const headline = headlineFor(active, active.map((d) => live.get(d.id).statusKey));
+  const overload = overloadAdvice(active, live, avgHours);
+  const headline = headlineFor(active, active.map((d) => live.get(d.id).statusKey), overload);
   const completed = deadlines
     .filter((d) => d.status === "done")
     .sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at));
@@ -599,13 +711,16 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
             today - has a 0-day window. */}
         {avgDailyFocusWindowDays > 0 ? (
           <>
-            Judged against your real pace: <strong>{formatDuration(avgDailyFocusSeconds)} a day</strong> over the last{" "}
-            {avgDailyFocusWindowDays} day{avgDailyFocusWindowDays === 1 ? "" : "s"}.
+            Judged together against your real pace: <strong>{formatDuration(avgDailyFocusSeconds)} a day</strong> over the last{" "}
+            {avgDailyFocusWindowDays} day{avgDailyFocusWindowDays === 1 ? "" : "s"}
+            {restDayOfWeek != null && <>, with {WEEKDAY_NAMES[restDayOfWeek]}s off</>}.
           </>
         ) : (
           <>Once you have a full day of sessions logged, each deadline is judged against your real daily pace.</>
         )}
       </p>
+
+      {overload && <OverloadCard overload={overload} avgHours={avgHours} />}
 
       <AnimatePresence>
         {formOpen && (
@@ -673,7 +788,14 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
               </label>
             </div>
             {(() => {
-              const preview = previewDeadlineStatus({ dueDate, dueTime, estHours, avgHours });
+              const preview = previewDeadlineStatus({
+                dueDate,
+                dueTime,
+                estHours,
+                avgHours,
+                restDayOfWeek,
+                existing: liveBase.map(({ d, remainingHours }) => ({ id: d.id, remainingHours, dueAt: d.dueAt })),
+              });
               return preview ? (
                 <div className="fd-deadline-create-preview">
                   <span className={`fd-deadline-card__status fd-deadline-card__status--${preview.tone}`}>
@@ -700,7 +822,8 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
       <div className="fd-deadline-list">
         <AnimatePresence initial={false}>
           {active.map((d) => {
-            const { liveHours, completedHours, remainingHours, hoursLeftLive, pacePerDay, statusKey } = live.get(d.id);
+            const { liveHours, completedHours, remainingHours, hoursLeftLive, pacePerDay, ownPacePerDay, sharedWith, statusKey } =
+              live.get(d.id);
             const pill = STATUS_PILL[statusKey] || STATUS_PILL.unknown;
             const risky = pill.tone === "risk";
             const scale = Math.max(pacePerDay, avgHours, 0.0001);
@@ -712,7 +835,22 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
             else if (avgHours <= 0) advice = "log a few days of sessions to judge the pace.";
             else if (pacePerDay > avgHours * 1.05)
               advice = `pick up the pace by about ${amountPhrase(pacePerDay - avgHours)} a day.`;
-            else advice = "your usual pace gets you there.";
+            else advice = sharedWith > 0 ? "your usual pace covers this and what's due before it." : "your usual pace gets you there.";
+            // "This one alone" only matters when it differs from the shared
+            // number, i.e. something due earlier is taking a share.
+            const shareNote =
+              sharedWith > 0 && remainingHours > 0 && hoursLeftLive >= 24
+                ? `Includes ${sharedWith === 1 ? "1 deadline" : `${sharedWith} deadlines`} due before this one. This one alone: ${formatHours(ownPacePerDay)} a day.`
+                : null;
+            // Per-tag honesty: is this realistic for *this* kind of work?
+            const tagNote =
+              d.tag_name && d.tagAvgDailyHours != null && ownPacePerDay > 0 && hoursLeftLive >= 24
+                ? d.tagAvgDailyHours < 1 / 60
+                  ? `You haven't logged ${d.tag_name} in the last 30 days.`
+                  : ownPacePerDay > d.tagAvgDailyHours * 1.5
+                    ? `That's ${Math.round(ownPacePerDay / d.tagAvgDailyHours)}× what you usually give ${d.tag_name} (${formatHours(d.tagAvgDailyHours)} a day).`
+                    : null
+                : null;
             const timerHere = d.tag_id && runningSession?.tag_id === d.tag_id;
             return (
               <motion.div
@@ -741,7 +879,7 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
 
                 {remainingHours > 0 && hoursLeftLive > 0 && (
                   <div className="fd-pace-bars">
-                    <span className="fd-pace-bars__label">You need</span>
+                    <span className="fd-pace-bars__label">{sharedWith > 0 ? "You need, in all" : "You need"}</span>
                     <div className="fd-pace-bars__track">
                       <motion.div
                         className={`fd-pace-bars__fill fd-pace-bars__fill--${risky ? "risk" : avgHours > 0 ? "good" : "plain"}`}
@@ -773,6 +911,13 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
                   {liveHours > 0 && <span className="fd-countdown__live-dot" title="Timer running on this tag" />} ·{" "}
                   {advice}
                 </p>
+                {(shareNote || tagNote) && (
+                  <p className="fd-deadline-card__note">
+                    {shareNote}
+                    {shareNote && tagNote ? " " : ""}
+                    {tagNote}
+                  </p>
+                )}
 
                 {!d.tag_id && d.status !== "done" && <LogProgressInline deadline={d} onLogged={onDataChanged} />}
 
@@ -803,15 +948,25 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
                 {timerHere && <div className="fd-deadline-card__running">Your timer is running on this right now.</div>}
 
                 <div className="fd-card-actions">
-                  <button type="button" onClick={() => setEditingId((id) => (id === d.id ? null : d.id))}>
-                    {editingId === d.id ? "Close" : "Edit"}
-                  </button>
-                  <button type="button" onClick={() => handleMarkDone(d.id)}>
+                  <button type="button" className="fd-card-actions__done" onClick={() => handleMarkDone(d.id)}>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M5 12.5l4.5 4.5L19 7.5" />
+                    </svg>
                     Mark done
                   </button>
-                  <button type="button" className="fd-card-actions__danger" onClick={() => handleDelete(d)}>
-                    Delete
-                  </button>
+                  {editingId === d.id ? (
+                    <button type="button" onClick={() => setEditingId(null)}>
+                      Close
+                    </button>
+                  ) : (
+                    <OverflowMenu
+                      label={`More actions for ${d.title}`}
+                      items={[
+                        { label: "Edit", onSelect: () => setEditingId(d.id) },
+                        { label: "Delete", danger: true, onSelect: () => handleDelete(d) },
+                      ]}
+                    />
+                  )}
                 </div>
 
                 <AnimatePresence initial={false}>

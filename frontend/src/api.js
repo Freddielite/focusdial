@@ -2,6 +2,8 @@
 // and works if ever served from the same origin as the backend). Set
 // VITE_API_URL only when the frontend is hosted separately from the
 // backend (e.g. Vercel + Render).
+import { readSessionPrefs } from "./sessionPrefs.js";
+
 const BASE_URL = `${import.meta.env.VITE_API_URL || ""}/api`;
 
 // Exported so push.js can hand the service worker a full, working stop
@@ -210,8 +212,20 @@ export const updateTag = (id, name, color) =>
   apiFetch(`/tags/${id}`, { method: "PATCH", body: JSON.stringify({ name, color }) });
 
 export const getRunningSession = () => apiFetch("/sessions/running");
-export const startSession = (tag_id, note, task_id, device_name) =>
-  apiFetch("/sessions/start", { method: "POST", body: JSON.stringify({ tag_id, note, task_id, device_name }) });
+// planned_minutes: a number, null for open-ended, or left out to use the
+// length last picked on this device (so every "Start" button in the app -
+// Do this next, deadlines, open slots - runs the way you usually work).
+export const startSession = (tag_id, note, task_id, device_name, planned_minutes) =>
+  apiFetch("/sessions/start", {
+    method: "POST",
+    body: JSON.stringify({
+      tag_id,
+      note,
+      task_id,
+      device_name,
+      planned_minutes: planned_minutes === undefined ? readSessionPrefs().plannedMinutes ?? null : planned_minutes,
+    }),
+  });
 export const stopSession = (id, note, quality) =>
   apiFetch(`/sessions/${id}/stop`, { method: "POST", body: JSON.stringify({ note, quality }) });
 

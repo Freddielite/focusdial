@@ -40,6 +40,7 @@ import {
 } from "./api.js";
 import { computeSummary, computeMonthlyReview, computeBudgetProgress, computeDeadlineProgress, computeInsightOfTheDay, computeRiskDigest, computeWeeklyReview, computeDeadlineTrackRecord, computeGoalProjection, computeOpenSlots, computeAutomationTriggers, buildTagVocabulary } from "./analytics.js";
 import { computePriorityRanking, computeUnscheduledSuggestion } from "./priorityEngine.js";
+import { computeWeekCommitment } from "./capacity.js";
 import { useSuggestionDismissals } from "./hooks/useSuggestionDismissals.js";
 import { useDailyRitualSeen } from "./hooks/useDailyRitual.js";
 
@@ -56,15 +57,17 @@ const DEFAULT_SETTINGS = {
   // unrelated to this session's task and only matters if getSettings()
   // itself fails (the .catch below), which already falls back to
   // this whole object rather than a live server value in that case.
-  automation_category_nudge: true,
-  automation_risk_reminders: true,
-  automation_idle_nudge: true,
+  // Off by default since migration 010 ("Balanced" level, see
+  // notificationLevels.js); only used if loading settings fails.
+  automation_category_nudge: false,
+  automation_risk_reminders: false,
+  automation_idle_nudge: false,
   automation_habit_nudge: true,
   habit_nudge_tag_id: null,
   idle_nudge_minutes: 180,
   active_hours_start: 9,
   active_hours_end: 21,
-  notify_session_completed: true,
+  notify_session_completed: false,
   notify_deadline_completed: true,
   notify_budget_reached: true,
   rest_day_of_week: null,
@@ -367,6 +370,35 @@ export default function App({ user, onLogout, onUserUpdated }) {
     setReminders(await listReminders());
   }
 
+  // After a session is saved, the only server data that can have changed
+  // is the session itself (we have it - the API returns the row) and
+  // tasks (one may have been marked done, and starting touches its
+  // staleness clock). Deadline and budget progress are computed here from
+  // `history`, so they update from the upsert alone. This replaced a full
+  // loadAll() - 11 requests including the entire session history - after
+  // every stop, start and manual entry.
+  async function refreshTasks() {
+    try {
+      const [taskData, completedTaskData] = await Promise.all([listTasks(), listCompletedTasks()]);
+      setTasks(taskData);
+      setCompletedTasks(completedTaskData);
+    } catch {
+      // Not worth an error banner: the next full refresh catches up.
+    }
+  }
+
+  function upsertHistory(session) {
+    if (!session?.id || !session.started_at || !session.ended_at) return false;
+    setHistory((prev) => {
+      const i = prev.findIndex((s) => s.id === session.id);
+      if (i === -1) return [...prev, session].sort((a, b) => new Date(a.started_at) - new Date(b.started_at));
+      const next = prev.slice();
+      next[i] = { ...prev[i], ...session };
+      return next;
+    });
+    return true;
+  }
+
   useEffect(() => {
     setSlowRequestHandler(setWaking);
     loadAll();
@@ -542,9 +574,44 @@ export default function App({ user, onLogout, onUserUpdated }) {
     [budgets, liveSessions]
   );
   const deadlinesWithProgress = useMemo(
-    () => computeDeadlineProgress(deadlines, liveSessions, summary.avgDailyFocusSeconds),
-    [deadlines, liveSessions, summary.avgDailyFocusSeconds]
+    () =>
+      computeDeadlineProgress(deadlines, liveSessions, summary.avgDailyFocusSeconds, {
+        restDayOfWeek: settings.rest_day_of_week ?? null,
+      }),
+    [deadlines, liveSessions, summary.avgDailyFocusSeconds, settings.rest_day_of_week]
   );
+  // This week's promises (budgets + deadline work) against your pace -
+  // see computeWeekCommitment in capacity.js. Shown on Plan.
+  const weekCommitment = useMemo(() => {
+    const now = new Date(nowTick);
+    const weekEnd = new Date(now);
+    weekEnd.setHours(0, 0, 0, 0);
+    // Monday-start weeks (same as budgets): end of this Sunday.
+    weekEnd.setDate(weekEnd.getDate() + ((7 - weekEnd.getDay()) % 7) + 1);
+    return computeWeekCommitment({
+      budgets: budgetsWithProgress.map((b) => ({
+        id: b.id,
+        name: b.name,
+        targetHours: (b.targetSeconds || 0) / 3600,
+        remainingHours: Math.max(0, (b.targetSeconds || 0) - (b.actualSeconds || 0)) / 3600,
+        tagIds: new Set((b.tags || []).map((t) => t.id)),
+      })),
+      deadlines: deadlinesWithProgress
+        .filter((d) => d.status !== "done" && d.status !== "archived")
+        .map((d) => ({
+          id: d.id,
+          tagId: d.tag_id ?? null,
+          remainingHours: d.remainingHours,
+          ownHoursPerDay: d.ownHoursPerDayNeeded,
+          dueMs: d.dueAt.getTime(),
+        })),
+      avgDailyHours: summary.avgDailyFocusSeconds / 3600,
+      nowMs: now.getTime(),
+      weekEndMs: weekEnd.getTime(),
+      restDayOfWeek: settings.rest_day_of_week ?? null,
+      weekdayOf: (ms) => new Date(ms).getDay(),
+    });
+  }, [budgetsWithProgress, deadlinesWithProgress, summary.avgDailyFocusSeconds, settings.rest_day_of_week, nowTick]);
   const insightOfTheDay = useMemo(
     () =>
       computeInsightOfTheDay({
@@ -1112,15 +1179,29 @@ export default function App({ user, onLogout, onUserUpdated }) {
     if (completed?.started_at && completed?.ended_at && settings.notify_session_completed) {
       const secs = (new Date(completed.ended_at) - new Date(completed.started_at)) / 1000;
       const body = `${formatDuration(secs)} logged.`;
-      notify({ title: "Session complete", body, tone: "success", tab: "today" });
+      // No toast: the wrap-up screen you just tapped through already said
+      // this. It still lands in the bell, and pushes if the app is in the
+      // background (e.g. stopped from the notification).
+      notifications.push({ title: "Session complete", body, tone: "success", tab: "today" });
       maybePushEvent("session_completed", "Session complete", body);
     }
-    loadAll();
+    // Fall back to a full reload only if we didn't get a usable row back.
+    if (upsertHistory(completed)) refreshTasks();
+    else loadAll();
     setSessionsVersion((v) => v + 1);
   }
-  function handleSessionCreated() {
-    loadAll();
+  function handleSessionCreated(created) {
+    if (upsertHistory(created)) refreshTasks();
+    else loadAll();
     setSessionsVersion((v) => v + 1);
+  }
+  // A start creates a running session (TimerPanel tracks that itself);
+  // history doesn't change until it stops.
+  function handleSessionStarted() {
+    refreshTasks();
+  }
+  function handleSessionUpdated(updated) {
+    if (!upsertHistory(updated)) loadAll();
   }
   // SessionLog owns its own paginated fetch of the raw session list now
   // (see that component), so this only needs to keep the *analytics*
@@ -1263,10 +1344,15 @@ export default function App({ user, onLogout, onUserUpdated }) {
                     onOpenDailyPlan={setDailyRitualMode}
                     suggestion={suggestion}
                     hasRunningSession={!!runningSession}
+                    todaySessions={todaySessions}
+                    runningSessionId={runningSession?.id ?? null}
+                    activeHoursStart={settings.active_hours_start ?? 9}
+                    activeHoursEnd={settings.active_hours_end ?? 21}
                     onRunningChange={setRunningSession}
                     onSessionCompleted={handleSessionCompleted}
                     onSessionCreated={handleSessionCreated}
-                    onSessionStarted={handleSessionCreated}
+                    onSessionStarted={handleSessionStarted}
+                    onSessionUpdated={handleSessionUpdated}
                     onDismissSuggestion={dismissSuggestion}
                     onSessionDeleted={handleSessionDeleted}
                     onDataChanged={loadAll}
@@ -1293,12 +1379,13 @@ export default function App({ user, onLogout, onUserUpdated }) {
                     tags={tags}
                     avgDailyFocusSeconds={summary.avgDailyFocusSeconds}
                     avgDailyFocusWindowDays={summary.avgDailyFocusWindowDays}
+                    restDayOfWeek={settings.rest_day_of_week ?? null}
                     onDataChanged={loadAll}
                     onSessionStarted={() => {
                       // The session is running now; Today is where the
                       // focus room lives, and TimerPanel picks the new
                       // session up on mount and opens the room.
-                      loadAll();
+                      refreshTasks();
                       setActiveTab("today");
                     }}
                   />
@@ -1307,6 +1394,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
                   <PlanView
                     key="plan"
                     budgets={budgetsWithProgress}
+                    weekCommitment={weekCommitment}
                     reminders={reminders}
                     tags={tags}
                     onDataChanged={loadAll}
@@ -1375,7 +1463,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
             busyBlocks={todayBusyBlocks}
             openSlots={openSlots}
             ranked={priorityRanking.ranked}
-            onSessionStarted={loadAll}
+            onSessionStarted={handleSessionStarted}
           />
         )}
       </AnimatePresence>

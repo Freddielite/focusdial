@@ -11,6 +11,7 @@ import Dropdown from "./Dropdown.jsx";
 import TaskEditForm from "./TaskEditForm.jsx";
 import { estimateHintMinutes } from "../priorityEngine.js";
 import { STALENESS_THRESHOLD_DAYS } from "../priorityWeights.js";
+import { parseLocalDate } from "../format.js";
 
 // Same flag glyph used in DeadlinesView, so a task created from a
 // deadline (see "Also add to my task list") is instantly recognizable
@@ -76,8 +77,7 @@ function EstimateGlyph() {
 // logic already uses (localDayKey/startOfLocalDay in analytics.js).
 function isTaskOverdue(task) {
   if (!task.due_date || task.status === "done") return false;
-  const due = new Date(task.due_date);
-  const dueDay = new Date(due.getFullYear(), due.getMonth(), due.getDate());
+  const dueDay = parseLocalDate(task.due_date);
   const today = new Date();
   const todayDay = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   return dueDay.getTime() < todayDay.getTime();
@@ -92,8 +92,7 @@ function isTaskOverdue(task) {
 // "Today" / "Tomorrow" / "Yesterday" for nearby dates, otherwise a short
 // weekday + day ("Mon 14") - the way the redesign's task rows read.
 function relativeDay(dateStr) {
-  const d = new Date(dateStr);
-  const day = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const day = parseLocalDate(dateStr);
   const t = new Date();
   const today = new Date(t.getFullYear(), t.getMonth(), t.getDate());
   const diff = Math.round((day - today) / 86400000);

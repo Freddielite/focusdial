@@ -14,7 +14,29 @@ export function firstName(name) {
   return trimmed.split(/\s+/)[0];
 }
 
+// Date-only values ("2026-12-27", or the "2026-12-27T00:00:00.000Z" the pg
+// driver produces for a DATE column) name a calendar day, not a moment.
+// `new Date("2026-12-27")` reads that as midnight UTC, which west of UTC
+// is still the previous local day - deadlines and tasks then showed as
+// due a day early in the Americas. This builds the local day from its
+// parts instead, so the day is the same everywhere.
+export function parseLocalDate(value) {
+  if (value instanceof Date) return new Date(value.getFullYear(), value.getMonth(), value.getDate());
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value ?? ""));
+  if (!m) return new Date(NaN);
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+}
+
+// End of that local calendar day (23:59:59.999).
+export function endOfLocalDate(value) {
+  const d = parseLocalDate(value);
+  d.setHours(23, 59, 59, 999);
+  return d;
+}
+
 export function formatDuration(totalSeconds) {
+  // Missing or broken data shows a dash, never "NaNh NaNm".
+  if (!Number.isFinite(Number(totalSeconds))) return "—";
   const seconds = Math.round(totalSeconds);
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);

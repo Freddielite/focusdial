@@ -1,7 +1,8 @@
 // All the "does the thinking for you" logic lives here, computed from raw
 // session history rather than as a server-side aggregate - see the comment
 // on GET /sessions/history in the backend for why (timezone correctness).
-import { formatDuration } from "./format.js";
+import { formatDuration, endOfLocalDate } from "./format.js";
+import { computeCapacityPace } from "./capacity.js";
 
 // Formats a decimal-hours number the same "Xh Ym" way session durations
 // are shown elsewhere (formatDuration works in seconds), instead of a
@@ -590,17 +591,21 @@ export function computeBudgetProgress(budgets, sessions) {
 // string, so the date portion is extracted first.
 function computeDueAt(d) {
   const dueDatePart = String(d.due_date).slice(0, 10);
-  const dueDate = startOfLocalDay(new Date(dueDatePart));
-  return d.due_time ? new Date(`${dueDatePart}T${d.due_time}`) : new Date(dueDate.getTime() + 24 * 60 * 60 * 1000 - 1);
+  // `${date}T${time}` without a zone is parsed as local time, so the
+  // timed case was already right; the date-only case went through
+  // new Date("YYYY-MM-DD") (UTC) and landed a day early west of UTC.
+  return d.due_time ? new Date(`${dueDatePart}T${d.due_time}`) : endOfLocalDate(dueDatePart);
 }
 
 // Computes real progress + a feasibility read for each deadline, comparing
 // the pace it actually requires against your real historical average - // this is the "does the thinking for you" part: it's not just a countdown,
 // it's telling you whether the plan is realistic given how you actually work.
-export function computeDeadlineProgress(deadlines, sessions, avgDailyFocusSeconds) {
+export function computeDeadlineProgress(deadlines, sessions, avgDailyFocusSeconds, { restDayOfWeek = null, now = new Date() } = {}) {
   const avgDailyFocusHours = avgDailyFocusSeconds / 3600;
+  const nowMs = now.getTime();
+  const monthAgoMs = nowMs - 30 * 24 * 60 * 60 * 1000;
 
-  return deadlines.map((d) => {
+  const base = deadlines.map((d) => {
     let completedHours;
     if (d.tag_id) {
       // Only counts sessions logged since the deadline was created, so
@@ -615,45 +620,57 @@ export function computeDeadlineProgress(deadlines, sessions, avgDailyFocusSecond
       completedHours = Number(d.manual_hours_logged) || 0;
     }
 
-    const estimatedHours = Number(d.estimated_hours);
+    const estimatedHours = Number(d.estimated_hours) || 0;
     const remainingHours = Math.max(0, estimatedHours - completedHours);
 
     // Same fix as before: derived from the exact due moment (date +
     // optional time-of-day), not a whole-calendar-day count, so this
     // can never disagree with the live countdown.
     const dueAt = computeDueAt(d);
-
-    const hoursLeft = (dueAt.getTime() - Date.now()) / 3_600_000;
+    const hoursLeft = (dueAt.getTime() - nowMs) / 3_600_000;
     const daysLeft = hoursLeft / 24; // fractional now, not rounded to whole days
-    const hoursPerDayNeeded = daysLeft > 0 ? remainingHours / daysLeft : remainingHours;
 
+    // How much this tag usually gets per day (last 30 days). Not used for
+    // the status - your hours are shared, so the status is judged against
+    // total capacity - but it's the honest comparison for "is this
+    // realistic for *this* kind of work".
+    let tagAvgDailyHours = null;
+    if (d.tag_id) {
+      const tagSeconds = sessions
+        .filter((s) => s.tag_id === d.tag_id && new Date(s.started_at).getTime() >= monthAgoMs)
+        .reduce((sum, s) => sum + durationSeconds(s), 0);
+      tagAvgDailyHours = tagSeconds / 3600 / 30;
+    }
+    return { ...d, completedHours, remainingHours, daysLeft, hoursLeft, dueAt, tagAvgDailyHours };
+  });
+
+  // Every open deadline competes for the same hours - see capacity.js.
+  const open = base.filter((d) => d.status !== "done" && d.status !== "archived");
+  const pace = computeCapacityPace(
+    open.map((d) => ({ id: d.id, remainingHours: d.remainingHours, dueMs: d.dueAt.getTime() })),
+    avgDailyFocusHours,
+    { nowMs, restDayOfWeek, weekdayOf: (ms) => new Date(ms).getDay() }
+  );
+
+  return base.map((d) => {
+    const p = pace.get(d.id);
     let status;
     if (d.status === "done" || d.status === "archived") {
       // Manually set (e.g. the checkmark in DeadlinesView) - this is a
       // deliberate user action, so it must win over the derived pace
       // status instead of being silently recalculated away.
       status = d.status;
-    } else if (remainingHours <= 0) {
-      status = "done";
-    } else if (hoursLeft <= 0) {
-      status = "overdue";
-    } else if (avgDailyFocusHours <= 0) {
-      status = "unknown"; // not enough history yet to judge feasibility
     } else {
-      const ratio = hoursPerDayNeeded / avgDailyFocusHours;
-      if (ratio <= 0.7) status = "ahead";
-      else if (ratio <= 1.05) status = "onTrack";
-      else if (ratio <= 1.5) status = "tight";
-      else status = "behind";
+      status = p.status;
     }
-
     return {
       ...d,
-      completedHours,
-      remainingHours,
-      daysLeft,
-      hoursPerDayNeeded,
-      dueAt,
+      // Kept under its old name for every reader (insights, reminders,
+      // the weekly review): now the *shared* pace, since that's what you
+      // actually have to do per day.
+      hoursPerDayNeeded: p ? p.sharedHoursPerDay : d.remainingHours,
+      ownHoursPerDayNeeded: p ? p.ownHoursPerDay : d.remainingHours,
+      sharedWith: p ? p.sharedWith : 0,
       status,
     };
   });
@@ -1007,6 +1024,33 @@ export function computeMilestones(sessions, restDayOfWeek = null, graceEnabled =
   };
 }
 
+// How much a rated session counts toward "your best hour". Gentle on
+// purpose: ratings refine the answer, they don't override how much you
+// actually worked then.
+const QUALITY_WEIGHT = { focused: 1.25, neutral: 1, distracted: 0.6 };
+
+// Splits a session into the local clock hours it covers:
+// [{ hour: 0-23, seconds }]. Walks hour boundaries with setHours so a DST
+// change (a 23- or 25-hour day) is handled by the Date object itself.
+export function splitSessionByLocalHour(session) {
+  const start = new Date(session.started_at);
+  const end = new Date(session.ended_at);
+  const parts = [];
+  if (!(end > start)) return parts;
+  let cursor = start;
+  // Cap the walk (a forgotten timer can run for days); past a week the
+  // per-hour picture is meaningless anyway.
+  for (let guard = 0; cursor < end && guard < 24 * 7; guard++) {
+    const next = new Date(cursor);
+    next.setMinutes(0, 0, 0);
+    next.setHours(next.getHours() + 1);
+    const segEnd = next < end ? next : end;
+    parts.push({ hour: cursor.getHours(), seconds: (segEnd - cursor) / 1000 });
+    cursor = segEnd;
+  }
+  return parts;
+}
+
 export function computeSummary(sessions, restDayOfWeek = null, graceEnabled = false, skipBreaks = true) {
   const now = new Date();
   const todayKey = localDayKey(now);
@@ -1028,6 +1072,7 @@ export function computeSummary(sessions, restDayOfWeek = null, graceEnabled = fa
 
   const dayTotals = new Map(); // localDayKey -> seconds, for streak + heatmap
   const hourly = Array.from({ length: 24 }, (_, hour) => ({ hour, seconds: 0 }));
+  const hourlyWeighted = new Array(24).fill(0);
   // Parallel to `hourly` above but tallying quality ratings instead of
   // duration - "which hour do I log the most time in" and "which hour
   // do I actually focus best in" are different questions, and only the
@@ -1058,10 +1103,16 @@ export function computeSummary(sessions, restDayOfWeek = null, graceEnabled = fa
       weekdayByGetDay[seg.date.getDay()].seconds += seg.seconds;
     }
 
-    // Attributes the whole session to the hour it started in, rather than
-    // splitting a session that crosses an hour boundary proportionally - // a reasonable simplification for a "which hour am I usually
-    // focused in" insight, not a billing system.
-    hourly[started.getHours()].seconds += seconds;
+    // Spread across every local clock hour the session actually covered
+    // (a 2:40-4:10 session puts 20m in 2pm, 60m in 3pm, 10m in 4pm). It
+    // used to land entirely in its start hour, which crowned whatever
+    // hour you tend to *start* in rather than the hours you work through.
+    // A parallel quality-weighted tally decides the peak - see bestHour.
+    const weight = QUALITY_WEIGHT[s.quality] ?? 1;
+    for (const part of splitSessionByLocalHour(s)) {
+      hourly[part.hour].seconds += part.seconds;
+      hourlyWeighted[part.hour] += part.seconds * weight;
+    }
 
     if (s.quality) {
       const bucket = hourlyQuality[started.getHours()];
@@ -1157,7 +1208,17 @@ export function computeSummary(sessions, restDayOfWeek = null, graceEnabled = fa
     deltaPct: lastWeekSameSpanSeconds > 0 ? (thisWeekSoFarSeconds - lastWeekSameSpanSeconds) / lastWeekSameSpanSeconds : null,
   };
 
-  const bestHour = hourly.reduce((best, h) => (h.seconds > best.seconds ? h : best), hourly[0]);
+  // Your peak is the hour with the most *good* time: hours of focus,
+  // counting a session rated Focused a bit more and Distracted a bit
+  // less (QUALITY_WEIGHT). Unrated time counts as-is, so people who never
+  // rate get the plain "most time" answer. `seconds` stays the real total
+  // for display; `qualityAdjusted` says whether ratings moved the peak.
+  const plainBest = hourly.reduce((best, h) => (h.seconds > best.seconds ? h : best), hourly[0]);
+  const weightedBestHour = hourlyWeighted.reduce((bi, v, i) => (v > hourlyWeighted[bi] ? i : bi), 0);
+  const bestHour = {
+    ...hourly[weightedBestHour],
+    qualityAdjusted: weightedBestHour !== plainBest.hour && hourlyWeighted[weightedBestHour] > 0,
+  };
 
   // Same "at least 3 rated sessions" bar as mostSustainedTag below, for
   // the same reason - one lucky/unlucky rating in an otherwise-empty

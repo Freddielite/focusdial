@@ -87,7 +87,9 @@ export default function HourDial({ hourly, bestHour }) {
       </svg>
       <p className="fd-dark-card__caption">
         {hasData
-          ? `You've logged the most focus starting around ${formatHour(bestHour.hour)}, ${formatDuration(bestHour.seconds)} in total. Protect that hour.`
+          ? bestHour.qualityAdjusted
+            ? `${formatHour(bestHour.hour)} is your strongest hour: ${formatDuration(bestHour.seconds)} logged, and your best-rated sessions happen there. Protect it.`
+            : `You've focused most in the ${formatHour(bestHour.hour)} hour, ${formatDuration(bestHour.seconds)} in total. Protect that hour.`
           : "Log a few sessions to see when you focus best."}
       </p>
     </section>

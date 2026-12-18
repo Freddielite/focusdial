@@ -9,6 +9,7 @@ import { fetchHabitHistory } from "../lib/habitData.js";
 import { activeDaySet, activeHistoryDayKeys, yesterdayKey } from "../lib/breaks.js";
 import { safeEqual } from "../lib/crypto.js";
 import { log } from "../lib/log.js";
+import { computeCapacityPace } from "../lib/capacity.js";
 
 export const cronRouter = asyncRouter();
 
@@ -88,7 +89,7 @@ async function checkDueReminders(userId, displayName, tz) {
 // the module comment above). Keeping them as separate implementations
 // means the frontend's calculation doesn't need to compromise its
 // accuracy to stay identical to this approximation, and vice versa.
-async function checkDeadlinePaceChanges(userId, tz, displayName, skipBreaks = true) {
+async function checkDeadlinePaceChanges(userId, tz, displayName, skipBreaks = true, restDayOfWeek = null) {
   const { rows: deadlines } = await pool.query(`SELECT * FROM deadlines WHERE user_id = $1 AND status = 'active'`, [
     userId,
   ]);
@@ -121,8 +122,8 @@ async function checkDeadlinePaceChanges(userId, tz, displayName, skipBreaks = tr
     .reduce((sum, s) => sum + (new Date(s.ended_at) - new Date(s.started_at)) / 1000, 0);
   const avgDailyFocusHours = avgDays.size ? recentSeconds / avgDays.size / 3600 : 0;
 
-  let changed = 0;
-  for (const d of deadlines) {
+  // First pass: progress and the exact due moment for each deadline.
+  const computed = deadlines.map((d) => {
     let completedHours;
     if (d.tag_id) {
       const createdAt = new Date(d.created_at);
@@ -145,21 +146,26 @@ async function checkDeadlinePaceChanges(userId, tz, displayName, skipBreaks = tr
     const dueAtLocal = d.due_time
       ? new Date(Date.UTC(dY, dM - 1, dD, ...String(d.due_time).split(":").map(Number)))
       : new Date(Date.UTC(dY, dM - 1, dD, 23, 59, 59, 999));
-    const hoursLeft = (dueAtLocal.getTime() - nowLocal.getTime()) / 3_600_000;
-    const daysLeft = hoursLeft / 24;
-    const hoursPerDayNeeded = daysLeft > 0 ? remainingHours / daysLeft : remainingHours;
+    return { d, remainingHours, dueAtLocal };
+  });
 
-    let status;
-    if (remainingHours <= 0) status = "done";
-    else if (hoursLeft <= 0) status = "overdue";
-    else if (avgDailyFocusHours <= 0) status = "unknown";
-    else {
-      const ratio = hoursPerDayNeeded / avgDailyFocusHours;
-      if (ratio <= 0.7) status = "ahead";
-      else if (ratio <= 1.05) status = "onTrack";
-      else if (ratio <= 1.5) status = "tight";
-      else status = "behind";
-    }
+  // Second pass: one shared-capacity read across all of them (see
+  // lib/capacity.js - the same file the app uses), so a deadline that
+  // only fits if nothing else is due first is no longer "on track".
+  // Both clocks here are shifted to local time, so the local weekday is
+  // the UTC weekday of the shifted value.
+  const pace = computeCapacityPace(
+    computed.map(({ d, remainingHours, dueAtLocal }) => ({ id: d.id, remainingHours, dueMs: dueAtLocal.getTime() })),
+    avgDailyFocusHours,
+    { nowMs: nowLocal.getTime(), restDayOfWeek, weekdayOf: (ms) => new Date(ms).getUTCDay() }
+  );
+
+  let changed = 0;
+  for (const { d, remainingHours, dueAtLocal } of computed) {
+    const p = pace.get(d.id);
+    const hoursLeft = (dueAtLocal.getTime() - nowLocal.getTime()) / 3_600_000;
+    const hoursPerDayNeeded = p.sharedHoursPerDay;
+    const status = p.status;
 
     // Only push for the statuses someone would actually want to act on - // a shift into "ahead" or "onTrack" isn't worth interrupting someone
     // for, but "tight"/"behind"/"overdue" are.
@@ -180,7 +186,9 @@ async function checkDeadlinePaceChanges(userId, tz, displayName, skipBreaks = tr
       const paceText =
         hoursLeft > 0 && hoursLeft < 24
           ? `you need ${formatHoursShort(remainingHours)}, with only ${formatHoursShort(hoursLeft)} left`
-          : `you need ${formatHoursShort(hoursPerDayNeeded)}/day`;
+          : p.sharedWith > 0
+            ? `with what's due before it, you need ${formatHoursShort(hoursPerDayNeeded)}/day`
+            : `you need ${formatHoursShort(hoursPerDayNeeded)}/day`;
       await sendPushToUser(userId, {
         title: `Deadline update: ${d.title}`,
         body: greet(
@@ -850,7 +858,7 @@ async function runTick(res) {
           ? await checkDueReminders(userId, settings.display_name, tz)
           : 0;
         const paceChanges = settings.automation_deadline_pace
-          ? await checkDeadlinePaceChanges(userId, tz, settings.display_name, settings.skip_breaks !== false)
+          ? await checkDeadlinePaceChanges(userId, tz, settings.display_name, settings.skip_breaks !== false, settings.rest_day_of_week ?? null)
           : 0;
         const streakNudged = settings.automation_streak
           ? await checkStreakAtRisk(userId, tz, settings)
