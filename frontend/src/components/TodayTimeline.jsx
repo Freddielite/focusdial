@@ -41,11 +41,35 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
   const pct = (ms) => Math.max(0, Math.min(100, ((ms - dayStart.getTime()) / spanMs) * 100));
   const nowPct = pct(Date.now());
 
+  // Sessions that touch or overlap (under 2 minutes apart) are drawn as
+  // one continuous block, with a hairline where one ended and the next
+  // began. Drawn one by one, back-to-back sessions overlapped as a stack
+  // of squashed rounded pills.
+  const MERGE_GAP_MS = 2 * 60 * 1000;
+  const blocks = [];
+  for (const s of sorted) {
+    const a = new Date(s.started_at).getTime();
+    const b = new Date(s.ended_at || Date.now()).getTime();
+    const last = blocks[blocks.length - 1];
+    if (last && a - last.end <= MERGE_GAP_MS) {
+      last.joins.push(Math.max(a, last.start));
+      last.end = Math.max(last.end, b);
+      last.parts.push(s);
+    } else {
+      blocks.push({ start: a, end: b, joins: [], parts: [s] });
+    }
+  }
+
   const total = sorted.reduce((sum, s) => sum + (new Date(s.ended_at || Date.now()) - new Date(s.started_at)) / 1000, 0);
   const rows = [...sorted].reverse().slice(0, MAX_ROWS);
-  const ticks = [];
-  const step = endH - startH > 12 ? 4 : 3;
-  for (let h = startH; h <= endH; h += step) ticks.push(h);
+  // Evenly spaced labels that always include both ends of the strip, so
+  // its right edge is never unlabelled (it used to stop at e.g. 9 PM on
+  // a strip running to midnight).
+  // Four even gaps rounded to whole hours, so labels never crowd each
+  // other (a fixed 4-hour step left "9 PM" jammed against "12 AM").
+  const span = endH - startH;
+  const intervals = Math.min(4, span);
+  const ticks = [...new Set(Array.from({ length: intervals + 1 }, (_, i) => startH + Math.round((span * i) / intervals)))];
 
   return (
     <section className="fd-card fd-today-line" aria-label="Today's sessions">
@@ -57,24 +81,40 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
       </div>
 
       <div className="fd-today-line__strip" style={{ "--hours": endH - startH }} role="img" aria-label={`${sorted.length} sessions today, ${formatDuration(total)} in total`}>
-        {sorted.map((s) => {
-          const a = new Date(s.started_at).getTime();
-          const b = new Date(s.ended_at || Date.now()).getTime();
-          const left = pct(a);
-          const width = Math.max(0.8, pct(b) - left);
+        {blocks.map((blk) => {
+          const left = pct(blk.start);
+          const width = Math.max(0.9, pct(blk.end) - left);
+          const live = blk.parts.some((p) => p.id === runningId);
+          // One colour per block when every part shares a tag; otherwise
+          // each part keeps its own colour as a stripe inside the block.
+          const sameTag = blk.parts.every((p) => colorFor(p) === colorFor(blk.parts[0]));
+          const blkSpan = blk.end - blk.start || 1;
+          let background = colorFor(blk.parts[0]);
+          if (!sameTag) {
+            const stops = blk.parts.map((p, i) => {
+              const from = ((i === 0 ? blk.start : blk.joins[i - 1]) - blk.start) / blkSpan;
+              const to = ((i < blk.joins.length ? blk.joins[i] : blk.end) - blk.start) / blkSpan;
+              return `${colorFor(p)} ${(from * 100).toFixed(2)}% ${(to * 100).toFixed(2)}%`;
+            });
+            background = `linear-gradient(90deg, ${stops.join(", ")})`;
+          }
           return (
             <span
-              key={s.id ?? "running"}
-              className={`fd-today-line__block ${s.id === runningId ? "fd-today-line__block--live" : ""}`}
-              style={{ left: `${left}%`, width: `${width}%`, background: colorFor(s) }}
-            />
+              key={blk.parts[0].id ?? "running"}
+              className={`fd-today-line__block ${live ? "fd-today-line__block--live" : ""}`}
+              style={{ left: `${left}%`, width: `${width}%`, background }}
+            >
+              {blk.joins.map((j) => (
+                <span key={j} className="fd-today-line__join" style={{ left: `${((j - blk.start) / blkSpan) * 100}%` }} />
+              ))}
+            </span>
           );
         })}
         {nowPct > 0 && nowPct < 100 && <span className="fd-today-line__now" style={{ left: `${nowPct}%` }} />}
       </div>
       <div className="fd-today-line__ticks" aria-hidden="true">
         {ticks.map((h) => (
-          <span key={h} style={{ left: `${((h - startH) / (endH - startH)) * 100}%` }}>
+          <span key={h} style={{ left: `${((h - startH) / span) * 100}%` }}>
             {hourText(h % 24)}
           </span>
         ))}

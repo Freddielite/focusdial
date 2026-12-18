@@ -701,10 +701,21 @@
 
 .fd-today-line__block {
   position: absolute;
-  top: 5px;
-  bottom: 5px;
-  border-radius: 6px;
+  top: 6px;
+  bottom: 6px;
+  border-radius: 5px;
   min-width: 4px;
+  overflow: hidden;
+}
+
+/* Where one back-to-back session ends and the next begins. */
+.fd-today-line__join {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: color-mix(in srgb, var(--walnut-raised) 70%, transparent);
 }
 
 .fd-today-line__block--live {
@@ -1026,4 +1037,11 @@
   font-size: 14px;
   line-height: 1.45;
   color: var(--parchment-dim);
+}
+
+/* Focus room minimize chevron: a block wrapper so it can move (dip down
+   on tap, see FocusRoom.jsx). */
+.fd-room__chevron {
+  display: grid;
+  place-items: center;
 }
