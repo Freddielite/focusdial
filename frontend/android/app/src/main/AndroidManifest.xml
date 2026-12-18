@@ -86,5 +86,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- The running-session timer (SessionTimerService). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- "Do Not Disturb while focusing" (FocusDnd). The person still has to
+         grant Do Not Disturb access in system settings; this only lets the
+         app appear in that list. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 </manifest>

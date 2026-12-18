@@ -41,6 +41,9 @@ public class SessionNotificationPlugin extends Plugin {
             call.reject("sessionId, startedAt and apiBase are required");
             return;
         }
+        // Do Not Disturb while focusing (FocusDnd). Before the notification
+        // check, so it works even with this app's notifications turned off.
+        FocusDnd.onSessionRunning(ctx, id);
         JSObject ret = new JSObject();
         if (!SessionNotifier.canNotify(ctx)) {
             // Notifications not allowed (Android 13+ asks first; that happens
@@ -74,6 +77,7 @@ public class SessionNotificationPlugin extends Plugin {
         Context ctx = getContext();
         SessionNotifier.forget(ctx);
         SessionNotifier.cancelRunning(ctx);
+        FocusDnd.restore(ctx);
         call.resolve();
     }
 

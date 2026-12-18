@@ -1,5 +1,21 @@
 # FocusDial upgrade: what changed
 
+## Round 3: Do Not Disturb, headings
+
+- **Do Not Disturb while focusing** (Android app; needs a new APK).
+  Settings → Focus sessions. Native `FocusDnd.java` switches Do Not
+  Disturb to priority-only when a session starts and restores it when the
+  session ends, including Stop from the notification with the app closed
+  (hooked into `SessionNotificationPlugin.show/clear` and
+  `SessionNotifier.cancelRunning`). It never touches a phone that was
+  already quiet, and a change the person makes mid-session wins.
+  `FocusModePlugin.java` exposes status / setEnabled / openSettings;
+  manifest gains `ACCESS_NOTIFICATION_POLICY`. The person grants "Do Not
+  Disturb access" once in system settings. Browsers can't do this, so the
+  web shows an explanation instead.
+- **Headings never cut off:** screen headings wrap instead of ending in
+  "…", and the Insights Week / Month / You switch has its own row.
+
 ## Round 2: the focus profile, smoother motion, alignment
 
 - **Focus profile** (`frontend/src/profile.js`): one picture of how the

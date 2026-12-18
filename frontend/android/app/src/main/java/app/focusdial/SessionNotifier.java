@@ -226,6 +226,9 @@ final class SessionNotifier {
             // not running
         }
         NotificationManagerCompat.from(ctx).cancel(RUNNING_ID);
+        // The session is over however it ended (in the app, or Stop on the
+        // notification with the app closed): give notifications back.
+        FocusDnd.restore(ctx);
     }
 
     // ---------- after stopping: rate it ----------

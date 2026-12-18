@@ -319,3 +319,51 @@ export function onNativeSessionStopped(fn) {
     handle.then((h) => h.remove()).catch(() => {});
   };
 }
+
+// ---------- Do Not Disturb while focusing ----------
+// android/.../FocusModePlugin.java + FocusDnd.java. The native side does
+// the switching (on when a session starts, back off when it ends, even
+// with the app closed); this is only the Settings toggle and status.
+// Browsers can't change system Do Not Disturb, and APKs built before this
+// existed don't have the plugin: `available` says which case applies.
+const FocusMode = registerPlugin("FocusMode");
+
+export function focusModeSupport() {
+  if (!isNativeApp()) return "web";
+  try {
+    return Capacitor.isPluginAvailable("FocusMode") ? "native" : "update";
+  } catch {
+    return "update";
+  }
+}
+
+// { support, granted, enabled, active }
+export async function getFocusModeStatus() {
+  const support = focusModeSupport();
+  if (support !== "native") return { support, granted: false, enabled: false, active: false };
+  try {
+    const s = await FocusMode.status();
+    return { support, granted: !!s.granted, enabled: !!s.enabled, active: !!s.active };
+  } catch {
+    return { support: "update", granted: false, enabled: false, active: false };
+  }
+}
+
+export async function setFocusModeEnabled(enabled) {
+  if (focusModeSupport() !== "native") return getFocusModeStatus();
+  try {
+    await FocusMode.setEnabled({ enabled });
+  } catch {
+    // fall through to a fresh status read
+  }
+  return getFocusModeStatus();
+}
+
+export async function openFocusModeSettings() {
+  if (focusModeSupport() !== "native") return;
+  try {
+    await FocusMode.openSettings();
+  } catch {
+    // ignore: the row explains where to find it
+  }
+}

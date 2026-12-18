@@ -14,6 +14,7 @@ import { useDeviceName } from "../hooks/useDeviceName.js";
 import { useToast } from "./Toast.jsx";
 import { formatDuration, formatHour } from "../format.js";
 import { NOTIFICATION_LEVELS, presetFor, currentLevel } from "../notificationLevels.js";
+import FocusModeSetting from "./FocusModeSetting.jsx";
 import Collapse from "./Collapse.jsx";
 
 const THEME_LABEL = { system: "Auto", light: "Light", dark: "Dark" };
@@ -899,6 +900,17 @@ export default function SettingsView({
               label="Skip breaks in stats"
             />
           </Row>
+        </SettingsSection>
+
+        {/* Focus sessions: how a session behaves on this device. */}
+        <SettingsSection
+          id="focus"
+          title="Focus sessions"
+          summary="Do Not Disturb while focusing"
+          open={isOpen("focus")}
+          onToggle={() => toggle("focus")}
+        >
+          <FocusModeSetting Row={Row} Toggle={Toggle} />
         </SettingsSection>
 
         {/* 2. Tags */}

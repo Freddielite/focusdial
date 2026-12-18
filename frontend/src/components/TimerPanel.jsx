@@ -11,6 +11,7 @@ import FocusRoom from "./FocusRoom.jsx";
 import RollingClock from "./RollingClock.jsx";
 import { LENGTH_PRESETS, readSessionPrefs, writeSessionPrefs, suggestedBreakMinutes, readBreak, writeBreak, effectivePlannedMinutes } from "../sessionPrefs.js";
 import { playChime, primeAudio, startSoundscape, stopSoundscape, SOUNDSCAPES, createWakeLock } from "../focusAudio.js";
+import { focusModeSupport, getFocusModeStatus } from "../native.js";
 import Collapse from "./Collapse.jsx";
 
 function PlayGlyph() {
@@ -106,6 +107,27 @@ export default function TimerPanel({
   const breakChimedRef = useRef(false);
   const wakeLockRef = useRef(null);
   if (!wakeLockRef.current) wakeLockRef.current = createWakeLock();
+
+  // Whether the Android app switched Do Not Disturb on for this session
+  // (FocusDnd.java), for the label in the focus room. Asked shortly after
+  // the session is reported, since that report is what switches it on.
+  const [dndOn, setDndOn] = useState(false);
+  useEffect(() => {
+    if (!running || running.id == null || focusModeSupport() !== "native") {
+      setDndOn(false);
+      return undefined;
+    }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      getFocusModeStatus().then((st) => {
+        if (!cancelled) setDndOn(st.active);
+      });
+    }, 900);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [running?.id, roomOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function pickLength(minutes) {
     setPlannedMinutes(minutes);
@@ -991,6 +1013,7 @@ export default function TimerPanel({
         targetMinutes={ringTargetMinutes}
         targetKind={ringTargetKind}
         timeUp={timeUp}
+        dndOn={dndOn}
         onKeepGoing={() => setTimeUp(false)}
         sound={prefs.sound}
         onCycleSound={cycleSound}
