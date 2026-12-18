@@ -87,9 +87,13 @@ export default function TrendChart({ weeklyTotals, monthlyTotals, weekOverWeek, 
   // first period that actually has time logged, same "since you
   // started" reasoning computeAvgDailyFocusSeconds already uses.
   const firstUsedIndex = data.findIndex((d) => d.seconds > 0);
+  // Completed weeks/months with nothing logged are left out too: a whole
+  // empty week is 7+ days away from the app, which is a break (see
+  // "Breaks" in analytics.js), not a week of zero focus.
   const completed = data
     .filter((d) => !d.isCurrent)
-    .filter((d) => firstUsedIndex === -1 || data.indexOf(d) >= firstUsedIndex);
+    .filter((d) => firstUsedIndex === -1 || data.indexOf(d) >= firstUsedIndex)
+    .filter((d) => d.seconds > 0);
   const average = completed.length
     ? completed.reduce((sum, d) => sum + d.seconds, 0) / completed.length
     : 0;

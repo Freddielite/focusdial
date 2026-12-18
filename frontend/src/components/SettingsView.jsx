@@ -897,6 +897,16 @@ export default function SettingsView({
               label="Recovery grace"
             />
           </Row>
+          <Row
+            title="Skip breaks in stats"
+            desc="If nothing is logged for 7 days or more, treat it as time away: averages, insights and nudges skip it instead of counting zero days. Your sessions are never deleted."
+          >
+            <Toggle
+              checked={settings?.skip_breaks !== false}
+              onChange={(v) => onUpdateSetting("skip_breaks", v)}
+              label="Skip breaks in stats"
+            />
+          </Row>
         </SettingsSection>
 
         {/* 2. Tags */}

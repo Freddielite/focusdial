@@ -6,6 +6,7 @@ import { trainQualityModel } from "../lib/qualityModel.js";
 import { shiftToLocal, localToUtc, localDateISO, localHour, localWeekKey, nextOccurrenceLocal } from "../lib/time.js";
 import { computePeakHours } from "../lib/habitModel.js";
 import { fetchHabitHistory } from "../lib/habitData.js";
+import { activeDaySet, activeHistoryDayKeys, yesterdayKey } from "../lib/breaks.js";
 import { safeEqual } from "../lib/crypto.js";
 import { log } from "../lib/log.js";
 
@@ -87,7 +88,7 @@ async function checkDueReminders(userId, displayName, tz) {
 // the module comment above). Keeping them as separate implementations
 // means the frontend's calculation doesn't need to compromise its
 // accuracy to stay identical to this approximation, and vice versa.
-async function checkDeadlinePaceChanges(userId, tz, displayName) {
+async function checkDeadlinePaceChanges(userId, tz, displayName, skipBreaks = true) {
   const { rows: deadlines } = await pool.query(`SELECT * FROM deadlines WHERE user_id = $1 AND status = 'active'`, [
     userId,
   ]);
@@ -105,15 +106,20 @@ async function checkDeadlinePaceChanges(userId, tz, displayName) {
   );
 
   const nowLocal = shiftToLocal(new Date(), tz);
-  const todayStart = new Date(Date.UTC(nowLocal.getUTCFullYear(), nowLocal.getUTCMonth(), nowLocal.getUTCDate()));
 
-  // Average daily focus over the last 30 local days, same "include
-  // zero-session days" reasoning as the frontend version.
-  const thirtyDaysAgo = new Date(todayStart.getTime() - 30 * 24 * 60 * 60 * 1000);
-  const recentSeconds = sessions
-    .filter((s) => shiftToLocal(new Date(s.started_at), tz) >= thirtyDaysAgo)
+  // Average daily focus over the last 30 days of *active history*, same
+  // rule as the frontend: zero-session days count, but a 7+ day break
+  // (lib/breaks.js) is stepped over, so a deadline doesn't suddenly look
+  // hopeless the day someone comes back from weeks away.
+  const { rows: yearSessions } = await pool.query(
+    `SELECT started_at, ended_at FROM sessions WHERE user_id = $1 AND ended_at IS NOT NULL AND started_at >= $2`,
+    [userId, new Date(Date.now() - 365 * 24 * 60 * 60 * 1000)]
+  );
+  const avgDays = new Set(activeHistoryDayKeys(activeDaySet(yearSessions, tz), yesterdayKey(new Date(), tz), 30, { skipBreaks }));
+  const recentSeconds = yearSessions
+    .filter((s) => avgDays.has(localDateISO(shiftToLocal(new Date(s.started_at), tz))))
     .reduce((sum, s) => sum + (new Date(s.ended_at) - new Date(s.started_at)) / 1000, 0);
-  const avgDailyFocusHours = recentSeconds / 30 / 3600;
+  const avgDailyFocusHours = avgDays.size ? recentSeconds / avgDays.size / 3600 : 0;
 
   let changed = 0;
   for (const d of deadlines) {
@@ -371,8 +377,8 @@ export async function checkHabitNudge(userId, tz, settings, now = new Date()) {
     return false;
   }
 
-  const history = await fetchHabitHistory(userId, settings.habit_nudge_tag_id, now);
-  const peaks = computePeakHours(history, tz, now)[weekday];
+  const history = await fetchHabitHistory(userId, settings.habit_nudge_tag_id, now, { tz, skipBreaks: settings.skip_breaks !== false });
+  const peaks = computePeakHours(history.sessions, tz, now, { days: history.days })[weekday];
   if (peaks.length === 0) return false;
 
   // A start nudge beats a catch-up when both are due in the same hour.
@@ -844,7 +850,7 @@ async function runTick(res) {
           ? await checkDueReminders(userId, settings.display_name, tz)
           : 0;
         const paceChanges = settings.automation_deadline_pace
-          ? await checkDeadlinePaceChanges(userId, tz, settings.display_name)
+          ? await checkDeadlinePaceChanges(userId, tz, settings.display_name, settings.skip_breaks !== false)
           : 0;
         const streakNudged = settings.automation_streak
           ? await checkStreakAtRisk(userId, tz, settings)

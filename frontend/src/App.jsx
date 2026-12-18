@@ -119,6 +119,18 @@ function TabPanel({ children, dir = 0 }) {
   );
 }
 
+const BREAK_DISMISSED_KEY = "focusdial-break-dismissed";
+
+function startOfToday() {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+function shortDate(d) {
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
 export default function App({ user, onLogout, onUserUpdated }) {
   // Every place this app addresses someone by name (greeting, weekly
   // review title, streak message, push notifications) wants just the
@@ -476,9 +488,49 @@ export default function App({ user, onLogout, onUserUpdated }) {
   }, [history, runningSession, nowTick]);
 
   const summary = useMemo(
-    () => computeSummary(liveSessions, settings.rest_day_of_week ?? null, settings.streak_recovery_grace_enabled ?? false),
-    [liveSessions, settings.rest_day_of_week, settings.streak_recovery_grace_enabled]
+    () =>
+      computeSummary(
+        liveSessions,
+        settings.rest_day_of_week ?? null,
+        settings.streak_recovery_grace_enabled ?? false,
+        settings.skip_breaks !== false
+      ),
+    [liveSessions, settings.rest_day_of_week, settings.streak_recovery_grace_enabled, settings.skip_breaks]
   );
+
+  // "Welcome back" after a break (7+ days with nothing logged, see
+  // analytics.js "Breaks"): shown while you're still away and for 3 days
+  // after you return, until dismissed. Dismissal is remembered per break.
+  const [dismissedBreak, setDismissedBreak] = useState(() => {
+    try {
+      return localStorage.getItem(BREAK_DISMISSED_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const breakNote = useMemo(() => {
+    const b = summary.latestBreak;
+    if (!b || settings.skip_breaks === false) return null;
+    const key = b.from.toISOString();
+    if (key === dismissedBreak) return null;
+    const daysSinceReturn = (startOfToday().getTime() - b.to.getTime()) / 86400000 - 1;
+    if (!b.ongoing && daysSinceReturn > 3) return null;
+    return { ...b, key };
+  }, [summary.latestBreak, settings.skip_breaks, dismissedBreak]);
+
+  function dismissBreakNote(countIt) {
+    if (!breakNote) return;
+    try {
+      localStorage.setItem(BREAK_DISMISSED_KEY, breakNote.key);
+    } catch {
+      // storage unavailable: it just shows again next load
+    }
+    setDismissedBreak(breakNote.key);
+    if (countIt) {
+      updateSetting("skip_breaks", false);
+      toast({ title: "Breaks now count as zero days", body: "Turn it back on any time in Settings → Streak.", tone: "default" });
+    }
+  }
   // Learned from completed history only, deliberately not liveSessions -
   // the running session (if any) has no note/task yet to learn from, and
   // even if it did, using words from the session you're *currently*
@@ -1138,6 +1190,29 @@ export default function App({ user, onLogout, onUserUpdated }) {
                 exit={{ height: 0, opacity: 0 }}
               >
                 {error}
+              </motion.div>
+            )}
+            {!waking && !error && breakNote && (
+              <motion.div
+                className="fd-banner fd-banner--welcome"
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: "auto", opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+              >
+                <span>
+                  {breakNote.ongoing
+                    ? `Welcome back! You've been away ${breakNote.days} days. `
+                    : `Welcome back! You were away ${breakNote.days} days (${shortDate(breakNote.from)} – ${shortDate(breakNote.to)}). `}
+                  Your stats skip that time, so averages pick up where you left off.
+                </span>
+                <span className="fd-banner__actions">
+                  <button type="button" className="fd-banner__btn" onClick={() => dismissBreakNote(false)}>
+                    Got it
+                  </button>
+                  <button type="button" className="fd-banner__btn fd-banner__btn--quiet" onClick={() => dismissBreakNote(true)}>
+                    Count it anyway
+                  </button>
+                </span>
               </motion.div>
             )}
             {!waking && !error && streakAtRisk && (

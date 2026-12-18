@@ -24,10 +24,12 @@ export function computePeakHours(
   sessions,
   tz,
   now = new Date(),
-  { weeks = LOOKBACK_WEEKS, minHits = MIN_HITS, maxPeaks = MAX_PEAKS_PER_DAY } = {}
+  { weeks = LOOKBACK_WEEKS, minHits = MIN_HITS, maxPeaks = MAX_PEAKS_PER_DAY, days = null } = {}
 ) {
+  // days: optional Set of local dates to learn from (lib/habitData.js,
+  // which steps over breaks). Without it, the plain last `weeks` weeks.
   const todayKey = localDateISO(shiftToLocal(now, tz));
-  const sinceMs = now.getTime() - weeks * 7 * 24 * 60 * 60 * 1000;
+  const sinceMs = days ? -Infinity : now.getTime() - weeks * 7 * 24 * 60 * 60 * 1000;
 
   // "weekday:hour" -> the distinct local dates a session started in it.
   // Distinct dates, so three sessions in one evening are one hit.
@@ -38,6 +40,7 @@ export function computePeakHours(
     const local = shiftToLocal(started, tz);
     const dateKey = localDateISO(local);
     if (dateKey >= todayKey) continue;
+    if (days && !days.has(dateKey)) continue;
     const key = `${local.getUTCDay()}:${localHour(local)}`;
     if (!daysByWeekdayHour.has(key)) daysByWeekdayHour.set(key, new Set());
     daysByWeekdayHour.get(key).add(dateKey);

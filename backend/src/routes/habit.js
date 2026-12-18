@@ -10,7 +10,7 @@ export const habitRouter = asyncRouter();
 // same model the cron job does.
 habitRouter.get("/habit/peaks", async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT timezone, timezone_offset_minutes, habit_nudge_tag_id FROM settings WHERE user_id = $1`,
+    `SELECT timezone, timezone_offset_minutes, habit_nudge_tag_id, skip_breaks FROM settings WHERE user_id = $1`,
     [req.userId]
   );
   const s = rows[0] || {};
@@ -29,8 +29,8 @@ habitRouter.get("/habit/peaks", async (req, res) => {
     if (owned.rowCount === 0) return res.status(404).json({ error: "tag not found" });
     tagId = req.query.tag_id;
   }
-  const history = await fetchHabitHistory(req.userId, tagId);
-  const peaks = computePeakHours(history, tz);
+  const history = await fetchHabitHistory(req.userId, tagId, new Date(), { tz, skipBreaks: s.skip_breaks !== false });
+  const peaks = computePeakHours(history.sessions, tz, new Date(), { days: history.days });
   res.json({
     lookbackWeeks: LOOKBACK_WEEKS,
     minHits: MIN_HITS,

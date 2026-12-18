@@ -64,6 +64,85 @@ function splitSessionByLocalDay(session) {
   return segments;
 }
 
+// ---------- Breaks: time away from the app ----------
+// A run of BREAK_MIN_DAYS or more days in a row with nothing logged is a
+// break: the app wasn't being used, so those days aren't "zero focus".
+// The look-back windows below (30-day average, 14-day steadiness, 8-week
+// weekday comparison) walk back over *active history* instead of plain
+// calendar days, stepping over breaks, so coming back after weeks away
+// doesn't collapse every average towards zero. Gaps of 1-6 days still
+// count as zeros. Nothing is deleted. Settings → "Skip breaks in stats"
+// (settings.skip_breaks) turns it off. The backend has the same rule in
+// backend/src/lib/breaks.js: keep the two in step.
+export const BREAK_MIN_DAYS = 7;
+
+function addLocalDays(date, n) {
+  const d = new Date(date);
+  d.setDate(d.getDate() + n);
+  return startOfLocalDay(d);
+}
+
+// Local day key -> seconds, and the start of the first day with a session.
+function buildDayTotals(sessions) {
+  const dayTotals = new Map();
+  let earliest = null;
+  for (const s of sessions) {
+    const started = new Date(s.started_at);
+    if (earliest === null || started < earliest) earliest = started;
+    for (const seg of splitSessionByLocalDay(s)) {
+      const key = localDayKey(seg.date);
+      dayTotals.set(key, (dayTotals.get(key) || 0) + seg.seconds);
+    }
+  }
+  return { dayTotals, earliestDayStart: earliest ? startOfLocalDay(earliest) : null };
+}
+
+// Up to `count` completed days (day-start Dates, most recent first),
+// walking back from yesterday and never before the first session. With
+// skipBreaks, runs of BREAK_MIN_DAYS+ empty days are left out, including
+// one leading up to yesterday (someone away right now sees their stats
+// from before they left).
+function activeHistoryDays(dayTotals, earliestDayStart, now, count, skipBreaks = true) {
+  if (!earliestDayStart) return [];
+  const result = [];
+  let pending = [];
+  for (let d = addLocalDays(startOfLocalDay(now), -1); d >= earliestDayStart && result.length < count; d = addLocalDays(d, -1)) {
+    if ((dayTotals.get(localDayKey(d)) || 0) > 0) {
+      if (!skipBreaks || pending.length < BREAK_MIN_DAYS) result.push(...pending);
+      pending = [];
+      result.push(d);
+    } else {
+      pending.push(d);
+    }
+  }
+  return result.slice(0, count);
+}
+
+// The most recent break, for the "Welcome back" note: { from, to, days,
+// ongoing } with from/to the first and last empty day, or null. `ongoing`
+// means nothing has been logged since (today included).
+export function computeLatestBreak(sessions, now = new Date()) {
+  const { dayTotals, earliestDayStart } = buildDayTotals(sessions);
+  if (!earliestDayStart) return null;
+  const today = startOfLocalDay(now);
+  let lastEmpty = null;
+  let run = 0;
+  for (let d = today; d >= earliestDayStart; d = addLocalDays(d, -1)) {
+    const active = (dayTotals.get(localDayKey(d)) || 0) > 0;
+    if (!active) {
+      if (run === 0) lastEmpty = d;
+      run += 1;
+      continue;
+    }
+    if (run >= BREAK_MIN_DAYS) {
+      const ongoing = lastEmpty.getTime() === today.getTime();
+      return { from: addLocalDays(d, 1), to: lastEmpty, days: run, ongoing };
+    }
+    run = 0;
+  }
+  return null;
+}
+
 function mondayOf(date) {
   const d = startOfLocalDay(date);
   const day = d.getDay(); // 0 = Sunday ... 6 = Saturday
@@ -137,50 +216,23 @@ function computeMonthlyTotals(sessions, monthsBack = 6) {
 // disagreement Session 17 already fixed once for weekSeconds. Matching
 // the same completed-days convention here fixes that class of bug for
 // this figure too.
-export function computeAvgDailyFocusSeconds(sessions, now = new Date()) {
+export function computeAvgDailyFocusSeconds(sessions, now = new Date(), { skipBreaks = true } = {}) {
   if (sessions.length === 0) return 0;
-  const earliest = sessions.reduce(
-    (min, s) => (new Date(s.started_at) < min ? new Date(s.started_at) : min),
-    new Date(sessions[0].started_at)
-  );
-  const earliestDayStart = startOfLocalDay(earliest);
-  const yesterday = new Date(startOfLocalDay(now).getTime() - 24 * 60 * 60 * 1000);
-  const daysSinceEarliest =
-    Math.floor((yesterday.getTime() - earliestDayStart.getTime()) / (24 * 60 * 60 * 1000)) + 1;
-  // No completed days yet (account created today, nothing logged before
-  // today) - nothing to average, same "not enough history" read as a
-  // brand-new consistency score returning null.
-  if (daysSinceEarliest <= 0) return 0;
-  const daysInWindow = Math.min(30, daysSinceEarliest);
-  const windowStart = new Date(yesterday.getTime() - (daysInWindow - 1) * 24 * 60 * 60 * 1000);
-  const windowEnd = new Date(yesterday.getTime() + 24 * 60 * 60 * 1000); // start of today, exclusive
-  const secondsInWindow = sessions
-    .filter((s) => {
-      const started = new Date(s.started_at);
-      return started >= windowStart && started < windowEnd;
-    })
-    .reduce((sum, s) => sum + durationSeconds(s), 0);
-  return secondsInWindow / daysInWindow;
+  const { dayTotals, earliestDayStart } = buildDayTotals(sessions);
+  // Last 30 completed days of active history (see "Breaks" above). No
+  // completed days yet (everything logged today) -> nothing to average.
+  const days = activeHistoryDays(dayTotals, earliestDayStart, now, 30, skipBreaks);
+  if (days.length === 0) return 0;
+  return days.reduce((sum, d) => sum + (dayTotals.get(localDayKey(d)) || 0), 0) / days.length;
 }
 
-// How many completed days actually feed the average above - exposed
-// separately so the UI can say "over the last N days" truthfully for a
-// newer account, instead of a hardcoded "30 days" that's wrong until an
-// account is actually a month old. Deliberately duplicates the window
-// math above rather than changing computeAvgDailyFocusSeconds's return
-// shape - keeps every existing caller of that function (which just wants
-// the number) untouched.
-export function computeAvgDailyFocusWindowDays(sessions, now = new Date()) {
+// How many completed days actually feed the average above, so the UI can
+// say "over the last N days" truthfully (a newer account, or one just
+// back from a break, has fewer than 30).
+export function computeAvgDailyFocusWindowDays(sessions, now = new Date(), { skipBreaks = true } = {}) {
   if (sessions.length === 0) return 0;
-  const earliest = sessions.reduce(
-    (min, s) => (new Date(s.started_at) < min ? new Date(s.started_at) : min),
-    new Date(sessions[0].started_at)
-  );
-  const earliestDayStart = startOfLocalDay(earliest);
-  const yesterday = new Date(startOfLocalDay(now).getTime() - 24 * 60 * 60 * 1000);
-  const daysSinceEarliest =
-    Math.floor((yesterday.getTime() - earliestDayStart.getTime()) / (24 * 60 * 60 * 1000)) + 1;
-  return Math.min(30, Math.max(0, daysSinceEarliest));
+  const { dayTotals, earliestDayStart } = buildDayTotals(sessions);
+  return activeHistoryDays(dayTotals, earliestDayStart, now, 30, skipBreaks).length;
 }
 
 // How steady your daily focus time actually is, not just how much of
@@ -214,32 +266,15 @@ export function computeAvgDailyFocusWindowDays(sessions, now = new Date()) {
 // clear that bar regardless of how many of those days were active.
 const CONSISTENCY_WINDOW_DAYS = 14;
 const CONSISTENCY_MIN_ACTIVE_DAYS = 5;
-export function computeConsistencyScore(sessions, now = new Date()) {
+export function computeConsistencyScore(sessions, now = new Date(), { skipBreaks = true } = {}) {
   if (sessions.length === 0) return null;
+  const { dayTotals, earliestDayStart } = buildDayTotals(sessions);
+  // Up to 14 completed days of active history (breaks stepped over).
+  const days = activeHistoryDays(dayTotals, earliestDayStart, now, CONSISTENCY_WINDOW_DAYS, skipBreaks);
+  const windowDays = days.length;
+  if (windowDays < CONSISTENCY_MIN_ACTIVE_DAYS) return null; // too little history for even a partial read
 
-  const dayTotals = new Map();
-  let earliest = new Date(sessions[0].started_at);
-  for (const s of sessions) {
-    const started = new Date(s.started_at);
-    if (started < earliest) earliest = started;
-    for (const seg of splitSessionByLocalDay(s)) {
-      const key = localDayKey(seg.date);
-      dayTotals.set(key, (dayTotals.get(key) || 0) + seg.seconds);
-    }
-  }
-
-  const earliestDayStart = startOfLocalDay(earliest);
-  const yesterday = new Date(startOfLocalDay(now).getTime() - 24 * 60 * 60 * 1000);
-  const daysSinceEarliest =
-    Math.floor((yesterday.getTime() - earliestDayStart.getTime()) / (24 * 60 * 60 * 1000)) + 1;
-  const windowDays = Math.min(CONSISTENCY_WINDOW_DAYS, Math.max(0, daysSinceEarliest));
-  if (windowDays < CONSISTENCY_MIN_ACTIVE_DAYS) return null; // account too new for even a partial read
-
-  const values = [];
-  for (let i = 0; i < windowDays; i++) {
-    const d = new Date(yesterday.getTime() - i * 24 * 60 * 60 * 1000);
-    values.push(dayTotals.get(localDayKey(d)) || 0);
-  }
+  const values = days.map((d) => dayTotals.get(localDayKey(d)) || 0);
   const activeDays = values.filter((v) => v > 0).length;
   if (activeDays < CONSISTENCY_MIN_ACTIVE_DAYS) return null;
 
@@ -365,31 +400,19 @@ const COMPARATIVE_MIN_DEVIATION_PCT = 0.15;
 const COMPARATIVE_MAX_INSIGHTS = 3;
 const WEEKDAY_LABELS_PLURAL = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
 
-export function computeComparativeInsights(sessions, now = new Date()) {
+export function computeComparativeInsights(sessions, now = new Date(), { skipBreaks = true } = {}) {
   if (sessions.length === 0) return [];
-
-  const dayTotals = new Map();
-  let earliest = new Date(sessions[0].started_at);
-  for (const s of sessions) {
-    const started = new Date(s.started_at);
-    if (started < earliest) earliest = started;
-    for (const seg of splitSessionByLocalDay(s)) {
-      const key = localDayKey(seg.date);
-      dayTotals.set(key, (dayTotals.get(key) || 0) + seg.seconds);
-    }
-  }
-
-  const earliestDayStart = startOfLocalDay(earliest);
-  const yesterday = new Date(startOfLocalDay(now).getTime() - 24 * 60 * 60 * 1000);
-  const daysSinceEarliest =
-    Math.floor((yesterday.getTime() - earliestDayStart.getTime()) / (24 * 60 * 60 * 1000)) + 1;
-  const windowDays = Math.min(COMPARATIVE_WINDOW_DAYS, Math.max(0, daysSinceEarliest));
+  const { dayTotals, earliestDayStart } = buildDayTotals(sessions);
+  // Up to 8 weeks of completed active-history days (breaks stepped over:
+  // a 7-week absence used to fill this window with zeros, turning one
+  // Thursday back into "322% more on Thursdays").
+  const days = activeHistoryDays(dayTotals, earliestDayStart, now, COMPARATIVE_WINDOW_DAYS, skipBreaks);
+  const windowDays = days.length;
   if (windowDays === 0) return [];
 
   const perWeekday = Array.from({ length: 7 }, () => []); // getDay() -> [seconds,...]
   let windowTotal = 0;
-  for (let i = 0; i < windowDays; i++) {
-    const d = new Date(yesterday.getTime() - i * 24 * 60 * 60 * 1000);
+  for (const d of days) {
     const seconds = dayTotals.get(localDayKey(d)) || 0;
     perWeekday[d.getDay()].push(seconds);
     windowTotal += seconds;
@@ -984,7 +1007,7 @@ export function computeMilestones(sessions, restDayOfWeek = null, graceEnabled =
   };
 }
 
-export function computeSummary(sessions, restDayOfWeek = null, graceEnabled = false) {
+export function computeSummary(sessions, restDayOfWeek = null, graceEnabled = false, skipBreaks = true) {
   const now = new Date();
   const todayKey = localDayKey(now);
   // Monday-start calendar week, matching the convention used everywhere
@@ -1232,13 +1255,14 @@ export function computeSummary(sessions, restDayOfWeek = null, graceEnabled = fa
     daily,
     weeklyTotals: computeWeeklyTotals(sessions),
     monthlyTotals: computeMonthlyTotals(sessions),
-    avgDailyFocusSeconds: computeAvgDailyFocusSeconds(sessions),
-    avgDailyFocusWindowDays: computeAvgDailyFocusWindowDays(sessions),
+    avgDailyFocusSeconds: computeAvgDailyFocusSeconds(sessions, now, { skipBreaks }),
+    avgDailyFocusWindowDays: computeAvgDailyFocusWindowDays(sessions, now, { skipBreaks }),
     hourlyTagSuggestions: computeHourlyTagSuggestions(sessions),
-    consistency: computeConsistencyScore(sessions, now),
+    consistency: computeConsistencyScore(sessions, now, { skipBreaks }),
     startTimeAnomaly: computeStartTimeAnomaly(sessions, now),
     contextSwitchCost: computeContextSwitchCost(sessions, now),
-    comparativeInsights: computeComparativeInsights(sessions, now),
+    comparativeInsights: computeComparativeInsights(sessions, now, { skipBreaks }),
+    latestBreak: computeLatestBreak(sessions, now),
     milestones: computeMilestones(sessions, restDayOfWeek, graceEnabled, now),
   };
 }

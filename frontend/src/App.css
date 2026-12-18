@@ -10102,3 +10102,33 @@ body::after {
 .fd-datefield__today-btn {
   display: none;
 }
+
+/* "Welcome back" after a break (App.jsx breakNote). */
+.fd-banner--welcome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  background: color-mix(in srgb, var(--green, #3fae74) 14%, transparent);
+  color: var(--parchment);
+}
+.fd-banner__actions {
+  display: inline-flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.fd-banner__btn {
+  font: inherit;
+  font-weight: 600;
+  padding: 6px 12px;
+  min-height: 32px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--chip, rgba(255, 255, 255, 0.08));
+  color: inherit;
+  cursor: pointer;
+}
+.fd-banner__btn--quiet {
+  background: transparent;
+  opacity: 0.8;
+}

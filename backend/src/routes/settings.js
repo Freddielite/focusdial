@@ -23,6 +23,7 @@ const BOOLEAN_FIELDS = [
   "notify_deadline_completed",
   "notify_budget_reached",
   "streak_recovery_grace_enabled",
+  "skip_breaks",
 ];
 
 settingsRouter.get("/settings", async (req, res) => {

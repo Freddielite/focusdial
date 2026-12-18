@@ -4173,3 +4173,38 @@ Native, no FCM involved: `android/.../SessionNotifier.java` (builds it),
   before the request goes out. Cron-driven pushes are unaffected.
 - Not tested on a real phone from this sandbox (no Android SDK/device).
   Backend tests and `cap sync` are verified.
+
+## Breaks: time away from the app (Dec 2026)
+
+**Problem.** The owner stopped using the app Oct 30 and came back Dec 17.
+Every look-back window counted back plain calendar days and zero-filled
+them, so the 48 empty days swamped the 30-day average, the 14-day
+steadiness and the 56-day weekday comparison ("322% more on
+Thursdays"), made deadlines look hopeless and left the usual-times
+nudges with nothing to learn from.
+
+**Rule.** A run of **7+ days in a row with nothing logged is a break**.
+Windows walk back over *active history*: they step over breaks and
+reach further back, so pre-break data still counts and ages out
+naturally as new sessions come in. Gaps of 1–6 days still count as zero
+days. Nothing is deleted. Owner's choices: 7 days, keep all old data.
+
+- Frontend: `analytics.js` "Breaks" section: `BREAK_MIN_DAYS`,
+  `activeHistoryDays`, `computeLatestBreak`. Used by
+  `computeAvgDailyFocusSeconds` / `…WindowDays`, `computeConsistencyScore`,
+  `computeComparativeInsights` (all take `{ skipBreaks }`), and
+  `computeSummary(…, skipBreaks)`. `TrendChart` leaves empty completed
+  weeks/months out of its average line (an empty week is a break by
+  definition).
+- Backend: `src/lib/breaks.js` (same rule; keep in step). Used by cron's
+  deadline-pace average and `lib/habitData.js` (usual-times nudges learn
+  from the last 42 *active* days; `computePeakHours` takes a `days` set).
+- Setting `skip_breaks` (migration `008_skip_breaks.js`, default true),
+  toggle under Settings → Streak ("Skip breaks in stats").
+- "Welcome back" banner in `App.jsx` while away and for 3 days after
+  returning, with "Count it anyway" (turns `skip_breaks` off).
+  Dismissal is remembered per break in localStorage.
+- **Streaks are not preserved across a break on purpose**: if they were,
+  missing 1–6 days would break a streak but missing 7+ wouldn't. The
+  longest-streak record is unaffected.
+- Tests: `backend/test/breaks.test.js`.
