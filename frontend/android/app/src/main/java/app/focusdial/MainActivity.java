@@ -16,6 +16,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         // App-local plugins must be registered before super.onCreate.
         registerPlugin(DynamicColorPlugin.class);
+        registerPlugin(SessionNotificationPlugin.class);
         super.onCreate(savedInstanceState);
 
         // A WebView ignores file downloads by default, so the Settings

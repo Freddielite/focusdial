@@ -147,6 +147,24 @@ sessionsRouter.post("/sessions/:id/stop", async (req, res) => {
   }
 });
 
+// Sets (or clears, with null) how focused a session felt. Same effect as
+// PATCH /sessions/:id {quality}, but as a POST: the Android app's "How
+// focused were you?" notification buttons call it from native code, and
+// Android's built-in HTTP client can't send PATCH.
+sessionsRouter.post("/sessions/:id/quality", async (req, res) => {
+  const quality = req.body?.quality ?? null;
+  if (quality !== null && !QUALITY_VALUES.includes(quality)) {
+    return res.status(400).json({ error: "quality must be focused, neutral, distracted, or null" });
+  }
+  const { rows } = await pool.query(
+    `UPDATE sessions SET quality = $3, updated_at = now() WHERE id = $1 AND user_id = $2
+     RETURNING id, quality, started_at, ended_at`,
+    [req.params.id, req.userId, quality]
+  );
+  if (rows.length === 0) return res.status(404).json({ error: "session not found" });
+  res.json(rows[0]);
+});
+
 // Manual backfill entry - a fully-formed session with both timestamps
 // already known, as opposed to the start/stop pair above which only
 // knows the end time once you call /stop.

@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { haptic, spring } from "../motion.js";
 import { getRunningSession, startSession, stopSession, updateSession, updateTask } from "../api.js";
 import { formatClock, formatDuration } from "../format.js";
-import { showRunningSessionNotification, clearRunningSessionNotification } from "../push.js";
+import { showRunningSessionNotification, clearRunningSessionNotification, onSessionStoppedFromNotification } from "../push.js";
 import { matchTagForText } from "../analytics.js";
 import { useDeviceName } from "../hooks/useDeviceName.js";
 import Dropdown from "./Dropdown.jsx";
@@ -295,6 +295,13 @@ export default function TimerPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Android app: Stop (or a rating) tapped on the native session
+  // notification while the app is open.
+  useEffect(() => {
+    return onSessionStoppedFromNotification(() => refreshRunning());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Same idea as the service-worker message above, but for a session
   // started from elsewhere in the same tab rather than stopped from a
   // different one - the priority engine's "Do This Next" and Suggestion
@@ -364,6 +371,8 @@ export default function TimerPanel({
   useEffect(() => {
     if (!running || running.id == null) return undefined;
     updateSession(running.id, { quality }).catch(() => {});
+    // The Android notification shows the current rating; keep it in step.
+    showRunningSessionNotification({ ...running, quality });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quality, running?.id]);
 

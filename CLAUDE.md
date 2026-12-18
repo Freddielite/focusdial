@@ -43,12 +43,67 @@ Anything in `frontend/src`, `frontend/public` or `backend/` → **push only**.
 
 ## Commands
 
-### Getting changed files from a zip Claude sent
-The owner downloads Claude's zip to `~/Downloads`. List **each changed
-file** as its own `cp` line, never "copy the whole folder" (that would
-overwrite the repo's `.git` and the owner's local `android` build files).
-Replace `<zip-name>` with the zip's actual name:
+### Getting Claude's zip into the repo
 
+**Claude, when you send code:** send the **whole project** as one zip
+named **`focus-tracker-full.zip`**, with a single top-level folder
+`focus-tracker/` (the same layout the owner uploads). Build it from the
+copy the owner uploaded in *this* chat, and leave out `node_modules`,
+`dist`, `.git`, `frontend/android/app/google-services.json`, and Android
+build output (`frontend/android/.gradle`, `frontend/android/build`,
+`frontend/android/app/build`):
+
+```bash
+cd <folder containing focus-tracker> && zip -qr focus-tracker-full.zip focus-tracker \
+  -x "*/node_modules/*" "focus-tracker/frontend/dist/*" "*/.git/*" \
+     "*/google-services.json" "*/android/.gradle/*" "*/android/build/*" "*/android/app/build/*"
+```
+
+Then give the owner these steps, as written here:
+
+**1. Download and check.** Click the zip's file card in the chat and save
+it, then confirm it's there (it should be the newest file):
+```bash
+ls -lt ~/Downloads | head -3
+```
+If the browser saved it as `focus-tracker-full (1).zip`, delete the old
+one first (`rm ~/Downloads/focus-tracker-full.zip`) and rename the new
+one, or put the new name in quotes in step 2. Never use the older
+`~/Downloads/focus-tracker.zip`: that's an earlier upload, not Claude's.
+
+**2. Unzip and merge.** The `&&` means rsync only runs if the unzip
+worked. rsync without `--delete` adds and replaces files and never deletes
+any; the excludes keep `.git`, `node_modules` and the Firebase file safe:
+```bash
+cd /tmp && rm -rf fd && mkdir fd && cd fd && unzip -q ~/Downloads/focus-tracker-full.zip && \
+rsync -av --exclude .git --exclude node_modules --exclude google-services.json \
+  /tmp/fd/focus-tracker/ /home/freddielite/Downloads/focus-tracker-fixed/focus-tracker/
+```
+
+**3. Check before committing.** Nothing is final until the commit, and git
+still has every previous version:
+```bash
+cd /home/freddielite/Downloads/focus-tracker-fixed/focus-tracker
+git status --short
+git diff --stat      # press q to leave
+```
+- `M` lines should be exactly the files Claude said it changed; `??`
+  lines are the new files Claude listed.
+- `google-services.json` must **not** appear.
+- Any other changed file means the zip carried an older copy (e.g. the
+  owner edited it after uploading). Restore it with
+  `git checkout -- <path>` and tell Claude.
+
+**4. Clean up** (after pushing):
+```bash
+rm -rf /tmp/fd
+```
+
+Claude: always list in your reply which files changed and which are new,
+so step 3 can be checked against it.
+
+**Small fixes (1–3 files) can instead go file by file** from any zip
+with the same layout:
 ```bash
 cd /tmp && rm -rf fd && mkdir fd && cd fd && unzip -q ~/Downloads/<zip-name>.zip
 cd /home/freddielite/Downloads/focus-tracker-fixed/focus-tracker
@@ -58,11 +113,13 @@ cp /tmp/fd/focus-tracker/<path/to/file> <path/to/>
 When Claude works directly in the repo instead (e.g. GitHub attached or
 Claude Code on this machine), skip this step.
 
-### Push (always)
+### Push (always, after the check in step 3)
 ```bash
 cd /home/freddielite/Downloads/focus-tracker-fixed/focus-tracker
 git add -A && git commit -m "<what changed>" && git push
 ```
+Vercel and Render deploy on their own. Wait until both show the deploy
+finished before testing.
 
 ### Build and install the APK (only when needed, see above)
 ```bash
@@ -81,13 +138,42 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 If the build acts strangely after switching Java/Gradle: `./gradlew --stop`
-and run it again.
+and run it again. Keep the phone plugged in with USB debugging on for the
+`adb install` line.
 
 ### Local checks before handing over
 ```bash
 cd /home/freddielite/Downloads/focus-tracker-fixed/focus-tracker/frontend && npm run lint && npm run build
 cd /home/freddielite/Downloads/focus-tracker-fixed/focus-tracker/backend && npm test   # needs TEST_DATABASE_URL (real Postgres)
 ```
+
+## Push notifications (Firebase): already set up, Dec 2026
+
+| What | Value |
+| --- | --- |
+| Firebase project | **Focus**, id `focus-3858e` (Spark, free plan) |
+| Google account | Freddie's, the **second** account in Chrome: always use `https://console.firebase.google.com/u/1/`. Plain `console.firebase.google.com` opens a different account. |
+| Android app in Firebase | package `app.focusdial` |
+| `google-services.json` | `<repo>/frontend/android/app/google-services.json`, on the owner's machine only, git-ignored. An APK built without it crashes when you tap Enable. |
+| Backend key | Render env var `FIREBASE_SERVICE_ACCOUNT` (the service-account JSON on one line) |
+
+- New Firebase console: there's no "Project settings" item. Settings in
+  the left sidebar lists the tabs directly (Service accounts, etc.).
+- The Firebase setup wizard's Gradle step ("Add Firebase SDK", Kotlin DSL,
+  BoM, `firebase-analytics`) is **skipped on purpose**. The project already
+  has the Groovy `google-services:4.4.4` classpath, and
+  `@capacitor/push-notifications` brings in Firebase Messaging. Don't bump
+  google-services to the wizard's newer version (Gradle pins below).
+- To make a new service-account key (if it's ever rotated): Firebase →
+  Settings → Service accounts → Firebase Admin SDK → Generate new private
+  key, then:
+  ```bash
+  python3 -c "import json,sys; print(json.dumps(json.load(open(sys.argv[1]))))" ~/Downloads/focus-3858e-firebase-adminsdk-*.json
+  ```
+  Paste the whole printed line (one pair of `{}`, nothing added) as the
+  value in Render, choose **Save, rebuild, and deploy**, then
+  `rm ~/Downloads/focus-3858e-firebase-adminsdk-*.json`.
+- How the code works: `HANDOVER.md`, "Push notifications in the Android app".
 
 ## Version pins: do not change without reading this
 
@@ -103,15 +189,15 @@ cd /home/freddielite/Downloads/focus-tracker-fixed/focus-tracker/backend && npm 
 ## How Claude should hand back work
 
 1. One or two lines on what changed.
-2. The `cp` lines for every changed file (when delivering a zip).
-3. The push command.
-4. The APK block **only** if the "Do I need a new APK?" rules say so, and
+2. `focus-tracker-full.zip`, plus the list of changed files and new files.
+3. Steps 1–3 from "Getting Claude's zip into the repo" (download check,
+   unzip + rsync, git check), filled in.
+4. The push command.
+5. The APK block **only** if the "Do I need a new APK?" rules say so, and
    say why.
-5. What to check on the phone afterwards.
+6. What to check on the phone afterwards.
 
 Never tell the owner to `cd` somewhere that isn't listed above, and don't
 switch `JAVA_HOME` to another Java.
 
-More context on the app's design and history: `HANDOVER.md`. Android push
-(FCM) is built; the owner's Firebase setup steps are in `HANDOVER.md`,
-"Push notifications in the Android app".
+More context on the app's design and history: `HANDOVER.md`.

@@ -48,6 +48,12 @@
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="@string/default_notification_channel_id" />
 
+        <!-- Stop / rate / swiped-away for the running-session notification
+             (SessionNotifier). Only this app's own notifications send to it. -->
+        <receiver
+            android:name=".SessionActionReceiver"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

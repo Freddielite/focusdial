@@ -4140,10 +4140,34 @@ System WebView has no Web Push, which is why the app needs its own path.
 3. Project settings → Service accounts → Generate new private key. Paste
    the JSON, on one line, into Render as `FIREBASE_SERVICE_ACCOUNT`.
 
+### Running-session notification in the app (Dec 2026)
+Native, no FCM involved: `android/.../SessionNotifier.java` (builds it),
+`SessionActionReceiver.java` (buttons), `SessionNotificationPlugin.java`
+(JS bridge, registered in `MainActivity`), layout
+`res/layout/notification_session.xml`.
+- Shows tag, a big live timer (an Android `Chronometer`, so it ticks with
+  the app closed), "Started 9:42 AM · task · rating", and a **Stop** button.
+- Can't be cleared while running: `setOngoing`, plus a delete intent that
+  re-posts it if swiped away (Android 14+ allows swiping ongoing ones).
+  No foreground service on purpose: nothing needs to run, the system
+  draws the timer.
+- Stop → `POST /api/sessions/:id/stop` from native code with the
+  WebView's cookie (`CookieManager`), then a "Saved · 47m · Tag — How
+  focused were you?" notification with Focused / Okay / Distracted →
+  `POST /api/sessions/:id/quality` (new route: Android's HttpURLConnection
+  can't PATCH). 404 on stop = stopped elsewhere, notification removed.
+- State lives in SharedPreferences (`focusdial_session`) so the receiver
+  works with the app's process dead. Channel `focus_session`, low
+  importance (silent).
+- JS: `push.js` `showRunningSessionNotification` / `clear…` route to
+  `native.js` in the app; `TimerPanel` refreshes on the plugin's
+  `stopped` event and re-posts when the in-app rating changes.
+- Known gaps: a session stopped on *another device* keeps its
+  notification until this phone's app next opens (refreshRunning clears
+  it); after a phone reboot it reappears when the app is opened.
+- Tests: `backend/test/session-notification.test.js`.
+
 ### Not done
-- The "session running" ongoing notification
-  (`showRunningSessionNotification`) is still browser-only. In the app it
-  would need `@capacitor/local-notifications` (no FCM involved).
 - App-driven pushes (`maybePushEvent`) rely on `document.visibilityState`
   going hidden when the app is backgrounded; Android may pause the WebView
   before the request goes out. Cron-driven pushes are unaffected.

@@ -260,3 +260,55 @@ export function listenForNativePushTaps() {
     window.location.assign(target.toString());
   }).catch(() => {});
 }
+
+// ---------- Running-session notification in the app ----------
+// A native, always-visible notification while a session runs: live timer,
+// tag, task, start time and a Stop button, then "How focused were you?"
+// after stopping. Lives in android/.../SessionNotifier.java and works with
+// the app closed. Old APKs without it fall back to showing nothing.
+const SessionNotification = registerPlugin("SessionNotification");
+
+export function isNativeSessionNotificationAvailable() {
+  try {
+    return isNativeApp() && Capacitor.isPluginAvailable("SessionNotification");
+  } catch {
+    return false;
+  }
+}
+
+// apiBase: absolute API URL (e.g. https://focusdial.vercel.app/api); the
+// native side calls it for Stop and rating with the WebView's cookie.
+export async function showNativeSessionNotification(session, apiBase) {
+  if (!isNativeSessionNotificationAvailable() || !session?.id) return;
+  try {
+    await SessionNotification.show({
+      sessionId: String(session.id),
+      startedAt: new Date(session.started_at).getTime(),
+      tagName: session.tag_name || "",
+      taskTitle: session.task_title || "",
+      quality: session.quality || "",
+      apiBase,
+    });
+  } catch {
+    // Never worth failing a session start over.
+  }
+}
+
+export async function clearNativeSessionNotification() {
+  if (!isNativeSessionNotificationAvailable()) return;
+  try {
+    await SessionNotification.clear();
+  } catch {
+    // ignore
+  }
+}
+
+// Fires when Stop or a rating was tapped on the notification. Returns an
+// unsubscribe function.
+export function onNativeSessionStopped(fn) {
+  if (!isNativeSessionNotificationAvailable()) return () => {};
+  const handle = SessionNotification.addListener("stopped", fn);
+  return () => {
+    handle.then((h) => h.remove()).catch(() => {});
+  };
+}

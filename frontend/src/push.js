@@ -16,6 +16,9 @@ import {
   refreshNativePushToken,
   listenForNativePushTaps,
   currentNativePushToken,
+  showNativeSessionNotification,
+  clearNativeSessionNotification,
+  onNativeSessionStopped,
 } from "./native.js";
 
 // App-driven events (session/deadline/budget) always show an in-app
@@ -139,6 +142,11 @@ export async function disablePush() {
 // opens the app instead, same as any other notification. Not a bug to
 // chase - there's no iOS API path to reach for here.
 export async function showRunningSessionNotification(session) {
+  // Android app: a native notification with a live timer and Stop/rating
+  // buttons (native.js). The service-worker version below is browser-only.
+  if (isNativeApp()) {
+    return showNativeSessionNotification(session, new URL(API_BASE_URL, window.location.origin).href.replace(/\/$/, ""));
+  }
   if (!isWebPushSupported() || Notification.permission !== "granted") return;
   try {
     const reg = await navigator.serviceWorker.ready;
@@ -172,6 +180,7 @@ export async function showRunningSessionNotification(session) {
 }
 
 export async function clearRunningSessionNotification() {
+  if (isNativeApp()) return clearNativeSessionNotification();
   if (!isWebPushSupported()) return;
   try {
     const reg = await navigator.serviceWorker.ready;
@@ -195,3 +204,10 @@ export async function currentPushEndpoint() {
 // This phone's FCM token in the app (null in a browser), so "sign out
 // other devices" can keep this phone's notifications.
 export { currentNativePushToken };
+
+// Stop or a rating tapped on the Android app's session notification, so an
+// open app can refresh. Returns an unsubscribe function (no-op in a browser,
+// where the service worker posts "session-stopped-remotely" instead).
+export function onSessionStoppedFromNotification(fn) {
+  return onNativeSessionStopped(fn);
+}

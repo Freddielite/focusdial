@@ -1,0 +1,86 @@
+package app.focusdial;
+
+import android.content.Context;
+
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+/**
+ * Lets the web app show and clear the running-session notification
+ * (src/native.js → showNativeSessionNotification). The notification itself
+ * and its buttons live in SessionNotifier and SessionActionReceiver, so they
+ * keep working after the app is closed.
+ */
+@CapacitorPlugin(name = "SessionNotification")
+public class SessionNotificationPlugin extends Plugin {
+    private static SessionNotificationPlugin instance;
+
+    @Override
+    public void load() {
+        instance = this;
+    }
+
+    /**
+     * show({ sessionId, startedAt (ms), tagName?, taskTitle?, quality?, apiBase })
+     * Safe to call repeatedly (the app does on every refresh): it only
+     * re-posts when something changed or the notification isn't showing.
+     */
+    @PluginMethod
+    public void show(PluginCall call) {
+        Context ctx = getContext();
+        String id = call.getString("sessionId");
+        Double startedAt = call.getDouble("startedAt");
+        String apiBase = call.getString("apiBase");
+        if (id == null || startedAt == null || apiBase == null) {
+            call.reject("sessionId, startedAt and apiBase are required");
+            return;
+        }
+        JSObject ret = new JSObject();
+        if (!SessionNotifier.canNotify(ctx)) {
+            // Notifications not allowed (Android 13+ asks first; that happens
+            // from Settings → "Push on this device"). Never prompt from here.
+            ret.put("shown", false);
+            call.resolve(ret);
+            return;
+        }
+        SessionNotifier.Session s = new SessionNotifier.Session();
+        s.id = id;
+        s.startedAt = startedAt.longValue();
+        s.tagName = emptyToNull(call.getString("tagName"));
+        s.taskTitle = emptyToNull(call.getString("taskTitle"));
+        s.quality = emptyToNull(call.getString("quality"));
+        s.apiBase = apiBase;
+
+        SessionNotifier.Session current = SessionNotifier.load(ctx);
+        if (!s.sameAs(current) || !SessionNotifier.isRunningShown(ctx)) {
+            SessionNotifier.save(ctx, s);
+            SessionNotifier.showRunning(ctx, s, null, true);
+        }
+        ret.put("shown", true);
+        call.resolve(ret);
+    }
+
+    /** Removes the timer (the session was stopped in the app). Leaves any rating prompt alone. */
+    @PluginMethod
+    public void clear(PluginCall call) {
+        Context ctx = getContext();
+        SessionNotifier.forget(ctx);
+        SessionNotifier.cancelRunning(ctx);
+        call.resolve();
+    }
+
+    static void emitStopped(String sessionId) {
+        SessionNotificationPlugin p = instance;
+        if (p == null) return;
+        JSObject data = new JSObject();
+        data.put("sessionId", sessionId);
+        p.notifyListeners("stopped", data);
+    }
+
+    private static String emptyToNull(String v) {
+        return v == null || v.isEmpty() ? null : v;
+    }
+}
