@@ -21,7 +21,7 @@ export default function MilestonesCard({ milestones }) {
   if (!hasAny) {
     return (
       <div className="fd-panel fd-milestones-card">
-        <div className="fd-panel__label">Personal Records</div>
+        <div className="fd-panel__label">Personal records</div>
         <div className="fd-empty">Log a few sessions and this fills in with your all-time bests.</div>
       </div>
     );
@@ -29,7 +29,7 @@ export default function MilestonesCard({ milestones }) {
 
   return (
     <div className="fd-panel fd-milestones-card">
-      <div className="fd-panel__label">Personal Records</div>
+      <div className="fd-panel__label">Personal records</div>
       <div className="fd-milestones-card__list">
         {longestSession && (
           <div className="fd-milestones-card__row">

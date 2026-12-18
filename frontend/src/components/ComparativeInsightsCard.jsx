@@ -15,7 +15,7 @@ export default function ComparativeInsightsCard({ insights }) {
   if (!insights || insights.length === 0) {
     return (
       <div className="fd-panel fd-comparative-card">
-        <div className="fd-panel__label">Comparative Insights</div>
+        <div className="fd-panel__label">Comparative insights</div>
         <div className="fd-empty">
           Needs 3 occurrences of a weekday to trust a pattern, about 15 days minimum. Keep
           logging and this will fill in.
@@ -26,7 +26,7 @@ export default function ComparativeInsightsCard({ insights }) {
 
   return (
     <div className="fd-panel fd-comparative-card">
-      <div className="fd-panel__label">Comparative Insights</div>
+      <div className="fd-panel__label">Comparative insights</div>
       <div className="fd-comparative-card__list">
         {insights.map((item) => (
           <div key={item.id} className={`fd-comparative-card__item fd-comparative-card__item--${item.direction}`}>

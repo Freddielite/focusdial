@@ -63,7 +63,7 @@ export default function WeekdayBreakdown({ weekday, bestWeekday, history }) {
 
   return (
     <div className="fd-panel fd-weekday-panel">
-      <div className="fd-panel__label">Best Day</div>
+      <div className="fd-panel__label">Best day</div>
       <div className="fd-weekday-chart">
         {weekday.map((d, i) => {
           const isBest = bestWeekday.seconds > 0 && d.day === bestWeekday.day;

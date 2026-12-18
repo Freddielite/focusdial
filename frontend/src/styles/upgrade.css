@@ -1045,3 +1045,212 @@
   display: grid;
   place-items: center;
 }
+
+/* ---------- Settings: section body spacing ----------
+   The body started flush against the divider under each section header.
+   Rows have their own 13px top padding so it looked fine there, but
+   anything else (the tag list, budget manager, notices, forms) touched
+   the line. Every body now gets the same 16px; a first row drops its own
+   top padding so rows don't get double. */
+.fd-set-section__inner {
+  padding-top: 16px;
+}
+
+.fd-set-section__inner > .fd-set-row:first-child {
+  padding-top: 0;
+}
+
+/* ---------- Settings: tag rows ----------
+   Each tag was a pill sized to its name, so Edit / Archive / × sat at a
+   different place on every row. Now each is a full-width row: dot and
+   name on the left (long names truncate), actions pinned to the right. */
+.fd-tag-manager--embedded .fd-tag-manager__list:not(.fd-tag-manager__list--archived),
+.fd-tag-manager--embedded .fd-tag-manager__list--archived {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+
+.fd-tag-manager--embedded .fd-tag-chip {
+  width: 100%;
+  min-height: 52px;
+  padding: 6px 6px 6px 16px;
+  border-radius: 18px;
+  gap: 6px;
+}
+
+.fd-tag-manager--embedded .fd-tag-chip .fd-tag-dot {
+  flex: none;
+}
+
+.fd-tag-manager--embedded .fd-tag-chip__name {
+  flex: 1;
+  min-width: 0;
+  margin-left: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fd-tag-manager--embedded .fd-tag-chip .fd-icon-btn {
+  flex: none;
+  min-height: 40px;
+  min-width: 40px;
+  padding: 0 14px;
+  border-radius: 14px;
+  font-size: 14px;
+}
+
+.fd-tag-manager--embedded .fd-tag-chip .fd-icon-btn--delete {
+  padding: 0;
+  width: 40px;
+}
+
+.fd-tag-manager--embedded .fd-tag-chip--editing {
+  flex-wrap: wrap;
+  padding: 10px;
+  row-gap: 10px;
+}
+
+.fd-tag-manager--embedded .fd-tag-chip--editing .fd-tag-chip__edit-input {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+/* =====================================================================
+   Alignment pass (found by opening every screen at phone width)
+   ===================================================================== */
+
+/* "Delete" in a … menu wasn't red: `.fd-card-actions .fd-overflow__menu
+   button` (above) outranked it. */
+.fd-overflow .fd-overflow__menu .fd-overflow__item--danger {
+  color: var(--orange-ink);
+}
+
+/* … menu on a tag row: sits on the row's chip colour, opens leftwards
+   from the right edge so it never runs off the card. */
+.fd-tag-chip .fd-overflow__trigger {
+  background: var(--card);
+}
+
+.fd-tag-chip .fd-overflow__menu,
+.fd-log-entry .fd-overflow__menu {
+  left: auto;
+  right: 0;
+  transform-origin: top right;
+}
+
+/* New-tag form: name on its own full-width line, then colours on the
+   left and Add on the right. The input was squeezed to ~120px
+   ("New tag nam") and Add wrapped onto a line by itself. */
+.fd-tag-manager--embedded .fd-tag-manager__form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.fd-tag-manager--embedded .fd-tag-manager__form > input {
+  flex: 1 1 100%;
+  min-width: 0;
+  max-width: none;
+}
+
+.fd-tag-manager--embedded .fd-tag-manager__form .fd-swatches {
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.fd-tag-manager--embedded .fd-tag-manager__form > button[type="submit"] {
+  flex: none;
+  margin-left: auto;
+}
+
+/* Settings rows: controls line up with the row's title, not with the
+   middle of a multi-line description (the Rest day select floated
+   halfway down while toggles sat at the top). */
+.fd-set-row {
+  align-items: flex-start;
+}
+
+/* Forms: every field runs the full width of the card. Date, time and
+   select fields were capped at 260px, so the right edge was ragged
+   against full-width text fields in the same form. */
+.fd-manual-form .fd-select,
+.fd-manual-form .fd-dropdown__trigger,
+.fd-manual-form .fd-datefield__trigger {
+  max-width: none;
+  width: 100%;
+}
+
+.fd-manual-form input[type="checkbox"] {
+  margin-left: 0;
+}
+
+/* Quality picker in forms: pill buttons the same height as the other
+   controls, instead of small square-cornered boxes. */
+.fd-timer-quality {
+  gap: 8px;
+}
+
+.fd-timer-quality__btn {
+  min-height: 44px;
+  border-radius: 999px;
+  border: 1.5px solid var(--line);
+  background: transparent;
+  font: 600 14px/1 var(--font-body);
+  color: var(--parchment);
+}
+
+/* Quick task form: the title gets the whole line; the tag / estimate /
+   date buttons and Add sit on the line below, right-aligned. */
+.fd-quick-task-form input {
+  flex: 1 1 100%;
+}
+
+.fd-quick-task-form__actions {
+  flex: 1 1 100%;
+  justify-content: flex-end;
+}
+
+/* Reset data: equal-height tiles, same-size checkboxes. "Focus sessions"
+   wrapped to two lines and its checkbox shrank next to the others. */
+.fd-reset__grid {
+  grid-auto-rows: 1fr;
+}
+
+.fd-reset__item {
+  align-items: center;
+  min-height: 56px;
+  font-size: 14px;
+  line-height: 1.25;
+}
+
+.fd-reset__item input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+/* Headline percentages and scores (Focus quality, Steadiness) join the
+   one number style; they were the last monospace figures left. */
+.fd-quality-panel__rate {
+  font-family: var(--num-font) !important;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Text fields: the focus ring is drawn inside the field. Drawn outside
+   (the global :focus-visible outline), it got clipped at the sides
+   wherever a field fills a container that hides overflow - most visibly
+   the add-task box, which sits in an animating height wrapper. */
+input[type="text"]:focus-visible,
+input[type="search"]:focus-visible,
+input[type="number"]:focus-visible,
+input:not([type]):focus-visible,
+textarea:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--orange);
+}

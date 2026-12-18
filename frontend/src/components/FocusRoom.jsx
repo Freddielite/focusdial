@@ -1,6 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, motion, useAnimationControls } from "framer-motion";
 import { spring } from "../motion.js";
 import { formatDuration, formatHour } from "../format.js";
 import { SOUNDSCAPES } from "../focusAudio.js";
@@ -163,6 +163,25 @@ export default function FocusRoom({
   onDone,
   onBackToTimer,
 }) {
+  // Minimizing is a two-beat motion that follows the arrow: the chevron
+  // dips down first (a quick "press" toward where the room is going),
+  // then the whole room slides down off the screen (see the exit below).
+  // The ref stops a double tap from firing onMinimize twice mid-animation.
+  const chevron = useAnimationControls();
+  const minimizingRef = useRef(false);
+  useEffect(() => {
+    if (open) {
+      minimizingRef.current = false;
+      chevron.set({ y: 0 });
+    }
+  }, [open, chevron]);
+  async function minimize() {
+    if (minimizingRef.current) return;
+    minimizingRef.current = true;
+    await chevron.start({ y: 10, transition: { duration: 0.15, ease: [0.4, 0, 1, 1] } });
+    onMinimize();
+  }
+
   // Escape minimizes (or backs out of the wrap-up), and the page under
   // the room shouldn't scroll while it's up.
   useEffect(() => {
@@ -170,7 +189,7 @@ export default function FocusRoom({
     function onKey(e) {
       if (e.key !== "Escape") return;
       if (wrap) onBackToTimer();
-      else onMinimize();
+      else minimize();
     }
     window.addEventListener("keydown", onKey);
     const prev = document.body.style.overflow;
@@ -179,6 +198,7 @@ export default function FocusRoom({
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = prev;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, wrap, onMinimize, onBackToTimer]);
 
   const targetSeconds = targetMinutes ? targetMinutes * 60 : null;
@@ -227,7 +247,10 @@ export default function FocusRoom({
           // on close.
           initial={{ opacity: 0, y: 60, scale: 0.9 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 40, scale: 0.94, transition: { duration: 0.22, ease: [0.4, 0, 1, 1] } }}
+          // Closes by sliding straight down off the screen, the way the
+          // chevron points - like a sheet being pulled down - instead of
+          // fading in place. Ease-in so it starts gently and leaves fast.
+          exit={{ y: "100%", transition: { duration: 0.38, ease: [0.55, 0, 0.75, 0.2] } }}
           transition={spring.bouncy}
         >
           {/* Living backdrop: slow drifting blobs of the accent colours
@@ -248,10 +271,12 @@ export default function FocusRoom({
               <button
                 type="button"
                 className="fd-room__round-btn"
-                onClick={wrap ? onBackToTimer : onMinimize}
+                onClick={wrap ? onBackToTimer : minimize}
                 aria-label={wrap ? "Back to the timer" : "Minimize focus room"}
               >
-                <ChevronDown />
+                <motion.span className="fd-room__chevron" animate={chevron}>
+                  <ChevronDown />
+                </motion.span>
               </button>
               <button
                 type="button"

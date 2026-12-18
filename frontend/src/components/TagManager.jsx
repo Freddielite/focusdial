@@ -4,6 +4,7 @@ import { spring } from "../motion.js";
 import { createTag, deleteTag, listTags, setTagArchived, updateTag } from "../api.js";
 import { useConfirm } from "./ConfirmDialog.jsx";
 import { useUndoableDelete } from "../hooks/useUndoableDelete.js";
+import OverflowMenu from "./OverflowMenu.jsx";
 
 const SWATCHES = ["#E0A93D", "#4DA3FF", "#FF7A5C", "#4CD37D", "#FF6FA3"];
 
@@ -255,29 +256,17 @@ export default function TagManager({ tags, onTagsChanged, embedded = false }) {
               >
                 <span className="fd-tag-dot" style={{ background: t.color }} />
                 <span className="fd-tag-chip__name">{t.name}</span>
-                <button
-                  className="fd-icon-btn"
-                  onClick={() => startEdit(t)}
-                  aria-label={`Rename ${t.name}`}
-                  title="Rename or recolor this tag"
-                >
-                  Edit
-                </button>
-                <button
-                  className="fd-icon-btn"
-                  onClick={() => handleArchive(t)}
-                  aria-label={`Archive ${t.name}`}
-                  title="Archive - hides it from new sessions, keeps its history"
-                >
-                  Archive
-                </button>
-                <button
-                  className="fd-icon-btn fd-icon-btn--delete"
-                  onClick={() => handleDelete(t)}
-                  aria-label={`Delete ${t.name}`}
-                >
-                  ✕
-                </button>
+                {/* Edit / Archive / Delete live in a "…" menu (like deadline
+                    cards and session rows), so the name gets the row's
+                    width instead of three buttons squeezing it to "Deep W…". */}
+                <OverflowMenu
+                  label={`Actions for ${t.name}`}
+                  items={[
+                    { label: "Edit", onSelect: () => startEdit(t) },
+                    { label: "Archive", onSelect: () => handleArchive(t) },
+                    { label: "Delete", danger: true, onSelect: () => handleDelete(t) },
+                  ]}
+                />
               </motion.span>
             )
           )}

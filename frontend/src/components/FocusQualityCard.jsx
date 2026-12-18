@@ -23,7 +23,7 @@ export default function FocusQualityCard({ quality }) {
 
   return (
     <div className="fd-panel fd-quality-panel">
-      <div className="fd-panel__label">Focus Quality</div>
+      <div className="fd-panel__label">Focus quality</div>
       {!hasData ? (
         <div className="fd-empty">
           {quality.ratedCount > 0

@@ -72,7 +72,7 @@ export default function EstimateAccuracyCard({ stats, tags }) {
   if (rows.length === 0) {
     return (
       <div className="fd-panel fd-estimate-card">
-        <div className="fd-panel__label">Estimate Accuracy</div>
+        <div className="fd-panel__label">Estimate accuracy</div>
         <div className="fd-empty">
           Complete a few tasks with a category and a time estimate to see how your estimates
           compare to actual time logged.
@@ -83,7 +83,7 @@ export default function EstimateAccuracyCard({ stats, tags }) {
 
   return (
     <div className="fd-panel fd-estimate-card">
-      <div className="fd-panel__label">Estimate Accuracy</div>
+      <div className="fd-panel__label">Estimate accuracy</div>
       <div className="fd-tag-list">
         {rows.map((r) => (
           <div key={r.tagId} className="fd-estimate-card__row">

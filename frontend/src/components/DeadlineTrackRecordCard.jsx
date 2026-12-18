@@ -10,7 +10,7 @@ export default function DeadlineTrackRecordCard({ trackRecord }) {
 
   return (
     <div className="fd-panel fd-quality-panel">
-      <div className="fd-panel__label">Deadline Track Record</div>
+      <div className="fd-panel__label">Deadline track record</div>
       <div className="fd-quality-panel__headline">
         <span className="fd-quality-panel__rate">{Math.round(onTimeRatePct)}%</span>
         <span className="fd-quality-panel__rate-label">of resolved deadlines finished on time</span>
