@@ -1,3 +1,10 @@
+# FocusDial handover
+
+> **Building, pushing and deploying:** see `CLAUDE.md` in the repo root.
+> It has the exact directories, the push/build/install commands, when an
+> APK rebuild is needed, and the Java/Gradle version pins. Follow it after
+> every change.
+
 # Handover notes
 
 Running log for whoever picks this up next, same convention as the other
@@ -4076,3 +4083,69 @@ on the developer's machine.
 The website's Google flows are unchanged (the app paths are keyed on
 `?client=app` and a browser-session marker). Backend suite: 54 existing + 7
 new tests pass against Postgres 16.
+
+## Push notifications in the Android app (Dec 2026): code done, Firebase setup pending
+
+The Android app (Capacitor shell) now gets server push through **Firebase
+Cloud Messaging**, alongside Web Push for browsers and the PWA. Android
+System WebView has no Web Push, which is why the app needs its own path.
+
+### How it fits together
+- **Backend.** `sendPushToUser` in `src/lib/push.js` is still the one choke
+  point (cron automations + `/notify`). It checks the `push_enabled`
+  master switch, then sends Web Push (only if VAPID is set; this used to
+  return early for the whole function) and then FCM via `src/lib/fcm.js`.
+  FCM tokens live in `native_push_tokens` (migration `007_native_push.js`,
+  token unique, FK to users with cascade). Tokens FCM reports as
+  `registration-token-not-registered` / `invalid-registration-token` are
+  deleted; any other failure keeps the token.
+- **Routes** (behind `requireAuth`): `POST /api/push/native/register
+  {token}` upserts and moves the token to the current user (one phone,
+  whoever is signed in now); `POST /api/push/native/unregister {token}`.
+  `GET /api/push/public-key` now also returns `nativeConfigured`.
+- **Cleanup.** Password reset deletes the user's tokens; "sign out other
+  devices" deletes all but `currentNativeToken`; account deletion
+  cascades. Logout goes through `disablePush()` in the app like on the web.
+- **App.** `src/native.js` has `registerNativePush` / `unregisterNativePush`
+  / `refreshNativePushToken` / `listenForNativePushTaps`. `src/push.js`
+  routes `isPushSupported` / `getPushStatus` / `enablePush` / `disablePush`
+  to them when `isNativeApp()`, so Settings and sign-out are unchanged.
+  The token is kept in `localStorage` (`focusdial-native-push-token`).
+  `App.jsx` calls `initNativePush()` once on load: re-fetches the token
+  (FCM rotates them) and listens for taps. A tap opens the payload's `url`
+  (`/?tab=today` etc., the same field Web Push uses).
+- **Old APKs** (built before the plugin was added) report the plugin as
+  unavailable, so Settings tells them to update instead of offering a
+  button that can't work.
+- **Android.** `res/drawable/ic_stat_focusdial.xml` (status-bar icon),
+  manifest meta-data for default icon/colour/channel, `POST_NOTIFICATIONS`
+  permission (Android 13+ asks at runtime). Channel id **`focusdial`** is
+  created by the app on Enable; the backend sends to the same id. Keep
+  `native.js`, `lib/fcm.js` and `strings.xml` in sync if it changes.
+  `capacitor.config.json` sets `PushNotifications.presentationOptions` to
+  alert+sound so a push also shows while the app is open, like the
+  service worker does on the web.
+- **Tests:** `backend/test/native-push.test.js` (FCM stubbed through
+  `_setFcmSenderForTests`).
+
+### Owner setup still needed (do this BEFORE building the APK)
+1. console.firebase.google.com → Add project (can reuse Google Cloud
+   project `focus-504520`).
+2. Add an Android app, package name **`app.focusdial`**. Download
+   `google-services.json` → `frontend/android/app/google-services.json`.
+   `android/app/build.gradle` applies the google-services plugin when the
+   file exists. It's now git-ignored (root `.gitignore`). **An APK built
+   without this file crashes when you tap Enable**, because Firebase isn't
+   initialised.
+3. Project settings → Service accounts → Generate new private key. Paste
+   the JSON, on one line, into Render as `FIREBASE_SERVICE_ACCOUNT`.
+
+### Not done
+- The "session running" ongoing notification
+  (`showRunningSessionNotification`) is still browser-only. In the app it
+  would need `@capacitor/local-notifications` (no FCM involved).
+- App-driven pushes (`maybePushEvent`) rely on `document.visibilityState`
+  going hidden when the app is backgrounded; Android may pause the WebView
+  before the request goes out. Cron-driven pushes are unaffected.
+- Not tested on a real phone from this sandbox (no Android SDK/device).
+  Backend tests and `cap sync` are verified.

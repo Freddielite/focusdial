@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status-bar icon for push notifications: the FocusDial mark (same paths
+     as ic_launcher_monochrome.xml, from public/favicon.svg) at 24dp. Android
+     draws only the alpha channel here, so it must stay single-colour white
+     on transparent. Referenced by AndroidManifest.xml and by the backend's
+     FCM messages (lib/fcm.js, icon "ic_stat_focusdial"). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="512" android:viewportHeight="512">
+    <path android:pathData="M 166 106 L 106 106 L 106 166" android:strokeColor="#FFFFFFFF" android:strokeWidth="34"
+        android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+    <path android:pathData="M 346 106 L 406 106 L 406 166" android:strokeColor="#FFFFFFFF" android:strokeWidth="34"
+        android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+    <path android:pathData="M 106 346 L 106 406 L 166 406" android:strokeColor="#FFFFFFFF" android:strokeWidth="34"
+        android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+    <path android:pathData="M 406 346 L 406 406 L 346 406" android:strokeColor="#FFFFFFFF" android:strokeWidth="34"
+        android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>
+    <path android:pathData="M 256 226 A 30 30 0 1 1 255.99 226 Z" android:fillColor="#FFFFFFFF"/>
+</vector>

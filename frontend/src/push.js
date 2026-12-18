@@ -1,4 +1,22 @@
-import { getPushPublicKey, subscribeToPush, unsubscribeFromPush, sendNotify, API_BASE_URL } from "./api.js";
+import {
+  getPushPublicKey,
+  subscribeToPush,
+  unsubscribeFromPush,
+  registerNativePushToken,
+  unregisterNativePushToken,
+  sendNotify,
+  API_BASE_URL,
+} from "./api.js";
+import {
+  isNativeApp,
+  isNativePushAvailable,
+  getNativePushStatus,
+  registerNativePush,
+  unregisterNativePush,
+  refreshNativePushToken,
+  listenForNativePushTaps,
+  currentNativePushToken,
+} from "./native.js";
 
 // App-driven events (session/deadline/budget) always show an in-app
 // toast. They should ALSO push - but only when the app is backgrounded,
@@ -23,11 +41,30 @@ function urlBase64ToUint8Array(base64String) {
   return Uint8Array.from([...rawData].map((c) => c.charCodeAt(0)));
 }
 
-export function isPushSupported() {
+// Browser Web Push (service worker + PushManager). False inside the
+// Android app, whose WebView doesn't implement it.
+function isWebPushSupported() {
   return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 }
 
+// True when this device can get push at all: a browser with Web Push, or
+// the Android app with its native push plugin (FCM, see native.js). Every
+// function below routes to the right one, so the Settings UI and sign-out
+// don't need to know which they're on.
+export function isPushSupported() {
+  return isNativeApp() ? isNativePushAvailable() : isWebPushSupported();
+}
+
+// App start-up hook for the Android app: picks up notification taps and
+// keeps the FCM token current. No-op in a browser.
+export function initNativePush() {
+  if (!isNativePushAvailable()) return;
+  listenForNativePushTaps();
+  refreshNativePushToken(registerNativePushToken);
+}
+
 export async function getPushStatus() {
+  if (isNativeApp()) return getNativePushStatus();
   if (!isPushSupported()) return "unsupported";
   if (Notification.permission === "denied") return "denied";
   const reg = await navigator.serviceWorker.ready;
@@ -38,6 +75,14 @@ export async function getPushStatus() {
 // Must be called from a direct user gesture (a click handler) - browsers
 // silently ignore or reject permission requests made outside one.
 export async function enablePush() {
+  if (isNativeApp()) {
+    if (!isNativePushAvailable()) throw new Error("Update the FocusDial app to get notifications on this phone.");
+    const { nativeConfigured } = await getPushPublicKey();
+    if (!nativeConfigured) {
+      throw new Error("Phone notifications aren't configured on the server yet (missing FIREBASE_SERVICE_ACCOUNT).");
+    }
+    return registerNativePush(registerNativePushToken);
+  }
   if (!isPushSupported()) throw new Error("Push notifications aren't supported in this browser.");
 
   const permission = await Notification.requestPermission();
@@ -61,6 +106,11 @@ export async function enablePush() {
 }
 
 export async function disablePush() {
+  if (isNativeApp()) {
+    if (isNativePushAvailable()) await unregisterNativePush(unregisterNativePushToken);
+    return;
+  }
+  if (!isWebPushSupported()) return;
   const reg = await navigator.serviceWorker.ready;
   const existing = await reg.pushManager.getSubscription();
   if (existing) {
@@ -89,7 +139,7 @@ export async function disablePush() {
 // opens the app instead, same as any other notification. Not a bug to
 // chase - there's no iOS API path to reach for here.
 export async function showRunningSessionNotification(session) {
-  if (!isPushSupported() || Notification.permission !== "granted") return;
+  if (!isWebPushSupported() || Notification.permission !== "granted") return;
   try {
     const reg = await navigator.serviceWorker.ready;
     await reg.showNotification("Session running", {
@@ -122,7 +172,7 @@ export async function showRunningSessionNotification(session) {
 }
 
 export async function clearRunningSessionNotification() {
-  if (!isPushSupported()) return;
+  if (!isWebPushSupported()) return;
   try {
     const reg = await navigator.serviceWorker.ready;
     const existing = await reg.getNotifications({ tag: "running-session" });
@@ -133,7 +183,7 @@ export async function clearRunningSessionNotification() {
 }
 
 export async function currentPushEndpoint() {
-  if (!isPushSupported()) return null;
+  if (!isWebPushSupported()) return null;
   try {
     const reg = await navigator.serviceWorker.ready;
     return (await reg.pushManager.getSubscription())?.endpoint || null;
@@ -141,3 +191,7 @@ export async function currentPushEndpoint() {
     return null;
   }
 }
+
+// This phone's FCM token in the app (null in a browser), so "sign out
+// other devices" can keep this phone's notifications.
+export { currentNativePushToken };

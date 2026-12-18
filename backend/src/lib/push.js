@@ -1,6 +1,7 @@
 import webpush from "web-push";
 import { pool } from "../db.js";
 import { log } from "./log.js";
+import { fcmActive, sendToTokens } from "./fcm.js";
 
 const { VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT } = process.env;
 
@@ -19,26 +20,46 @@ if (pushConfigured) {
   log.warn("VAPID keys not set - push notifications are disabled (npx web-push generate-vapid-keys)");
 }
 
-// Sends `payload` (an object with at least title/body) to every device
-// belonging to one specific user - replaced the old sendPushToAll now
-// that there's more than one person's devices to keep separate.
-// Subscriptions that the push service reports as gone (410 Gone, or 404
-// Not Found) are removed - those statuses mean the browser has
-// permanently unsubscribed, not a transient failure, so retrying or
-// keeping them around would just accumulate dead rows.
+// Sends `payload` (an object with at least title/body, plus optional tag
+// and url) to every device belonging to one user: browsers and the PWA
+// over Web Push, the Android app over FCM (lib/fcm.js). This is the one
+// function every notification goes through - cron automations and the
+// app-driven /notify events alike.
+//
+// Web Push subscriptions the push service reports as gone (410 Gone or
+// 404 Not Found) are removed - those mean the browser unsubscribed for
+// good, so keeping them would just pile up dead rows. FCM tokens that
+// come back "not registered" are removed the same way.
 export async function sendPushToUser(userId, payload) {
-  if (!pushConfigured) return { sent: 0, skipped: "not_configured" };
+  if (!pushConfigured && !fcmActive()) return { sent: 0, skipped: "not_configured" };
 
   // Soft master switch (Settings → Notifications). Checked here so a
   // single toggle silences every push path - cron automations and
   // app-driven events alike - without callers each having to remember
-  // to check it. Distinct from unsubscribing: the browser subscriptions
+  // to check it. Distinct from unsubscribing: subscriptions and tokens
   // stay put, so flipping it back on needs no re-permission.
   const { rows: settingsRows } = await pool.query(`SELECT push_enabled FROM settings WHERE user_id = $1`, [userId]);
   if (settingsRows[0] && settingsRows[0].push_enabled === false) {
     return { sent: 0, skipped: "push_disabled" };
   }
 
+  const web = pushConfigured ? await sendWebPush(userId, payload) : { sent: 0, total: 0 };
+  const native = await sendNativePush(userId, payload);
+  return { sent: web.sent + native.sent, total: web.total + native.total, web: web.sent, native: native.sent };
+}
+
+async function sendNativePush(userId, payload) {
+  const { rows } = await pool.query(`SELECT token FROM native_push_tokens WHERE user_id = $1`, [userId]);
+  if (!rows.length) return { sent: 0, total: 0 };
+  const tokens = rows.map((r) => r.token);
+  const { sent, deadTokens } = await sendToTokens(tokens, payload);
+  if (deadTokens.length) {
+    await pool.query(`DELETE FROM native_push_tokens WHERE token = ANY($1::text[])`, [deadTokens]);
+  }
+  return { sent, total: tokens.length };
+}
+
+async function sendWebPush(userId, payload) {
   const { rows: subs } = await pool.query(`SELECT * FROM push_subscriptions WHERE user_id = $1`, [userId]);
   let sent = 0;
   for (const sub of subs) {

@@ -77,6 +77,13 @@ accountRouter.post("/account/sessions/revoke", async (req, res) => {
     req.userId,
     keepEndpoint,
   ]);
+  // Same for the Android app's FCM token (sent as currentNativeToken by
+  // the app when it stays signed in).
+  const keepToken = keepCurrent && typeof req.body?.currentNativeToken === "string" ? req.body.currentNativeToken : null;
+  await pool.query(`DELETE FROM native_push_tokens WHERE user_id = $1 AND ($2::text IS NULL OR token <> $2)`, [
+    req.userId,
+    keepToken,
+  ]);
   await audit(req, req.userId, "sessions_revoked", { count: revoked, keepCurrent });
   if (!keepCurrent) res.clearCookie("focusdial.sid");
   res.json({ ok: true, revoked });
@@ -212,7 +219,9 @@ accountRouter.get("/account/export", async (req, res) => {
     tasks: await q(`SELECT * FROM tasks WHERE user_id = $1 ORDER BY created_at`),
     reminders: await q(`SELECT * FROM reminders WHERE user_id = $1 ORDER BY created_at`),
     google_calendar: (await q(`SELECT email, calendar_id, connected_at FROM google_account WHERE user_id = $1`))[0] || null,
-    push_devices: (await q(`SELECT created_at FROM push_subscriptions WHERE user_id = $1`)).length,
+    push_devices:
+      (await q(`SELECT created_at FROM push_subscriptions WHERE user_id = $1`)).length +
+      (await q(`SELECT created_at FROM native_push_tokens WHERE user_id = $1`)).length,
     security_activity: await q(`SELECT event, ip, created_at FROM audit_log WHERE user_id = $1 ORDER BY created_at`),
   };
   res.setHeader("Content-Disposition", `attachment; filename="focusdial-account-${new Date().toISOString().slice(0, 10)}.json"`);

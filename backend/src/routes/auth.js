@@ -289,6 +289,7 @@ authRouter.post("/auth/password-reset/confirm", resetRateLimit, async (req, res)
   // their devices stop receiving this account's notifications.
   await revokeUserSessions(userId);
   await pool.query(`DELETE FROM push_subscriptions WHERE user_id = $1`, [userId]);
+  await pool.query(`DELETE FROM native_push_tokens WHERE user_id = $1`, [userId]);
   await audit(req, userId, "password_reset_completed");
   res.json({ ok: true });
 });

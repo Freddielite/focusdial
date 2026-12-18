@@ -20,7 +20,7 @@ import PlanView from "./components/PlanView.jsx";
 import SettingsView from "./components/SettingsView.jsx";
 import NamePromptModal from "./components/NamePromptModal.jsx";
 import DailyPlanModal from "./components/DailyPlanModal.jsx";
-import { maybePushEvent } from "./push.js";
+import { maybePushEvent, initNativePush } from "./push.js";
 import { formatDuration, firstName } from "./format.js";
 import {
   listTags,
@@ -382,6 +382,9 @@ export default function App({ user, onLogout, onUserUpdated }) {
       timezone_offset_minutes: -new Date().getTimezoneOffset(),
       timezone: resolvedTimezone,
     }).catch(() => {});
+
+    // Android app: notification taps + keeping the FCM token current.
+    initNativePush();
 
     // Backend's OAuth callback (routes/googleAuth.js) redirects back
     // here with this query param rather than the frontend polling for

@@ -197,7 +197,13 @@ function DevicePush({ onChange }) {
   }
 
   async function disable() {
-    await disablePush();
+    setError(null);
+    try {
+      await disablePush();
+    } catch {
+      // The server call failed (offline, session gone), but this device
+      // has stopped receiving either way - same as before.
+    }
     setStatus("not-subscribed");
     onChange?.();
     toast({ title: "Push disabled on this device", tone: "default" });
@@ -207,7 +213,7 @@ function DevicePush({ onChange }) {
     return (
       <div className="fd-pace-note">
         {isNativeApp()
-          ? "Phone notifications aren't connected in the Android app yet, so alerts only show while the app is open. Your other devices still get push."
+          ? "This version of the app can't get notifications yet. Update the FocusDial app to turn them on. Until then, alerts only show while the app is open."
           : "Push notifications aren't supported in this browser."}
       </div>
     );
@@ -215,7 +221,9 @@ function DevicePush({ onChange }) {
   if (status === "denied") {
     return (
       <div className="fd-pace-note">
-        Notifications are blocked for this site. Turn them back on in your browser's site settings to receive push.
+        {isNativeApp()
+          ? "Notifications are turned off for FocusDial. Turn them on in your phone's Settings → Apps → FocusDial → Notifications, then come back here."
+          : "Notifications are blocked for this site. Turn them back on in your browser's site settings to receive push."}
       </div>
     );
   }
@@ -224,9 +232,13 @@ function DevicePush({ onChange }) {
     <Row
       title="Push on this device"
       desc={
-        status === "subscribed"
-          ? "This browser is set up to receive push notifications."
-          : "Allow this browser to receive push notifications when the app is closed."
+        isNativeApp()
+          ? status === "subscribed"
+            ? "This phone gets notifications, even when the app is closed."
+            : "Get reminders and alerts on this phone, even when the app is closed."
+          : status === "subscribed"
+            ? "This browser is set up to receive push notifications."
+            : "Allow this browser to receive push notifications when the app is closed."
       }
     >
       {status === "subscribed" ? (

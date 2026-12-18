@@ -167,8 +167,8 @@ export const confirmPasswordReset = (token, password) =>
 export const changePassword = (currentPassword, newPassword) =>
   apiFetch("/account/password", { method: "POST", body: JSON.stringify({ currentPassword, newPassword }) });
 export const listAccountSessions = () => apiFetch("/account/sessions");
-export const revokeSessions = (keepCurrent, currentEndpoint) =>
-  apiFetch("/account/sessions/revoke", { method: "POST", body: JSON.stringify({ keepCurrent, currentEndpoint }) });
+export const revokeSessions = (keepCurrent, currentEndpoint, currentNativeToken) =>
+  apiFetch("/account/sessions/revoke", { method: "POST", body: JSON.stringify({ keepCurrent, currentEndpoint, currentNativeToken }) });
 export const getMfaStatus = () => apiFetch("/account/mfa");
 export const startMfaSetup = () => apiFetch("/account/mfa/setup", { method: "POST" });
 export const enableMfa = (code) => apiFetch("/account/mfa/enable", { method: "POST", body: JSON.stringify({ code }) });
@@ -279,6 +279,11 @@ export const subscribeToPush = (subscription) =>
   apiFetch("/push/subscribe", { method: "POST", body: JSON.stringify(subscription) });
 export const unsubscribeFromPush = (endpoint) =>
   apiFetch("/push/unsubscribe", { method: "POST", body: JSON.stringify({ endpoint }) });
+// Android app: FCM token for this phone (see native.js).
+export const registerNativePushToken = (token) =>
+  apiFetch("/push/native/register", { method: "POST", body: JSON.stringify({ token }) });
+export const unregisterNativePushToken = (token) =>
+  apiFetch("/push/native/unregister", { method: "POST", body: JSON.stringify({ token }) });
 
 export const listReminders = () => apiFetch("/reminders");
 export const createReminder = (payload) =>

@@ -12,7 +12,7 @@ import {
   accountExportUrl,
   deleteAccount,
 } from "../api.js";
-import { currentPushEndpoint } from "../push.js";
+import { currentPushEndpoint, currentNativePushToken } from "../push.js";
 
 // Settings -> Account & security. Password, two-step verification (with
 // recovery codes for a lost phone), signed-in devices, the person's own
@@ -286,7 +286,11 @@ function DevicesPanel({ onSignedOutEverywhere }) {
     setBusy(true);
     setError(null);
     try {
-      const r = await revokeSessions(keepCurrent, keepCurrent ? await currentPushEndpoint() : null);
+      const r = await revokeSessions(
+        keepCurrent,
+        keepCurrent ? await currentPushEndpoint() : null,
+        keepCurrent ? currentNativePushToken() : null
+      );
       if (!keepCurrent) return onSignedOutEverywhere();
       setOk(`Signed out ${r.revoked} other device${r.revoked === 1 ? "" : "s"}.`);
       await refresh();

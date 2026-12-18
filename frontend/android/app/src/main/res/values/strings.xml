@@ -4,4 +4,6 @@
     <string name="title_activity_main">FocusDial</string>
     <string name="package_name">app.focusdial</string>
     <string name="custom_url_scheme">app.focusdial</string>
+    <!-- Push notification channel; keep in sync with src/native.js and backend lib/fcm.js. -->
+    <string name="default_notification_channel_id" translatable="false">focusdial</string>
 </resources>

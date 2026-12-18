@@ -1,11 +1,18 @@
 import { asyncRouter } from "../lib/asyncRouter.js";
 import { pool } from "../db.js";
 import { pushConfigured } from "../lib/push.js";
+import { fcmConfigured } from "../lib/fcm.js";
 
 export const pushRouter = asyncRouter();
 
 pushRouter.get("/push/public-key", (req, res) => {
-  res.json({ publicKey: pushConfigured ? process.env.VAPID_PUBLIC_KEY : null, configured: pushConfigured });
+  // nativeConfigured: whether the server can push to the Android app
+  // (FCM). The app checks it before asking for notification permission.
+  res.json({
+    publicKey: pushConfigured ? process.env.VAPID_PUBLIC_KEY : null,
+    configured: pushConfigured,
+    nativeConfigured: fcmConfigured,
+  });
 });
 
 pushRouter.post("/push/subscribe", async (req, res) => {
@@ -37,4 +44,33 @@ pushRouter.post("/push/unsubscribe", async (req, res) => {
     console.error(err);
     res.status(500).json({ error: "failed to remove subscription" });
   }
+});
+
+// --- Android app (FCM) ----------------------------------------------
+// The app registers its FCM token here after the user allows
+// notifications (frontend/src/native.js). A token identifies one phone
+// install, so registering it again under a different account moves it
+// to that account rather than leaving the previous person's alerts on
+// this phone.
+const FCM_TOKEN = /^[A-Za-z0-9_:.-]{20,4096}$/;
+
+pushRouter.post("/push/native/register", async (req, res) => {
+  const { token } = req.body || {};
+  if (typeof token !== "string" || !FCM_TOKEN.test(token)) {
+    return res.status(400).json({ error: "a valid FCM token is required" });
+  }
+  await pool.query(
+    `INSERT INTO native_push_tokens (token, user_id, platform)
+     VALUES ($1, $2, 'android')
+     ON CONFLICT (token) DO UPDATE SET user_id = $2, last_seen_at = now()`,
+    [token, req.userId]
+  );
+  res.status(201).json({ ok: true });
+});
+
+pushRouter.post("/push/native/unregister", async (req, res) => {
+  const { token } = req.body || {};
+  if (typeof token !== "string" || !token) return res.status(400).json({ error: "token is required" });
+  await pool.query(`DELETE FROM native_push_tokens WHERE token = $1 AND user_id = $2`, [token, req.userId]);
+  res.status(204).end();
 });

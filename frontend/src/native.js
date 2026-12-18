@@ -8,6 +8,7 @@ import { Capacitor, registerPlugin, SystemBars, SystemBarsStyle } from "@capacit
 import { App } from "@capacitor/app";
 import { Browser } from "@capacitor/browser";
 import { Haptics, ImpactStyle, NotificationType } from "@capacitor/haptics";
+import { PushNotifications } from "@capacitor/push-notifications";
 
 export const isNativeApp = () => {
   try {
@@ -99,4 +100,163 @@ export function onDeepLink(fn) {
 export async function openInSystemBrowser(pathOrUrl) {
   const url = new URL(pathOrUrl, window.location.origin).toString();
   await Browser.open({ url, presentationStyle: "popover" });
+}
+
+// ---------- Push notifications in the app (Firebase Cloud Messaging) ----------
+// Android System WebView has no Web Push, so the app gets an FCM token
+// from the native PushNotifications plugin and hands it to the backend,
+// which sends to it alongside browser subscriptions (backend lib/fcm.js).
+// push.js decides when to call these; the Settings UI is shared.
+
+const NATIVE_TOKEN_KEY = "focusdial-native-push-token";
+// Must match ANDROID_CHANNEL_ID in backend/src/lib/fcm.js and the
+// default channel in AndroidManifest.xml.
+const CHANNEL_ID = "focusdial";
+
+function storedToken() {
+  try {
+    return localStorage.getItem(NATIVE_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+function storeToken(token) {
+  try {
+    if (token) localStorage.setItem(NATIVE_TOKEN_KEY, token);
+    else localStorage.removeItem(NATIVE_TOKEN_KEY);
+  } catch {
+    // storage unavailable - status just reads as "not set up" next time
+  }
+}
+
+// False in a browser, and also in an app installed before the push plugin
+// was added (the APK has no native side for it), so an old install falls
+// back to the "update the app" message instead of a broken button.
+export function isNativePushAvailable() {
+  try {
+    return isNativeApp() && Capacitor.isPluginAvailable("PushNotifications");
+  } catch {
+    return false;
+  }
+}
+
+export function currentNativePushToken() {
+  return isNativePushAvailable() ? storedToken() : null;
+}
+
+export async function getNativePushStatus() {
+  if (!isNativePushAvailable()) return "unsupported";
+  const { receive } = await PushNotifications.checkPermissions();
+  if (receive === "denied") return "denied";
+  return receive === "granted" && storedToken() ? "subscribed" : "not-subscribed";
+}
+
+// Resolves with a fresh FCM token. register() answers through events
+// rather than its promise, so this waits for the first one.
+function fetchToken() {
+  return new Promise((resolve, reject) => {
+    const handles = [];
+    const done = (fn, value) => {
+      clearTimeout(timer);
+      handles.forEach((h) => h.then((x) => x.remove()).catch(() => {}));
+      fn(value);
+    };
+    const timer = setTimeout(() => done(reject, new Error("The phone didn't hand out a push token. Check your connection and try again.")), 20000);
+    handles.push(PushNotifications.addListener("registration", ({ value }) => done(resolve, value)));
+    handles.push(
+      PushNotifications.addListener("registrationError", (err) =>
+        done(reject, new Error(`Couldn't register for notifications: ${err?.error || "unknown error"}`))
+      )
+    );
+    PushNotifications.register().catch((err) => done(reject, err));
+  });
+}
+
+async function ensureChannel() {
+  try {
+    await PushNotifications.createChannel({
+      id: CHANNEL_ID,
+      name: "Reminders and alerts",
+      description: "Reminders, deadline warnings, streak nudges and session updates",
+      importance: 4, // high: shows a heads-up banner, like a browser push
+      visibility: 0, // private: the lock screen hides the text until unlocked
+      vibration: true,
+    });
+  } catch {
+    // Android < 8 has no channels; the plugin rejects there. Harmless.
+  }
+}
+
+// Called from the Settings "Enable" button. `saveToken` posts the token
+// to the backend (passed in to keep this file free of API imports).
+export async function registerNativePush(saveToken) {
+  let { receive } = await PushNotifications.checkPermissions();
+  if (receive === "prompt" || receive === "prompt-with-rationale") {
+    ({ receive } = await PushNotifications.requestPermissions());
+  }
+  if (receive !== "granted") throw new Error("Notification permission was not granted.");
+
+  await ensureChannel();
+  const token = await fetchToken();
+  await saveToken(token);
+  storeToken(token);
+  return token;
+}
+
+// Turns push off for this phone. The server copy is removed first (best
+// effort, e.g. the session may already be gone), then the FCM token
+// itself is deleted so nothing can reach it any more.
+export async function unregisterNativePush(removeToken) {
+  const token = storedToken();
+  storeToken(null);
+  try {
+    if (token) await removeToken(token);
+  } finally {
+    await PushNotifications.unregister().catch(() => {});
+  }
+}
+
+// On every app start: FCM can rotate a token, so if push is set up, ask
+// for the current one and re-save it when it changed. Re-saving also
+// moves it to whoever is signed in now.
+export async function refreshNativePushToken(saveToken) {
+  if (!isNativePushAvailable() || !storedToken()) return;
+  try {
+    const { receive } = await PushNotifications.checkPermissions();
+    if (receive !== "granted") {
+      // Notifications were switched off in Android settings; the stale
+      // server copy is cleaned up the next time a send fails.
+      return;
+    }
+    const token = await fetchToken();
+    if (token !== storedToken()) {
+      await saveToken(token);
+      storeToken(token);
+    }
+  } catch {
+    // Offline at start-up, etc. - the old token usually still works.
+  }
+}
+
+// Tapping a notification opens the app; the payload's url (the same field
+// Web Push uses, e.g. "/?tab=today") says where to go. Capacitor holds the
+// tap event until a listener is added, so a tap that cold-starts the app
+// still arrives here once the page has loaded.
+let tapListenerAdded = false;
+export function listenForNativePushTaps() {
+  if (tapListenerAdded || !isNativePushAvailable()) return;
+  tapListenerAdded = true;
+  PushNotifications.addListener("pushNotificationActionPerformed", ({ notification }) => {
+    const raw = notification?.data?.url;
+    if (!raw || raw === "/") return;
+    let target;
+    try {
+      target = new URL(raw, window.location.origin);
+    } catch {
+      return;
+    }
+    if (target.origin !== window.location.origin) return;
+    if (target.pathname + target.search === window.location.pathname + window.location.search) return;
+    window.location.assign(target.toString());
+  }).catch(() => {});
 }
