@@ -13,6 +13,7 @@ import { useConfirm } from "./ConfirmDialog.jsx";
 import { useUndoableDelete } from "../hooks/useUndoableDelete.js";
 import Dropdown from "./Dropdown.jsx";
 import { DatePicker, DateTimePicker } from "./DateTimeField.jsx";
+import Collapse from "./Collapse.jsx";
 
 // Same bell glyph as the Reminders tab icon and the notification bell,
 // tinted with the reminder category accent.
@@ -209,13 +210,9 @@ function ReminderEditForm({ reminder, onCancel, onSaved }) {
   }
 
   return (
-    <motion.form
+    <Collapse as="form"
       className="fd-manual-form fd-inline-edit-form"
       onSubmit={handleSubmit}
-      initial={{ opacity: 0, height: 0 }}
-      animate={{ opacity: 1, height: "auto" }}
-      exit={{ opacity: 0, height: 0 }}
-      transition={spring.smooth}
     >
       <div className="fd-manual-form__row">
         <label>
@@ -253,7 +250,7 @@ function ReminderEditForm({ reminder, onCancel, onSaved }) {
           {busy ? "Saving…" : "Save changes"}
         </button>
       </div>
-    </motion.form>
+    </Collapse>
   );
 }
 
@@ -383,13 +380,9 @@ export default function RemindersView({ reminders, tags, onDataChanged }) {
 
       <AnimatePresence>
         {formOpen && (
-          <motion.form
+          <Collapse as="form"
             className="fd-manual-form"
             onSubmit={handleCreate}
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={spring.smooth}
           >
             <div className="fd-manual-form__row">
               <label>
@@ -424,7 +417,7 @@ export default function RemindersView({ reminders, tags, onDataChanged }) {
                 {busy ? "Creating…" : "Create Reminder"}
               </button>
             </div>
-          </motion.form>
+          </Collapse>
         )}
       </AnimatePresence>
 

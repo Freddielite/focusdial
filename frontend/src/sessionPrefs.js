@@ -13,12 +13,32 @@ export const LENGTH_PRESETS = [
   { minutes: 90, label: "90m" },
 ];
 
-const DEFAULTS = { plannedMinutes: 50, sound: "off", breakShort: 5, breakLong: 15 };
+// lengthPicked: whether you've chosen a length yourself. Until you do,
+// the default follows your sweet spot from the focus profile (see
+// setSuggestedLength), so the app starts out fitting how you work.
+const DEFAULTS = { plannedMinutes: 50, lengthPicked: false, sound: "off", breakShort: 5, breakLong: 15 };
+
+let suggestedMinutes = null;
+
+// App passes the profile's sweet spot here whenever it changes.
+export function setSuggestedLength(minutes) {
+  suggestedMinutes = minutes && minutes >= 5 && minutes <= 600 ? minutes : null;
+}
+
+// The length a new session starts with: yours if you've picked one,
+// otherwise your sweet spot, otherwise 50 minutes.
+export function effectivePlannedMinutes(prefs = readSessionPrefs()) {
+  if (prefs.lengthPicked) return prefs.plannedMinutes ?? null;
+  return suggestedMinutes ?? prefs.plannedMinutes ?? null;
+}
 
 export function readSessionPrefs() {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) || "{}");
-    return { ...DEFAULTS, ...(raw && typeof raw === "object" ? raw : {}) };
+    const obj = raw && typeof raw === "object" ? raw : {};
+    // Saved before lengthPicked existed: a stored length was a choice.
+    if (obj.lengthPicked === undefined && "plannedMinutes" in obj) obj.lengthPicked = true;
+    return { ...DEFAULTS, ...obj };
   } catch {
     return { ...DEFAULTS };
   }

@@ -5,6 +5,7 @@ import { spring } from "../motion.js";
 import { formatDuration, formatHour } from "../format.js";
 import { SOUNDSCAPES } from "../focusAudio.js";
 import RollingClock from "./RollingClock.jsx";
+import Collapse from "./Collapse.jsx";
 
 // The full-screen "focus room" shown while a session runs, and the
 // wrap-up step after Stop & save. Purely presentational: TimerPanel owns
@@ -308,12 +309,8 @@ export default function FocusRoom({
 
             <AnimatePresence initial={false}>
               {editing && !wrap && (
-                <motion.div
+                <Collapse
                   className="fd-room__edit"
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: "auto" }}
-                  exit={{ opacity: 0, height: 0 }}
-                  transition={spring.smooth}
                 >
                   <div className="fd-room__edit-inner">
                     <div className="fd-room__edit-label">Tag</div>
@@ -347,7 +344,7 @@ export default function FocusRoom({
                       </label>
                     )}
                   </div>
-                </motion.div>
+                </Collapse>
               )}
             </AnimatePresence>
 

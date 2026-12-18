@@ -9,8 +9,9 @@ import { useDeviceName } from "../hooks/useDeviceName.js";
 import Dropdown from "./Dropdown.jsx";
 import FocusRoom from "./FocusRoom.jsx";
 import RollingClock from "./RollingClock.jsx";
-import { LENGTH_PRESETS, readSessionPrefs, writeSessionPrefs, suggestedBreakMinutes, readBreak, writeBreak } from "../sessionPrefs.js";
+import { LENGTH_PRESETS, readSessionPrefs, writeSessionPrefs, suggestedBreakMinutes, readBreak, writeBreak, effectivePlannedMinutes } from "../sessionPrefs.js";
 import { playChime, primeAudio, startSoundscape, stopSoundscape, SOUNDSCAPES, createWakeLock } from "../focusAudio.js";
+import Collapse from "./Collapse.jsx";
 
 function PlayGlyph() {
   return (
@@ -65,13 +66,21 @@ export default function TimerPanel({
   todaySessionCount = 0,
   peakHour = null,
   onToggleBackfill,
+  // The running session App already knows about. This panel unmounts
+  // whenever you leave Today; starting from null on the way back showed
+  // the "Start a session" card for a moment until the server answered,
+  // then swapped to the running card (the timer "went away"). Starting
+  // from what App has means the running card is there from the first frame.
+  initialRunning = null,
+  // From the focus profile: the session length your focus holds best.
+  sweetSpot = null,
 }) {
-  const [running, setRunning] = useState(null); // the running session row, or null
+  const [running, setRunning] = useState(initialRunning); // the running session row, or null
   // Mirrors `running` for callbacks registered once at mount (the 60s
   // poll, the service-worker listener) - those closures otherwise only
   // ever see the initial null, which made every routine poll look like
   // the discovery of a brand-new session.
-  const runningRef = useRef(null);
+  const runningRef = useRef(initialRunning);
   // The full-screen focus room (see FocusRoom.jsx), and the wrap-up step
   // shown inside it after Stop & save: { stopAtMs, elapsed, todayAfter }.
   const [roomOpen, setRoomOpen] = useState(false);
@@ -82,7 +91,11 @@ export default function TimerPanel({
 
   // ---- Planned length, breaks, sound (see sessionPrefs.js) ----
   const [prefs, setPrefs] = useState(readSessionPrefs);
-  const [plannedMinutes, setPlannedMinutes] = useState(() => readSessionPrefs().plannedMinutes ?? null);
+  const [plannedMinutes, setPlannedMinutes] = useState(() => effectivePlannedMinutes());
+  // Follow the sweet spot as it's learned, until you pick a length yourself.
+  useEffect(() => {
+    if (!prefs.lengthPicked && sweetSpot?.minutes) setPlannedMinutes(sweetSpot.minutes);
+  }, [sweetSpot?.minutes, prefs.lengthPicked]);
   const [customOpen, setCustomOpen] = useState(false);
   const [timeUp, setTimeUp] = useState(false);
   // Session ids that have already chimed, so a re-render, a refresh of
@@ -96,7 +109,7 @@ export default function TimerPanel({
 
   function pickLength(minutes) {
     setPlannedMinutes(minutes);
-    setPrefs(writeSessionPrefs({ plannedMinutes: minutes }));
+    setPrefs(writeSessionPrefs({ plannedMinutes: minutes, lengthPicked: true }));
   }
   function cycleSound() {
     const ids = SOUNDSCAPES.map((x) => x.id);
@@ -132,7 +145,7 @@ export default function TimerPanel({
     setRunning(value);
     onRunningChange?.(value);
   }
-  const [selectedTag, setSelectedTag] = useState("");
+  const [selectedTag, setSelectedTag] = useState(() => initialRunning?.tag_id || "");
   const [userPickedTag, setUserPickedTag] = useState(false);
   const [quickStartText, setQuickStartText] = useState("");
 
@@ -153,13 +166,15 @@ export default function TimerPanel({
     if (matchedTagId) setSelectedTag(matchedTagId);
   }
 
-  const [selectedTask, setSelectedTask] = useState("");
+  const [selectedTask, setSelectedTask] = useState(() => initialRunning?.task_id || "");
   // Defaults on whenever a task is linked -- most people linking a
   // session to a specific task are doing that task right now, so "yes,
   // mark it done" is the more common outcome than not; unchecking is
   // one click if that's wrong this time.
   const [markTaskDone, setMarkTaskDone] = useState(true);
-  const [elapsed, setElapsed] = useState(0);
+  const [elapsed, setElapsed] = useState(() =>
+    initialRunning ? Math.max(0, (Date.now() - new Date(initialRunning.started_at).getTime()) / 1000) : 0
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   // The running session returned by a 409 from POST /sessions/start --
@@ -174,11 +189,20 @@ export default function TimerPanel({
   // is stopped," and having the field visible the whole time (instead of
   // only appearing in a post-stop prompt) means it can be jotted down
   // mid-session too, not just recalled after.
-  const [note, setNote] = useState("");
+  // Seeded from the running session for the same reason as `running`
+  // above, and it matters more here: the note and quality effects below
+  // save to the server as soon as there's a running session, so starting
+  // them empty would overwrite the session's real note and rating.
+  const [note, setNote] = useState(() => initialRunning?.note || "");
   // Separate from the tag (topic) - a quick self-rating of how the
   // session actually went, captured the same way as the note: inline
   // while running, not a separate post-stop step.
-  const [quality, setQuality] = useState(null);
+  const [quality, setQuality] = useState(() => initialRunning?.quality || null);
+  // App's copy of the running row isn't updated as you type a note, so a
+  // seeded note can be older than the server's. Until the first refresh
+  // brings the real note and rating back (see refreshRunning), the save
+  // effects below stay quiet instead of writing the older values back.
+  const hydratingRef = useRef(!!initialRunning);
   // { awayMs } while the "you were away" prompt is showing, else null.
   const [awayPrompt, setAwayPrompt] = useState(null);
   // Whether the "change tag" control is expanded while a session is
@@ -254,11 +278,13 @@ export default function TimerPanel({
           // PWA's JS context) would reset both fields to their useState
           // defaults even though the person had already filled them in,
           // since neither one otherwise has anywhere to come back from.
-          if (isNewSession) {
+          // Also restored on the first refresh after coming back to Today
+          // (hydratingRef): the seeded values may be older than the server's.
+          if (isNewSession || hydratingRef.current) {
             setNote(s.note || "");
             setQuality(s.quality || null);
-            if (s.id !== minimizedSessionId) setRoomOpen(true);
           }
+          if (isNewSession && s.id !== minimizedSessionId) setRoomOpen(true);
           showRunningSessionNotification(s);
           // Whatever's actually running now (this poll is the source of
           // truth) supersedes any stale conflict banner from an earlier
@@ -268,8 +294,11 @@ export default function TimerPanel({
         } else {
           clearRunningSessionNotification();
         }
+        hydratingRef.current = false;
       })
-      .catch(() => {});
+      .catch(() => {
+        hydratingRef.current = false;
+      });
   }
 
   useEffect(() => {
@@ -396,7 +425,7 @@ export default function TimerPanel({
   // yet (id == null, the optimistic placeholder from handleStart) since
   // there's no session id to PATCH until the server confirms.
   useEffect(() => {
-    if (!running || running.id == null) return undefined;
+    if (!running || running.id == null || hydratingRef.current) return undefined;
     const timeout = setTimeout(() => {
       updateSession(running.id, { note: note.trim() || null }).catch(() => {});
     }, 800);
@@ -408,7 +437,7 @@ export default function TimerPanel({
   // a button click (never continuous typing), so it's saved immediately
   // rather than debounced.
   useEffect(() => {
-    if (!running || running.id == null) return undefined;
+    if (!running || running.id == null || hydratingRef.current) return undefined;
     updateSession(running.id, { quality }).catch(() => {});
     // The Android notification shows the current rating; keep it in step.
     showRunningSessionNotification({ ...running, quality });
@@ -723,12 +752,8 @@ export default function TimerPanel({
   const conflictBanner = (
     <AnimatePresence>
       {conflict && !running && (
-        <motion.div
+        <Collapse
           className="fd-timer-conflict"
-          initial={{ opacity: 0, height: 0 }}
-          animate={{ opacity: 1, height: "auto" }}
-          exit={{ opacity: 0, height: 0 }}
-          transition={spring.smooth}
         >
           <span className="fd-timer-conflict__text">
             Already running on {conflict.device_name ? <strong>{conflict.device_name}</strong> : "another device"}:{" "}
@@ -743,7 +768,7 @@ export default function TimerPanel({
               ✕
             </button>
           </div>
-        </motion.div>
+        </Collapse>
       )}
     </AnimatePresence>
   );
@@ -761,12 +786,8 @@ export default function TimerPanel({
           {conflictBanner}
           <AnimatePresence initial={false}>
             {breakState && (
-              <motion.div
+              <Collapse
                 className={`fd-break ${breakOver ? "fd-break--over" : ""}`}
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: "auto" }}
-                exit={{ opacity: 0, height: 0 }}
-                transition={spring.smooth}
                 role="status"
               >
                 <div className="fd-break__text">
@@ -794,7 +815,7 @@ export default function TimerPanel({
                     <div style={{ width: `${Math.min(1, 1 - breakLeftMs / (breakState.minutes * 60000)) * 100}%` }} />
                   </div>
                 )}
-              </motion.div>
+              </Collapse>
             )}
           </AnimatePresence>
           <input
@@ -891,7 +912,7 @@ export default function TimerPanel({
                       pickLength(Number.isFinite(n) && n >= 1 ? Math.min(600, n) : null);
                     }}
                   />
-                  <span>min</span>
+                  <span>m</span>
                 </label>
               ) : (
                 <button type="button" className="fd-length__chip" onClick={() => setCustomOpen(true)}>
@@ -900,6 +921,18 @@ export default function TimerPanel({
               )}
             </div>
           </div>
+          {sweetSpot && (
+            <div className="fd-length__hint">
+              {sweetSpot.basis === "ratings"
+                ? `Your focus holds best around ${sweetSpot.minutes} min.`
+                : `Your sessions usually run about ${sweetSpot.minutes} min.`}
+              {plannedMinutes !== sweetSpot.minutes && (
+                <button type="button" onClick={() => pickLength(sweetSpot.minutes)}>
+                  Use {sweetSpot.minutes}m
+                </button>
+              )}
+            </div>
+          )}
           <button type="button" className="fd-session-card__start" onClick={() => handleStart()} disabled={busy}>
             <PlayGlyph />
             {lengthLabel ? `Start ${lengthLabel} focus` : "Start focus"}

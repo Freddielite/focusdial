@@ -14,6 +14,7 @@ import { useDeviceName } from "../hooks/useDeviceName.js";
 import { useToast } from "./Toast.jsx";
 import { formatDuration, formatHour } from "../format.js";
 import { NOTIFICATION_LEVELS, presetFor, currentLevel } from "../notificationLevels.js";
+import Collapse from "./Collapse.jsx";
 
 const THEME_LABEL = { system: "Auto", light: "Light", dark: "Dark" };
 
@@ -487,12 +488,8 @@ function ResetSection({ onDataChanged }) {
       )}
       <AnimatePresence>
         {confirming && (
-          <motion.div
+          <Collapse
             className="fd-reset__confirm"
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={spring.smooth}
           >
             <span>This deletes the selected data. You'll have a few seconds to undo after.</span>
             <div className="fd-reset__confirm-actions">
@@ -501,7 +498,7 @@ function ResetSection({ onDataChanged }) {
                 Yes, delete
               </button>
             </div>
-          </motion.div>
+          </Collapse>
         )}
       </AnimatePresence>
     </div>
@@ -644,16 +641,12 @@ function SettingsSection({ id, title, summary, collapsible = true, open, onToggl
       </button>
       <AnimatePresence initial={false}>
         {open && (
-          <motion.div
+          <Collapse
             id={bodyId}
             className="fd-set-section__body"
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={spring.smooth}
           >
             <div className="fd-set-section__inner">{children}</div>
-          </motion.div>
+          </Collapse>
         )}
       </AnimatePresence>
     </section>
@@ -675,15 +668,11 @@ function SettingsGroup({ title, summary, open, onToggle, children }) {
       </button>
       <AnimatePresence initial={false}>
         {open && (
-          <motion.div
+          <Collapse
             className="fd-set-group__body"
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={spring.smooth}
           >
             {children}
-          </motion.div>
+          </Collapse>
         )}
       </AnimatePresence>
     </div>

@@ -5,6 +5,7 @@ import { createTag, deleteTag, listTags, setTagArchived, updateTag } from "../ap
 import { useConfirm } from "./ConfirmDialog.jsx";
 import { useUndoableDelete } from "../hooks/useUndoableDelete.js";
 import OverflowMenu from "./OverflowMenu.jsx";
+import Collapse from "./Collapse.jsx";
 
 const SWATCHES = ["#E0A93D", "#4DA3FF", "#FF7A5C", "#4CD37D", "#FF6FA3"];
 
@@ -306,12 +307,8 @@ export default function TagManager({ tags, onTagsChanged, embedded = false }) {
       </button>
       <AnimatePresence initial={false}>
         {archivedOpen && (
-          <motion.div
+          <Collapse
             key="archived-section"
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={spring.smooth}
             className="fd-tag-manager__list fd-tag-manager__list--archived"
             style={{ overflow: "hidden" }}
           >
@@ -346,7 +343,7 @@ export default function TagManager({ tags, onTagsChanged, embedded = false }) {
                 ))}
               </AnimatePresence>
             )}
-          </motion.div>
+          </Collapse>
         )}
       </AnimatePresence>
 

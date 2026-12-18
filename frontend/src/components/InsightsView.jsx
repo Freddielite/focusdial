@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { formatDuration } from "../format.js";
+import YouView from "./YouView.jsx";
 import HourDial from "./HourDial.jsx";
 import CalendarHeatmap from "./CalendarHeatmap.jsx";
 import TagBreakdown from "./TagBreakdown.jsx";
@@ -59,18 +60,21 @@ export default function InsightsView({
   userName,
   tagEstimateStats,
   allTags,
+  profile = null,
 }) {
   const [period, setPeriod] = useState("week");
-  const review = period === "week" ? weeklyReview : monthlyReview;
-  const previousSeconds = period === "week" ? weeklyReview.lastWeekSeconds : monthlyReview.lastPeriodSeconds;
-  const periodWord = period === "week" ? "week" : "month";
+  const review = period === "month" ? monthlyReview : weeklyReview;
+  const previousSeconds = period === "month" ? monthlyReview.lastPeriodSeconds : weeklyReview.lastWeekSeconds;
+  const periodWord = period === "month" ? "month" : "week";
 
   return (
     <div className="fd-view fd-view--insights">
       <div className="fd-screen-head">
-        <span className="fd-eyebrow">{userName ? `${userName}'s` : "Your"} {period === "week" ? "weekly" : "monthly"} review</span>
+        <span className="fd-eyebrow">
+          {userName ? `${userName}'s` : "Your"} {period === "you" ? "profile" : period === "week" ? "weekly review" : "monthly review"}
+        </span>
         <div className="fd-segmented" role="tablist" aria-label="Review period">
-          {["week", "month"].map((p) => (
+          {["week", "month", "you"].map((p) => (
             <button
               key={p}
               type="button"
@@ -79,12 +83,16 @@ export default function InsightsView({
               className={`fd-segmented__btn ${period === p ? "fd-segmented__btn--on" : ""}`}
               onClick={() => setPeriod(p)}
             >
-              {p === "week" ? "Week" : "Month"}
+              {p === "week" ? "Week" : p === "month" ? "Month" : "You"}
             </button>
           ))}
         </div>
       </div>
 
+      {period === "you" ? (
+        <YouView profile={profile} userName={userName} />
+      ) : (
+        <>
       <section className="fd-insights-hero">
         <h1 className="fd-display">
           Your {periodWord},
@@ -94,6 +102,11 @@ export default function InsightsView({
         <div className="fd-insights-hero__total">{formatDuration(review.totalSeconds)}</div>
         <div className="fd-insights-hero__label">logged this {periodWord} so far</div>
         <DeltaPill deltaPct={review.deltaPct} previousSeconds={previousSeconds} periodWord={periodWord} />
+        {period === "week" && profile?.forecast?.weekEndHours > 0 && (
+          <p className="fd-insights-hero__forecast">
+            At your usual pace, about <strong>{formatDuration(profile.forecast.weekEndHours * 3600)}</strong> by Sunday.
+          </p>
+        )}
       </section>
 
       <div className="fd-tiles">
@@ -153,6 +166,8 @@ export default function InsightsView({
         weekOverWeek={summary.weekOverWeek}
         history={history}
       />
+        </>
+      )}
     </div>
   );
 }

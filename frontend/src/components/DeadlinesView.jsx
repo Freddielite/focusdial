@@ -12,11 +12,13 @@ import {
 } from "../api.js";
 import { formatDuration, formatCountdown } from "../format.js";
 import { computeCapacityPace } from "../capacity.js";
+import { estimateMultiplier, WEEKDAYS } from "../profile.js";
 import { useConfirm } from "./ConfirmDialog.jsx";
 import { useUndoableDelete } from "../hooks/useUndoableDelete.js";
 import Dropdown from "./Dropdown.jsx";
 import OverflowMenu from "./OverflowMenu.jsx";
 import { DatePicker, TimePicker } from "./DateTimeField.jsx";
+import Collapse from "./Collapse.jsx";
 
 // How often to re-check whether a timer is running, while this tab is
 // open. Independent of TimerPanel's own state (which lives on the Today
@@ -76,7 +78,7 @@ function formatHours(hours) {
 // here rather than imported, since this runs against in-progress form
 // state -- strings that might not be valid dates yet -- not a saved
 // deadline row).
-function previewDeadlineStatus({ dueDate, dueTime, estHours, avgHours, existing = [], restDayOfWeek = null }) {
+function previewDeadlineStatus({ dueDate, dueTime, estHours, avgHours, existing = [], restDayOfWeek = null, weekdayHours = null, estimateHint = null }) {
   if (!dueDate || !estHours || Number(estHours) <= 0) return null;
   const dueDatePart = dueDate.slice(0, 10);
   const startOfDue = new Date(`${dueDatePart}T00:00:00`);
@@ -110,9 +112,9 @@ function previewDeadlineStatus({ dueDate, dueTime, estHours, avgHours, existing 
     ...existing.map((e) => ({ id: e.id, remainingHours: e.remainingHours, dueMs: e.dueAt.getTime() })),
     { id: "__new", remainingHours, dueMs: dueAt.getTime() },
   ];
-  const p = computeCapacityPace(items, avgHours, { nowMs, restDayOfWeek, weekdayOf: (ms) => new Date(ms).getDay() }).get("__new");
+  const p = computeCapacityPace(items, avgHours, { nowMs, restDayOfWeek, weekdayOf: (ms) => new Date(ms).getDay(), weekdayHours }).get("__new");
   const pacePerDay = p.sharedHoursPerDay;
-  const ratio = pacePerDay / avgHours;
+  const ratio = p.capacityHours > 0 ? p.loadHours / p.capacityHours : Infinity;
   let tone, label;
   if (ratio <= 0.7) {
     tone = "focus-green";
@@ -131,7 +133,7 @@ function previewDeadlineStatus({ dueDate, dueTime, estHours, avgHours, existing 
     p.sharedWith > 0
       ? `With ${p.sharedWith === 1 ? "the deadline" : `the ${p.sharedWith} deadlines`} due before it, you'd need ${formatHours(pacePerDay)}/day (you average ${formatHours(avgHours)}/day). This one alone: ${formatHours(p.ownHoursPerDay)}/day.`
       : `Would need ${formatHours(pacePerDay)}/day (you average ${formatHours(avgHours)}/day).`;
-  return { tone, label, text };
+  return { tone, label, text: estimateHint ? `${text} ${estimateHint}` : text };
 }
 
 // Lets estimated/logged time be entered as separate Hours + Minutes
@@ -245,11 +247,13 @@ function overloadAdvice(active, live, avgHours) {
     if (!l || l.remainingHours <= 0 || l.hoursLeftLive <= 0) continue;
     if (!peak || l.pacePerDay > peak.l.pacePerDay) peak = { d, l };
   }
-  if (!peak || peak.l.pacePerDay <= avgHours * 1.05) return null;
+  if (!peak) return null;
   const { d, l } = peak;
-  // Load through this deadline, and what your pace covers by then.
-  const load = l.pacePerDay * l.workingDays;
-  const fits = avgHours * l.workingDays;
+  // Load through this deadline, and what your pace covers by then (your
+  // usual hours for each of those weekdays, when known).
+  const load = l.loadHours ?? l.pacePerDay * l.workingDays;
+  const fits = l.capacityHours ?? avgHours * l.workingDays;
+  if (load <= fits * 1.05) return null;
   const overBy = Math.max(0, load - fits);
   // Extra working days needed at your pace (rest days aside, so this is
   // a slight underestimate when one is set - rounded up to whole days).
@@ -418,13 +422,9 @@ function DeadlineEditForm({ deadline, tags, onCancel, onSaved }) {
   }
 
   return (
-    <motion.form
+    <Collapse as="form"
       className="fd-manual-form fd-inline-edit-form"
       onSubmit={handleSubmit}
-      initial={{ opacity: 0, height: 0 }}
-      animate={{ opacity: 1, height: "auto" }}
-      exit={{ opacity: 0, height: 0 }}
-      transition={spring.smooth}
     >
       <div className="fd-manual-form__row">
         <label>
@@ -484,11 +484,12 @@ function DeadlineEditForm({ deadline, tags, onCancel, onSaved }) {
           {busy ? "Saving…" : "Save changes"}
         </button>
       </div>
-    </motion.form>
+    </Collapse>
   );
 }
 
-export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, avgDailyFocusWindowDays, restDayOfWeek = null, onDataChanged, onSessionStarted }) {
+export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, avgDailyFocusWindowDays, restDayOfWeek = null, weekdayProfile = null, profile = null, onDataChanged, onSessionStarted }) {
+  const weekdayHours = weekdayProfile?.hours || null;
   const [formOpen, setFormOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [tagId, setTagId] = useState("");
@@ -539,7 +540,7 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
   const capacity = computeCapacityPace(
     liveBase.map(({ d, remainingHours }) => ({ id: d.id, remainingHours, dueMs: d.dueAt.getTime() })),
     avgHours,
-    { nowMs, restDayOfWeek, weekdayOf: (ms) => new Date(ms).getDay() }
+    { nowMs, restDayOfWeek, weekdayOf: (ms) => new Date(ms).getDay(), weekdayHours }
   );
   const live = new Map(
     liveBase.map(({ d, liveHours, completedHours, remainingHours }) => {
@@ -556,12 +557,26 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
           ownPacePerDay: p.ownHoursPerDay,
           sharedWith: p.sharedWith,
           workingDays: p.workingDays,
+          capacityHours: p.capacityHours,
+          loadHours: p.loadHours,
           statusKey: p.status,
         },
       ];
     })
   );
   const overload = overloadAdvice(active, live, avgHours);
+
+  // From the profile: how your past estimates for this tag compared with
+  // the time it really took. A warning only - what you type is kept.
+  function estimateHintFor(tag, hours) {
+    const m = estimateMultiplier(profile?.estimates, tag ? Number(tag) : null);
+    if (!m || !(Number(hours) > 0)) return null;
+    const expect = Number(hours) * m.ratio;
+    const who = m.scope === "tag" ? `${m.name} work` : "your work";
+    return m.ratio > 1
+      ? `Heads up: ${who} usually takes ${Math.round((m.ratio - 1) * 100)}% longer than estimated, so expect about ${formatHours(expect)} (from ${m.n} past estimates).`
+      : `${who[0].toUpperCase() + who.slice(1)} usually takes less than estimated: about ${formatHours(expect)} (from ${m.n} past estimates).`;
+  }
   const headline = headlineFor(active, active.map((d) => live.get(d.id).statusKey), overload);
   const completed = deadlines
     .filter((d) => d.status === "done")
@@ -713,6 +728,13 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
           <>
             Judged together against your real pace: <strong>{formatDuration(avgDailyFocusSeconds)} a day</strong> over the last{" "}
             {avgDailyFocusWindowDays} day{avgDailyFocusWindowDays === 1 ? "" : "s"}
+            {weekdayProfile?.varied && (
+              <>
+                , counting each day as you usually work it (
+                {WEEKDAYS[weekdayProfile.busiest.weekday].slice(0, 3)} {formatDuration(weekdayProfile.busiest.hours * 3600)},{" "}
+                {WEEKDAYS[weekdayProfile.quietest.weekday].slice(0, 3)} {formatDuration(weekdayProfile.quietest.hours * 3600)})
+              </>
+            )}
             {restDayOfWeek != null && <>, with {WEEKDAY_NAMES[restDayOfWeek]}s off</>}.
           </>
         ) : (
@@ -724,13 +746,9 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
 
       <AnimatePresence>
         {formOpen && (
-          <motion.form
+          <Collapse as="form"
             className="fd-manual-form"
             onSubmit={handleCreate}
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={spring.smooth}
           >
             <div className="fd-manual-form__row">
               <label>
@@ -794,6 +812,8 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
                 estHours,
                 avgHours,
                 restDayOfWeek,
+                weekdayHours,
+                estimateHint: estimateHintFor(tagId, estHours),
                 existing: liveBase.map(({ d, remainingHours }) => ({ id: d.id, remainingHours, dueAt: d.dueAt })),
               });
               return preview ? (
@@ -811,7 +831,7 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
                 {busy ? "Adding…" : "Add Deadline"}
               </button>
             </div>
-          </motion.form>
+          </Collapse>
         )}
       </AnimatePresence>
 
@@ -1003,12 +1023,8 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
           </button>
           <AnimatePresence initial={false}>
             {showCompleted && (
-              <motion.div
+              <Collapse
                 className="fd-deadline-completed__list"
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: "auto" }}
-                exit={{ opacity: 0, height: 0 }}
-                transition={spring.smooth}
               >
                 {completedPageItems.map((d) => {
                   // Same approximation computeDeadlineTrackRecord uses:
@@ -1059,7 +1075,7 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
                     </button>
                   </div>
                 )}
-              </motion.div>
+              </Collapse>
             )}
           </AnimatePresence>
         </div>

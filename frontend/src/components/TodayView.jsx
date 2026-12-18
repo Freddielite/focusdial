@@ -37,6 +37,8 @@ export default function TodayView({
   hasRunningSession,
   todaySessions = [],
   runningSessionId = null,
+  runningSession = null,
+  profile = null,
   activeHoursStart = 9,
   activeHoursEnd = 21,
   onRunningChange,
@@ -92,6 +94,8 @@ export default function TodayView({
             todaySessionCount={todaySessionCount}
             peakHour={summary.bestHour?.seconds > 0 ? summary.bestHour.hour : null}
             onToggleBackfill={() => setBackfillOpen((v) => !v)}
+            initialRunning={runningSession}
+            sweetSpot={profile?.sweetSpot || null}
           />
           <ManualEntryForm
             tags={tags}
@@ -104,6 +108,7 @@ export default function TodayView({
           />
 
           <NextUpCard
+            peakWindow={profile?.peakWindow || null}
             ranked={priorityRanking.ranked}
             suggestion={suggestion}
             openSlots={openSlots}

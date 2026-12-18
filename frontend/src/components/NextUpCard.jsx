@@ -3,6 +3,9 @@ import { AnimatePresence, motion } from "framer-motion";
 import { startSession } from "../api.js";
 import { useDeviceName } from "../hooks/useDeviceName.js";
 import { spring } from "../motion.js";
+import { PRIORITY_WEIGHTS } from "../priorityWeights.js";
+import { hourLabel } from "../profile.js";
+import Collapse from "./Collapse.jsx";
 
 // One answer to "what should I do now?". Replaces four cards that used
 // to stack up on Today and compete for attention: Do this next
@@ -19,6 +22,27 @@ import { spring } from "../motion.js";
 // "Not this one" cycles through the ranking like PriorityCard did.
 
 const MAX_THEN = 2;
+
+// Plain-language names for the ranking's factors (priorityEngine.js),
+// for "Why this?". Only factors that pushed this task up are shown.
+const FACTOR_TEXT = {
+  urgency: () => "Due soon",
+  staleness: () => "Untouched for a while",
+  categoryBalance: (t) => `${t.tag_name || "This tag"} has been neglected lately`,
+  effortFit: () => "Fits the time this kind of task usually takes",
+  energyFit: () => "You usually do this kind of work at this hour",
+  predictedQuality: () => "Sessions like this tend to go well for you now",
+  peakFit: (_t, peak) => (peak ? `It's your peak focus window (${hourLabel(peak.startHour)}–${hourLabel(peak.endHour)})` : "Good time for this kind of work"),
+};
+
+function whyList(entry, peak) {
+  return Object.entries(entry.scores || {})
+    .map(([k, v]) => ({ k, v, w: (PRIORITY_WEIGHTS[k] || 0) * v, strong: v >= 0.6 }))
+    .filter((f) => f.strong && FACTOR_TEXT[f.k])
+    .sort((a, b) => b.w - a.w)
+    .slice(0, 4)
+    .map((f) => ({ key: f.k, text: FACTOR_TEXT[f.k](entry.task, peak), strength: Math.min(1, f.v) }));
+}
 
 function BulbIcon() {
   return (
@@ -46,7 +70,9 @@ export default function NextUpCard({
   onSessionStarted,
   onDismissSuggestion,
   onOpenDailyPlan,
+  peakWindow = null,
 }) {
+  const [whyOpen, setWhyOpen] = useState(false);
   const [deviceName] = useDeviceName();
   const [skip, setSkip] = useState(0);
   const [startingKey, setStartingKey] = useState(null);
@@ -117,7 +143,26 @@ export default function NextUpCard({
                   Not this one
                 </button>
               )}
+              {whyList(current, peakWindow).length > 0 && (
+                <button type="button" className="fd-nextup__skip fd-nextup__why-toggle" onClick={() => setWhyOpen((v) => !v)} aria-expanded={whyOpen}>
+                  {whyOpen ? "Hide why" : "Why this?"}
+                </button>
+              )}
             </div>
+            <AnimatePresence initial={false}>
+              {whyOpen && (
+                <Collapse className="fd-nextup__why">
+                  {whyList(current, peakWindow).map((f) => (
+                    <div key={f.key} className="fd-nextup__why-row">
+                      <span className="fd-nextup__why-bar" aria-hidden="true">
+                        <span style={{ width: `${Math.round(f.strength * 100)}%` }} />
+                      </span>
+                      <span>{f.text}</span>
+                    </div>
+                  ))}
+                </Collapse>
+              )}
+            </AnimatePresence>
           </motion.div>
         ) : suggestion ? (
           <motion.div key="suggestion" className="fd-nextup__main" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>

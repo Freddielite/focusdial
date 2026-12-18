@@ -5,6 +5,7 @@ import { createManualSession, updateTask } from "../api.js";
 import { toLocalInputValue } from "../format.js";
 import Dropdown from "./Dropdown.jsx";
 import { DateTimePicker } from "./DateTimeField.jsx";
+import Collapse from "./Collapse.jsx";
 
 // Same hand-drawn icon convention as TodayView's Plan my day/Reflect on
 // today cards - a plain plus, since this isn't a "kind of day" concept
@@ -113,14 +114,10 @@ export default function ManualEntryForm({ tags, tasks, onSessionCreated, onDataC
         </motion.button>
         )
       ) : (
-        <motion.form
+        <Collapse as="form"
           key="expanded"
           className="fd-manual-form"
           onSubmit={handleSubmit}
-          initial={{ opacity: 0, height: 0 }}
-          animate={{ opacity: 1, height: "auto" }}
-          exit={{ opacity: 0, height: 0 }}
-          transition={spring.smooth}
         >
         <div className="fd-manual-form__row">
           <label>
@@ -200,7 +197,7 @@ export default function ManualEntryForm({ tags, tasks, onSessionCreated, onDataC
             Add Session
           </button>
         </div>
-        </motion.form>
+        </Collapse>
       )}
     </AnimatePresence>
   );

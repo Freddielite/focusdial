@@ -139,6 +139,20 @@ browser crash mid-session doesn't lose track of it; `GET
   average length is a better proxy for what you actually sustain deep
   focus on.
 
+## The focus profile
+
+`frontend/src/profile.js` compiles everything logged into one picture of
+how the person works: usual hours for each weekday, the session length
+where their focus ratings peak, their best two hours, how far off their
+estimates run per tag, follow-through, gentle warning signs, forecasts and
+month-on-month changes. Every finding needs a minimum amount of data and
+is left out below it. It isn't just displayed (Insights → You): the
+planner judges deadlines against the real hours of the days ahead, new
+sessions default to the sweet spot, Next up favours deep work in the peak
+window and explains its pick ("Why this?"), and new deadlines warn when a
+tag usually runs over its estimate. Run its tests with `npm test` in
+`frontend/`.
+
 ## Sessions: lengths, breaks, sound
 
 A session can be **open-ended** or have a **planned length** (25, 50,

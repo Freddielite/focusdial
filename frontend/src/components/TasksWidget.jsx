@@ -12,6 +12,7 @@ import TaskEditForm from "./TaskEditForm.jsx";
 import { estimateHintMinutes } from "../priorityEngine.js";
 import { STALENESS_THRESHOLD_DAYS } from "../priorityWeights.js";
 import { parseLocalDate } from "../format.js";
+import Collapse from "./Collapse.jsx";
 
 // Same flag glyph used in DeadlinesView, so a task created from a
 // deadline (see "Also add to my task list") is instantly recognizable
@@ -256,12 +257,8 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChang
       </div>
       <AnimatePresence initial={false}>
       {adding && (
-      <motion.div
+      <Collapse
         className="fd-quick-task-add"
-        initial={{ opacity: 0, height: 0 }}
-        animate={{ opacity: 1, height: "auto" }}
-        exit={{ opacity: 0, height: 0 }}
-        transition={spring.smooth}
       >
       <form className="fd-quick-task-form" onSubmit={handleAdd}>
         <input
@@ -369,7 +366,7 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChang
           )}
         </div>
       )}
-      </motion.div>
+      </Collapse>
       )}
       </AnimatePresence>
       {visibleTasks.length === 0 && <div className="fd-empty">Nothing on your list right now.</div>}

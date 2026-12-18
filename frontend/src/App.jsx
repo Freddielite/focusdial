@@ -41,8 +41,11 @@ import {
 import { computeSummary, computeMonthlyReview, computeBudgetProgress, computeDeadlineProgress, computeInsightOfTheDay, computeRiskDigest, computeWeeklyReview, computeDeadlineTrackRecord, computeGoalProjection, computeOpenSlots, computeAutomationTriggers, buildTagVocabulary } from "./analytics.js";
 import { computePriorityRanking, computeUnscheduledSuggestion } from "./priorityEngine.js";
 import { computeWeekCommitment } from "./capacity.js";
+import { computeProfile, computeWeekdayProfile, computePeakWindow } from "./profile.js";
+import { setSuggestedLength } from "./sessionPrefs.js";
 import { useSuggestionDismissals } from "./hooks/useSuggestionDismissals.js";
 import { useDailyRitualSeen } from "./hooks/useDailyRitual.js";
+import Collapse from "./components/Collapse.jsx";
 
 const DEFAULT_SETTINGS = {
   push_enabled: true,
@@ -569,6 +572,23 @@ export default function App({ user, onLogout, onUserUpdated }) {
   // trying to match against to also help decide its own match would be
   // circular.
   const tagVocabulary = useMemo(() => buildTagVocabulary(history), [history]);
+  // Your usual hours per weekday (profile.js). Computed ahead of the
+  // rest of the profile because the planner needs it, and the profile in
+  // turn reads finished deadlines. Keyed on the calendar day so it isn't
+  // redone every minute; history only changes when a session is saved.
+  const dayKey = new Date(nowTick).toDateString();
+  const weekdayProfile = useMemo(
+    () => computeWeekdayProfile(history, new Date(), { skipBreaks: settings.skip_breaks !== false }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [history, settings.skip_breaks, dayKey]
+  );
+  const weekdayHours = weekdayProfile?.hours || null;
+  // Your best two hours (profile.js), for Next up's ranking.
+  const peakWindow = useMemo(
+    () => computePeakWindow(history, new Date()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [history, dayKey]
+  );
   const budgetsWithProgress = useMemo(
     () => computeBudgetProgress(budgets, liveSessions),
     [budgets, liveSessions]
@@ -577,8 +597,9 @@ export default function App({ user, onLogout, onUserUpdated }) {
     () =>
       computeDeadlineProgress(deadlines, liveSessions, summary.avgDailyFocusSeconds, {
         restDayOfWeek: settings.rest_day_of_week ?? null,
+        weekdayHours,
       }),
-    [deadlines, liveSessions, summary.avgDailyFocusSeconds, settings.rest_day_of_week]
+    [deadlines, liveSessions, summary.avgDailyFocusSeconds, settings.rest_day_of_week, weekdayHours]
   );
   // This week's promises (budgets + deadline work) against your pace -
   // see computeWeekCommitment in capacity.js. Shown on Plan.
@@ -610,8 +631,9 @@ export default function App({ user, onLogout, onUserUpdated }) {
       weekEndMs: weekEnd.getTime(),
       restDayOfWeek: settings.rest_day_of_week ?? null,
       weekdayOf: (ms) => new Date(ms).getDay(),
+      weekdayHours,
     });
-  }, [budgetsWithProgress, deadlinesWithProgress, summary.avgDailyFocusSeconds, settings.rest_day_of_week, nowTick]);
+  }, [budgetsWithProgress, deadlinesWithProgress, summary.avgDailyFocusSeconds, settings.rest_day_of_week, nowTick, weekdayHours]);
   const insightOfTheDay = useMemo(
     () =>
       computeInsightOfTheDay({
@@ -632,8 +654,8 @@ export default function App({ user, onLogout, onUserUpdated }) {
   // ranking's urgency/staleness/energy-fit factors (all time-dependent)
   // don't quietly go stale while the tab just sits open.
   const priorityRanking = useMemo(
-    () => computePriorityRanking(tasks, history, completedTasks, allTags, new Date(nowTick), qualityModel),
-    [tasks, history, completedTasks, allTags, nowTick, qualityModel]
+    () => computePriorityRanking(tasks, history, completedTasks, allTags, new Date(nowTick), qualityModel, peakWindow),
+    [tasks, history, completedTasks, allTags, nowTick, qualityModel, peakWindow]
   );
   const [suggestionDismissedAt, dismissSuggestion] = useSuggestionDismissals();
   const suggestion = useMemo(
@@ -662,6 +684,46 @@ export default function App({ user, onLogout, onUserUpdated }) {
     () => computeDeadlineTrackRecord(deadlinesWithProgress),
     [deadlinesWithProgress]
   );
+
+  // The focus profile (profile.js): how this person works, compiled from
+  // everything logged. Built from completed history only (a running
+  // session has no rating or final length yet). The live totals it uses
+  // for forecasts are rounded to 10 minutes so a running timer doesn't
+  // rebuild it every tick.
+  const doneDeadlines = useMemo(
+    () => deadlinesWithProgress.filter((d) => d.status === "done"),
+    // Only finished deadlines matter, and they don't change while a timer runs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [deadlines, history]
+  );
+  const tenMin = (sec) => Math.floor(sec / 600) * 600;
+  const weekSoFarBucket = tenMin(summary.weekSeconds);
+  
+  const todayBucket = tenMin(summary.todaySeconds);
+  const allTimeBucket = tenMin(summary.allTimeSeconds);
+  const profile = useMemo(
+    () =>
+      computeProfile({
+        sessions: history,
+        completedTasks,
+        deadlinesProgress: doneDeadlines,
+        deadlineTrackRecord,
+        tags: allTags,
+        restDayOfWeek: settings.rest_day_of_week ?? null,
+        skipBreaks: settings.skip_breaks !== false,
+        weekSoFarSeconds: weekSoFarBucket,
+        todaySeconds: todayBucket,
+        allTimeSeconds: allTimeBucket,
+        now: new Date(),
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [history, completedTasks, doneDeadlines, allTags, settings.rest_day_of_week, settings.skip_breaks, weekSoFarBucket, todayBucket, allTimeBucket, dayKey]
+  );  // Every "Start" in the app uses your sweet spot as the default length
+  // until you choose one (sessionPrefs.js).
+  useEffect(() => {
+    setSuggestedLength(profile.sweetSpot?.minutes ?? null);
+  }, [profile.sweetSpot?.minutes]);
+
 
   // In-app version of the same "streak at risk" check the backend cron
   // job does for push notifications - this one only needs to run while
@@ -1254,31 +1316,22 @@ export default function App({ user, onLogout, onUserUpdated }) {
 
           <AnimatePresence>
             {waking && (
-              <motion.div
+              <Collapse
                 className="fd-banner"
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: "auto", opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
               >
                 Loading. Please wait, this can take a moment.
-              </motion.div>
+              </Collapse>
             )}
             {!waking && error && (
-              <motion.div
+              <Collapse
                 className="fd-banner fd-banner--error"
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: "auto", opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
               >
                 {error}
-              </motion.div>
+              </Collapse>
             )}
             {!waking && !error && breakNote && (
-              <motion.div
+              <Collapse
                 className="fd-banner fd-banner--welcome"
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: "auto", opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
               >
                 <span>
                   {breakNote.ongoing
@@ -1294,18 +1347,15 @@ export default function App({ user, onLogout, onUserUpdated }) {
                     Count it anyway
                   </button>
                 </span>
-              </motion.div>
+              </Collapse>
             )}
             {!waking && !error && streakAtRisk && (
-              <motion.div
+              <Collapse
                 className="fd-banner fd-banner--streak"
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: "auto", opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
               >
                 Your {summary.streakDays}-day streak is at risk. Log a session before midnight to
                 keep it going.
-              </motion.div>
+              </Collapse>
             )}
           </AnimatePresence>
 
@@ -1346,6 +1396,8 @@ export default function App({ user, onLogout, onUserUpdated }) {
                     hasRunningSession={!!runningSession}
                     todaySessions={todaySessions}
                     runningSessionId={runningSession?.id ?? null}
+                    runningSession={runningSession?.id != null ? runningSession : null}
+                    profile={profile}
                     activeHoursStart={settings.active_hours_start ?? 9}
                     activeHoursEnd={settings.active_hours_end ?? 21}
                     onRunningChange={setRunningSession}
@@ -1370,6 +1422,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
                     userName={userFirstName}
                     tagEstimateStats={priorityRanking.tagEstimateStats}
                     allTags={allTags}
+                    profile={profile}
                   />
                 )}
                 {activeTab === "deadlines" && (
@@ -1380,6 +1433,8 @@ export default function App({ user, onLogout, onUserUpdated }) {
                     avgDailyFocusSeconds={summary.avgDailyFocusSeconds}
                     avgDailyFocusWindowDays={summary.avgDailyFocusWindowDays}
                     restDayOfWeek={settings.rest_day_of_week ?? null}
+                    weekdayProfile={weekdayProfile}
+                    profile={profile}
                     onDataChanged={loadAll}
                     onSessionStarted={() => {
                       // The session is running now; Today is where the

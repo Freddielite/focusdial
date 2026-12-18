@@ -40,6 +40,16 @@ function ToneIcon({ tone }) {
   return <FocusMark size={18} strokeWidth={2} />;
 }
 
+const TOAST_VARIANTS = {
+  enter: { y: 20, scale: 0.96 },
+  shown: { x: 0, y: 0, scale: 1, opacity: 1 },
+  leave: (dir) => ({
+    x: `${dir * 115}%`,
+    opacity: [1, 1, 0],
+    transition: { duration: 0.34, ease: [0.4, 0, 0.9, 0.6], opacity: { duration: 0.34, times: [0, 0.65, 1] } },
+  }),
+};
+
 export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([]);
   const timers = useRef(new Map());
@@ -62,6 +72,16 @@ export function ToastProvider({ children }) {
   // fully assembled, dismiss included, before it's handed back, so
   // nothing outside this hook ever reaches in and mutates a value the
   // hook already returned.
+  // Mark which way it was swiped first, then remove it on the next frame,
+  // so the exit animation knows to keep going in that direction.
+  const swipeAway = useCallback(
+    (id, dir) => {
+      setToasts((prev) => prev.map((t) => (t.id === id ? { ...t, swipeDir: dir } : t)));
+      requestAnimationFrame(() => dismiss(id));
+    },
+    [dismiss]
+  );
+
   const [toast] = useState(() => {
     const fn = ({ title, body, tone = "default", duration = DEFAULT_DURATION, actionLabel, onAction }) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -88,20 +108,25 @@ export function ToastProvider({ children }) {
               key={t.id}
               layout
               className={`fd-toast fd-toast--${t.tone}`}
-              // No opacity anywhere here on purpose - this panel has a
-              // solid background (var(--glass-bg)), so fading its
-              // opacity (on either entrance or exit) makes it
-              // translucent for a few frames, during which its own text
-              // visibly blends with whatever's behind/around it. Same
-              // fix as every other solid-background popover/modal this
-              // session (Dropdown, DateTimeField, NotificationBell, the
-              // three modals) - scale + position alone still reads
-              // clearly as popping in / sliding away, just never
-              // see-through.
-              initial={{ y: 16, scale: 0.96 }}
-              animate={{ y: 0, scale: 1 }}
-              exit={{ x: 40, scale: 0.96 }}
-              transition={spring.bouncy}
+              // Solid panel, so no fading in place (its text would blend
+              // with what's behind it mid-fade). In: rises into place on a
+              // smooth spring. Out: slides all the way off the side of the
+              // screen - right, or whichever way it was swiped - and only
+              // fades in the last stretch, so it clearly leaves instead of
+              // nudging 40px and blinking out like it used to.
+              custom={t.swipeDir || 1}
+              variants={TOAST_VARIANTS}
+              initial="enter"
+              animate="shown"
+              exit="leave"
+              transition={{ layout: spring.smooth, default: spring.smooth }}
+              // Swipe sideways to dismiss, like a system notification.
+              drag="x"
+              dragSnapToOrigin
+              dragElastic={0.6}
+              onDragEnd={(_e, info) => {
+                if (Math.abs(info.offset.x) > 80 || Math.abs(info.velocity.x) > 500) swipeAway(t.id, Math.sign(info.offset.x) || 1);
+              }}
             >
               <span className="fd-toast__icon"><ToneIcon tone={t.tone} /></span>
               <div className="fd-toast__body">

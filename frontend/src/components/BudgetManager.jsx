@@ -6,6 +6,7 @@ import { formatDuration } from "../format.js";
 import { useConfirm } from "./ConfirmDialog.jsx";
 import { useUndoableDelete } from "../hooks/useUndoableDelete.js";
 import Dropdown from "./Dropdown.jsx";
+import Collapse from "./Collapse.jsx";
 
 const SWATCHES = ["#E0A93D", "#4DA3FF", "#FF7A5C", "#4CD37D", "#FF6FA3"];
 
@@ -45,13 +46,9 @@ function BudgetEditForm({ budget, onCancel, onSaved }) {
   }
 
   return (
-    <motion.form
+    <Collapse as="form"
       className="fd-budget-manager__form fd-inline-edit-form"
       onSubmit={handleSubmit}
-      initial={{ opacity: 0, height: 0 }}
-      animate={{ opacity: 1, height: "auto" }}
-      exit={{ opacity: 0, height: 0 }}
-      transition={spring.smooth}
     >
       <div className="fd-manual-form__row">
         <label>
@@ -84,7 +81,7 @@ function BudgetEditForm({ budget, onCancel, onSaved }) {
           {busy ? "Saving…" : "Save changes"}
         </button>
       </div>
-    </motion.form>
+    </Collapse>
   );
 }
 

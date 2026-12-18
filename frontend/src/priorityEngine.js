@@ -392,7 +392,7 @@ function daysUntil(dueDate, now) {
  * get a padded-out sentence pretending every factor mattered. Capped at
  * two clauses; more than that reads as noise, not a reason.
  */
-function buildReason(task, scores, now) {
+function buildReason(task, scores, now, peakWindow = null) {
   const REASON_BAR = 0.6;
   const clauses = [];
   if (scores.urgency >= REASON_BAR && task.due_date) {
@@ -419,6 +419,10 @@ function buildReason(task, scores, now) {
   if (scores.predictedQuality >= REASON_BAR) {
     clauses.push("your focus tends to be strong at this time for this kind of work");
   }
+  if (scores.peakFit >= 0.9 && peakWindow) {
+    const fmt = (h) => new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: "numeric" });
+    clauses.push(`it's your peak focus window (${fmt(peakWindow.startHour)}–${fmt(peakWindow.endHour)})`);
+  }
   if (scores.effortFit >= REASON_BAR && task.estimate_minutes) {
     clauses.push("fits the time this usually takes");
   }
@@ -439,7 +443,23 @@ function capitalize(s) {
  * the category-neglect notice, the unscheduled suggestion) need the same
  * underlying computations and shouldn't redo them separately.
  */
-export function computePriorityRanking(tasks, sessions, completedTasks, tags, now = new Date(), qualityModel = null) {
+// Your peak window from the focus profile (profile.js): deep work fits
+// best inside it, quick admin outside it. Neutral when there's no peak
+// yet or the task's kind of work isn't known.
+function peakFitScore(task, tagTypicalSeconds, peakWindow, now) {
+  if (!peakWindow || !task.tag_id) return NEUTRAL_FACTOR_SCORE;
+  const type = classifyTagType(task.tag_id, tagTypicalSeconds);
+  if (!type) return NEUTRAL_FACTOR_SCORE;
+  const h = now.getHours();
+  const inPeak =
+    peakWindow.endHour > peakWindow.startHour
+      ? h >= peakWindow.startHour && h < peakWindow.endHour
+      : h >= peakWindow.startHour || h < peakWindow.endHour;
+  if (type === "deep-work") return inPeak ? 1 : 0.4;
+  return inPeak ? 0.2 : 0.7;
+}
+
+export function computePriorityRanking(tasks, sessions, completedTasks, tags, now = new Date(), qualityModel = null, peakWindow = null) {
   const tagTypicalSeconds = computeTagTypicalSeconds(sessions);
   const tagEstimateStats = computeTagEstimateStats(completedTasks, sessions);
   const categoryBalance = computeCategoryBalance(sessions, tags, now);
@@ -457,6 +477,7 @@ export function computePriorityRanking(tasks, sessions, completedTasks, tags, no
         staleness: stalenessScore(task, now),
         energyFit: energyFitScore(task, tagTypicalSeconds, typeHourStrength, now),
         predictedQuality: predictedQualityScore(task, qualityModel, tagTypicalSeconds, sessions, now),
+        peakFit: peakFitScore(task, tagTypicalSeconds, peakWindow, now),
       };
       const score =
         scores.urgency * PRIORITY_WEIGHTS.urgency +
@@ -464,8 +485,9 @@ export function computePriorityRanking(tasks, sessions, completedTasks, tags, no
         scores.categoryBalance * PRIORITY_WEIGHTS.categoryBalance +
         scores.staleness * PRIORITY_WEIGHTS.staleness +
         scores.energyFit * PRIORITY_WEIGHTS.energyFit +
-        scores.predictedQuality * PRIORITY_WEIGHTS.predictedQuality;
-      return { task, scores, score, reason: buildReason(withTagName, scores, now) };
+        scores.predictedQuality * PRIORITY_WEIGHTS.predictedQuality +
+        scores.peakFit * PRIORITY_WEIGHTS.peakFit;
+      return { task, scores, score, reason: buildReason(withTagName, scores, now, peakWindow) };
     })
     .sort((a, b) => b.score - a.score);
 

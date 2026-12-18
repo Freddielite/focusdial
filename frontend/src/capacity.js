@@ -42,6 +42,43 @@ export function workingDaysBetween(nowMs, dueMs, restDayOfWeek, weekdayOf) {
   return Math.max(total - rest, Math.min(total, 0.25));
 }
 
+// Your usual hours for each weekday, from recent active-history days:
+// days = [{ weekday: 0-6, hours }]. A weekday with few samples is pulled
+// toward your overall average (adds PRIOR_DAYS imaginary average days),
+// so two lucky Saturdays don't make Saturday look like a 6-hour day.
+// Returns an array of 7 numbers (hours), or null with no data.
+const PRIOR_DAYS = 2;
+export function computeWeekdayCapacity(days, overallAvgHours) {
+  if (!days || days.length === 0 || !(overallAvgHours >= 0)) return null;
+  const sum = new Array(7).fill(0);
+  const n = new Array(7).fill(0);
+  for (const d of days) {
+    sum[d.weekday] += d.hours;
+    n[d.weekday] += 1;
+  }
+  return sum.map((s, i) => (s + PRIOR_DAYS * overallAvgHours) / (n[i] + PRIOR_DAYS));
+}
+
+// Hours your pace covers between two moments: each (part of a) day
+// counts that weekday's capacity, the rest day counts zero. With no
+// weekday capacity this is exactly avg x working days, as before.
+export function capacityHoursBetween(nowMs, dueMs, { avgDailyHours, weekdayHours = null, restDayOfWeek = null, weekdayOf = null }) {
+  if (!(dueMs > nowMs)) return 0;
+  if (!weekdayHours || !weekdayOf) {
+    return Math.max(0, avgDailyHours) * workingDaysBetween(nowMs, dueMs, restDayOfWeek, weekdayOf);
+  }
+  let total = 0;
+  const steps = Math.min(Math.ceil((dueMs - nowMs) / DAY_MS), 730);
+  for (let i = 0; i < steps; i++) {
+    const segStart = nowMs + i * DAY_MS;
+    const segEnd = Math.min(segStart + DAY_MS, dueMs);
+    const wd = weekdayOf(segStart);
+    if (wd === restDayOfWeek) continue;
+    total += ((segEnd - segStart) / DAY_MS) * Math.max(0, weekdayHours[wd] || 0);
+  }
+  return total;
+}
+
 export function statusForRatio(ratio) {
   if (ratio <= PACE_THRESHOLDS.ahead) return "ahead";
   if (ratio <= PACE_THRESHOLDS.onTrack) return "onTrack";
@@ -54,7 +91,9 @@ export function statusForRatio(ratio) {
 //   status, ownHoursPerDay, sharedHoursPerDay, sharedWith, workingDays
 // }. `sharedWith` counts the other open deadlines due first that this
 // one has to share time with.
-export function computeCapacityPace(items, avgDailyHours, { nowMs, restDayOfWeek = null, weekdayOf = null } = {}) {
+// weekdayHours (optional, from computeWeekdayCapacity): judge against
+// what you usually do on the actual days ahead instead of a flat average.
+export function computeCapacityPace(items, avgDailyHours, { nowMs, restDayOfWeek = null, weekdayOf = null, weekdayHours = null } = {}) {
   const out = new Map();
   const sorted = [...items].sort((a, b) => a.dueMs - b.dueMs);
   let cumulative = 0;
@@ -71,11 +110,15 @@ export function computeCapacityPace(items, avgDailyHours, { nowMs, restDayOfWeek
     const ownHoursPerDay = perDay(remaining);
     const sharedHoursPerDay = perDay(cumulative);
 
+    const capacityHours = capacityHoursBetween(nowMs, item.dueMs, { avgDailyHours, weekdayHours, restDayOfWeek, weekdayOf });
+
     let status;
     if (remaining <= 0) status = "done";
     else if (hoursLeft <= 0) status = "overdue";
     else if (!(avgDailyHours > 0)) status = "unknown";
-    else status = statusForRatio(sharedHoursPerDay / avgDailyHours);
+    // Load vs what your pace covers by the due date. With a flat average
+    // this equals (shared per-day pace / average), the original rule.
+    else status = capacityHours > 0 ? statusForRatio(cumulative / capacityHours) : "behind";
 
     out.set(item.id, {
       status,
@@ -83,6 +126,8 @@ export function computeCapacityPace(items, avgDailyHours, { nowMs, restDayOfWeek
       sharedHoursPerDay,
       sharedWith: remaining > 0 ? open - 1 : 0,
       workingDays,
+      loadHours: cumulative,
+      capacityHours,
     });
   }
   return out;
@@ -95,7 +140,7 @@ export function computeCapacityPace(items, avgDailyHours, { nowMs, restDayOfWeek
 // only counted for the part that falls before the week ends, and is
 // skipped when its tag already belongs to a budget (that budget's hours
 // are what you'd spend on it - counting both would double up).
-export function computeWeekCommitment({ budgets = [], deadlines = [], avgDailyHours, nowMs, weekEndMs, restDayOfWeek = null, weekdayOf = null }) {
+export function computeWeekCommitment({ budgets = [], deadlines = [], avgDailyHours, nowMs, weekEndMs, restDayOfWeek = null, weekdayOf = null, weekdayHours = null }) {
   if (!(avgDailyHours > 0) || !(weekEndMs > nowMs)) return null;
   const daysLeft = workingDaysBetween(nowMs, weekEndMs, restDayOfWeek, weekdayOf);
   const budgetTagIds = new Set();
@@ -109,7 +154,7 @@ export function computeWeekCommitment({ budgets = [], deadlines = [], avgDailyHo
     deadlineHours += Math.min(d.remainingHours, Math.max(0, d.ownHoursPerDay || 0) * Math.max(0, daysInWeek));
   }
   const committedHours = budgetHours + deadlineHours;
-  const capacityHours = avgDailyHours * daysLeft;
+  const capacityHours = capacityHoursBetween(nowMs, weekEndMs, { avgDailyHours, weekdayHours, restDayOfWeek, weekdayOf });
   const biggest = [...budgets].sort((a, b) => (b.remainingHours || 0) - (a.remainingHours || 0))[0] || null;
   return {
     committedHours,

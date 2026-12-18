@@ -9,7 +9,7 @@ import { fetchHabitHistory } from "../lib/habitData.js";
 import { activeDaySet, activeHistoryDayKeys, yesterdayKey } from "../lib/breaks.js";
 import { safeEqual } from "../lib/crypto.js";
 import { log } from "../lib/log.js";
-import { computeCapacityPace } from "../lib/capacity.js";
+import { computeCapacityPace, computeWeekdayCapacity } from "../lib/capacity.js";
 
 export const cronRouter = asyncRouter();
 
@@ -154,10 +154,28 @@ async function checkDeadlinePaceChanges(userId, tz, displayName, skipBreaks = tr
   // only fits if nothing else is due first is no longer "on track".
   // Both clocks here are shifted to local time, so the local weekday is
   // the UTC weekday of the shifted value.
+  // Usual hours per weekday over the last 8 weeks of active history, the
+  // same estimate the app's profile makes (computeWeekdayCapacity in
+  // lib/capacity.js), so a deadline due after a quiet weekend is judged
+  // by what weekends really look like. Needs two weeks of history.
+  const weekKeys = activeHistoryDayKeys(activeDaySet(yearSessions, tz), yesterdayKey(new Date(), tz), 56, { skipBreaks });
+  const secondsByDay = new Map();
+  for (const s of yearSessions) {
+    const key = localDateISO(shiftToLocal(new Date(s.started_at), tz));
+    secondsByDay.set(key, (secondsByDay.get(key) || 0) + (new Date(s.ended_at) - new Date(s.started_at)) / 1000);
+  }
+  const weekdayHours =
+    weekKeys.length >= 14
+      ? computeWeekdayCapacity(
+          weekKeys.map((key) => ({ weekday: new Date(`${key}T00:00:00Z`).getUTCDay(), hours: (secondsByDay.get(key) || 0) / 3600 })),
+          avgDailyFocusHours
+        )
+      : null;
+
   const pace = computeCapacityPace(
     computed.map(({ d, remainingHours, dueAtLocal }) => ({ id: d.id, remainingHours, dueMs: dueAtLocal.getTime() })),
     avgDailyFocusHours,
-    { nowMs: nowLocal.getTime(), restDayOfWeek, weekdayOf: (ms) => new Date(ms).getUTCDay() }
+    { nowMs: nowLocal.getTime(), restDayOfWeek, weekdayOf: (ms) => new Date(ms).getUTCDay(), weekdayHours }
   );
 
   let changed = 0;

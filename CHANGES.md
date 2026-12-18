@@ -1,5 +1,37 @@
 # FocusDial upgrade: what changed
 
+## Round 2: the focus profile, smoother motion, alignment
+
+- **Focus profile** (`frontend/src/profile.js`): one picture of how the
+  person works, compiled from data already collected, each finding gated
+  on enough data. Usual hours per weekday, sweet-spot session length
+  (from focus ratings), real peak hours, estimate accuracy per tag,
+  follow-through (planned blocks finished, deadlines met), warning signs
+  (more hours but less focus, late nights, big-day-then-nothing, very long
+  days), forecasts (end of week, next hours milestone), what changed this
+  month, and a weekly note. Tests: `frontend/test/profile.test.js`
+  (`npm test` in frontend/).
+- **The profile drives the app:** deadlines, the week check and the cron
+  pace alerts use usual hours per weekday (`computeWeekdayCapacity` and
+  `capacityHoursBetween` in `capacity.js`, still identical front and back);
+  new sessions default to the sweet spot until you pick a length; Next up
+  ranks deep work into your peak window (new `peakFit` weight) and has a
+  "Why this?" breakdown; new deadlines warn when a tag usually runs over
+  its estimate.
+- **"You" page:** Insights → You. Field notes with evidence and
+  confidence, this week's note, warning signs, what changed this month.
+- **Smoother motion:** toasts slide fully off screen (and can be swiped
+  away) instead of nudging and blinking out; every expand/collapse uses
+  one `Collapse` wrapper so panels with padding no longer snap shut; the
+  running timer stays put when you switch tabs (TimerPanel starts from
+  the session App already has, and holds back note/rating saves until
+  the server's latest values arrive).
+- **Alignment pass:** settings sections no longer start flush against
+  their divider; full-width tag rows with a "…" menu; full-width form
+  fields; consistent pill buttons; inside focus rings; equal reset tiles;
+  sentence-case card titles.
+
+
 ## Fixes
 
 - **Deadlines and tasks were due a day early west of UTC.** Date-only

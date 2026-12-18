@@ -9,6 +9,7 @@ import Dropdown from "./Dropdown.jsx";
 import { DatePicker } from "./DateTimeField.jsx";
 import SwipeableRow from "./SwipeableRow.jsx";
 import OverflowMenu from "./OverflowMenu.jsx";
+import Collapse from "./Collapse.jsx";
 
 // Revealed behind a session row while swiping left - see SwipeableRow
 // and TasksWidget's matching icons. No right-swipe action here: unlike
@@ -284,11 +285,8 @@ export default function SessionLog({ sessionsVersion, tags, tasks, onSessionDele
 
       <AnimatePresence initial={false}>
       {filtersOpen && (
-      <motion.div
+      <Collapse
         className="fd-log-filters"
-        initial={{ opacity: 0, height: 0 }}
-        animate={{ opacity: 1, height: "auto" }}
-        exit={{ opacity: 0, height: 0 }}
       >
         <Dropdown className="fd-select fd-select--sm" value={tagId} onChange={(e) => setTagId(e.target.value)}>
           <option value="">All tags</option>
@@ -316,7 +314,7 @@ export default function SessionLog({ sessionsVersion, tags, tasks, onSessionDele
             Clear filters
           </button>
         )}
-      </motion.div>
+      </Collapse>
       )}
       </AnimatePresence>
 

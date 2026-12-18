@@ -28,13 +28,16 @@
 // immediately out-weighing the heuristic it's meant to complement -
 // worth revisiting once there's real usage data to see whether the
 // learned signal earns more weight than that.
+// peakFit (from the focus profile's peak window) takes a small share
+// from the others; the weights still add up to 1.
 export const PRIORITY_WEIGHTS = {
-  urgency: 0.35,
-  effortFit: 0.15,
-  categoryBalance: 0.2,
-  staleness: 0.2,
+  urgency: 0.33,
+  effortFit: 0.13,
+  categoryBalance: 0.18,
+  staleness: 0.18,
   energyFit: 0.05,
   predictedQuality: 0.05,
+  peakFit: 0.08,
 };
 
 // Urgency (deadline-driven). A task with no due date at all gets this

@@ -30,7 +30,7 @@ export function durationSeconds(session) {
   return (new Date(session.ended_at).getTime() - new Date(session.started_at).getTime()) / 1000;
 }
 
-function localDayKey(date) {
+export function localDayKey(date) {
   // getFullYear/getMonth/getDate (no UTC prefix) read the browser's local
   // timezone, which is exactly what we want for "what day did this happen
   // on, from the user's own perspective."
@@ -84,7 +84,7 @@ function addLocalDays(date, n) {
 }
 
 // Local day key -> seconds, and the start of the first day with a session.
-function buildDayTotals(sessions) {
+export function buildDayTotals(sessions) {
   const dayTotals = new Map();
   let earliest = null;
   for (const s of sessions) {
@@ -103,7 +103,7 @@ function buildDayTotals(sessions) {
 // skipBreaks, runs of BREAK_MIN_DAYS+ empty days are left out, including
 // one leading up to yesterday (someone away right now sees their stats
 // from before they left).
-function activeHistoryDays(dayTotals, earliestDayStart, now, count, skipBreaks = true) {
+export function activeHistoryDays(dayTotals, earliestDayStart, now, count, skipBreaks = true) {
   if (!earliestDayStart) return [];
   const result = [];
   let pending = [];
@@ -600,7 +600,7 @@ function computeDueAt(d) {
 // Computes real progress + a feasibility read for each deadline, comparing
 // the pace it actually requires against your real historical average - // this is the "does the thinking for you" part: it's not just a countdown,
 // it's telling you whether the plan is realistic given how you actually work.
-export function computeDeadlineProgress(deadlines, sessions, avgDailyFocusSeconds, { restDayOfWeek = null, now = new Date() } = {}) {
+export function computeDeadlineProgress(deadlines, sessions, avgDailyFocusSeconds, { restDayOfWeek = null, weekdayHours = null, now = new Date() } = {}) {
   const avgDailyFocusHours = avgDailyFocusSeconds / 3600;
   const nowMs = now.getTime();
   const monthAgoMs = nowMs - 30 * 24 * 60 * 60 * 1000;
@@ -649,7 +649,7 @@ export function computeDeadlineProgress(deadlines, sessions, avgDailyFocusSecond
   const pace = computeCapacityPace(
     open.map((d) => ({ id: d.id, remainingHours: d.remainingHours, dueMs: d.dueAt.getTime() })),
     avgDailyFocusHours,
-    { nowMs, restDayOfWeek, weekdayOf: (ms) => new Date(ms).getDay() }
+    { nowMs, restDayOfWeek, weekdayOf: (ms) => new Date(ms).getDay(), weekdayHours }
   );
 
   return base.map((d) => {

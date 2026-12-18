@@ -262,8 +262,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  padding: 0 6px;
+  gap: 1px;
+  min-width: 0;
+  padding: 0 4px;
   border-radius: 12px;
   background: var(--on-ink);
   color: var(--ink);
@@ -271,7 +272,7 @@
 }
 
 .fd-length__custom input {
-  width: 2.4em;
+  width: 1.9em;
   -moz-appearance: textfield;
   appearance: textfield;
   min-height: 38px;
@@ -1253,4 +1254,337 @@ input:not([type]):focus-visible,
 textarea:focus-visible {
   outline: none;
   box-shadow: inset 0 0 0 2px var(--orange);
+}
+
+/* Toasts can be swiped sideways; vertical page scrolling still works. */
+.fd-toast {
+  touch-action: pan-y;
+}
+
+/* Sweet-spot hint under the length picker. */
+.fd-length__hint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: -4px;
+  font-size: 13.5px;
+  color: var(--on-ink-dim);
+}
+
+.fd-length__hint button {
+  border: 0;
+  background: none;
+  padding: 2px 0;
+  color: var(--on-ink);
+  font: 600 13.5px/1 var(--font-body);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* "Why this?" on Next up: the factors behind the pick. */
+.fd-nextup__why {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  margin-top: 4px;
+  border-radius: 16px;
+  background: var(--walnut-raised);
+}
+
+.fd-nextup__why-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--parchment);
+}
+
+.fd-nextup__why-bar {
+  flex: none;
+  width: 34px;
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--parchment) 12%, transparent);
+  overflow: hidden;
+}
+
+.fd-nextup__why-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--orange);
+}
+
+/* =====================================================================
+   "You" page (Insights → You): the focus profile as field notes
+   ===================================================================== */
+.fd-insights-hero__forecast {
+  margin: 10px 0 0;
+  font-size: 14.5px;
+  color: var(--parchment-dim);
+}
+
+.fd-insights-hero__forecast strong {
+  color: var(--parchment);
+  font-variant-numeric: tabular-nums;
+}
+
+.fd-you {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.fd-you .fd-display {
+  margin-bottom: 0;
+}
+
+.fd-you__empty {
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--parchment-dim);
+}
+
+/* This week's note: the one dark card on the page. */
+.fd-you__letter {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--ink);
+  color: var(--on-ink);
+}
+
+.fd-you__letter-eyebrow {
+  color: var(--orange) !important;
+}
+
+.fd-you__letter ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fd-you__letter li {
+  position: relative;
+  padding-left: 18px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.fd-you__letter li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0.6em;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--on-ink-dim);
+}
+
+.fd-you__suggestion {
+  margin: 4px 0 0;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--ink-2);
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.fd-you__suggestion span {
+  font-weight: 700;
+  color: var(--orange);
+}
+
+/* Warning signs: gentle, not alarming. */
+.fd-you__warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fd-you__warning {
+  background: var(--orange-soft);
+  padding: 16px 18px;
+}
+
+.fd-you__warning h3 {
+  margin: 0 0 4px;
+  font: 700 16px/1.25 var(--font-body);
+  color: var(--orange-ink);
+}
+
+.fd-you__warning p {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: var(--orange-ink);
+}
+
+/* Field notes */
+.fd-you__notes {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fd-you__note {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.fd-you__statement {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-weight: 400;
+  font-size: 28px;
+  line-height: 1.1;
+  letter-spacing: -0.005em;
+  color: var(--parchment);
+}
+
+.fd-you__statement em {
+  font-style: italic;
+  color: var(--orange);
+}
+
+.fd-you__evidence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--parchment-dim);
+}
+
+.fd-you__evidence > span:first-child {
+  flex: 1 1 200px;
+}
+
+.fd-you__conf {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--parchment-dim);
+}
+
+.fd-you__dots {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.fd-you__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--parchment) 18%, transparent);
+}
+
+.fd-you__dot--on {
+  background: var(--parchment);
+}
+
+/* The little week strip inside the weekday note. */
+.fd-you__week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  align-items: end;
+}
+
+.fd-you__week-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.fd-you__week-val {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--parchment-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fd-you__week-track {
+  position: relative;
+  width: 100%;
+  height: 64px;
+  display: flex;
+  align-items: flex-end;
+}
+
+.fd-you__week-bar {
+  display: block;
+  width: 100%;
+  border-radius: 8px;
+  background: var(--chip);
+}
+
+.fd-you__week-bar--top {
+  background: var(--orange);
+}
+
+.fd-you__week-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--parchment-dim);
+}
+
+/* What changed this month */
+.fd-you__changes {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.fd-you__change {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 12px 0;
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--parchment);
+}
+
+.fd-you__change + .fd-you__change {
+  border-top: 1px solid var(--line);
+}
+
+.fd-you__arrow {
+  flex: none;
+  font-size: 11px;
+}
+
+.fd-you__arrow--up {
+  color: var(--green-ink);
+}
+
+.fd-you__arrow--down {
+  color: var(--orange-ink);
+}
+
+/* Keep "4 PM–6 PM" or "30 minutes" on one line inside a statement. */
+.fd-you__statement em {
+  white-space: nowrap;
 }

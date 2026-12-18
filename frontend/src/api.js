@@ -2,7 +2,7 @@
 // and works if ever served from the same origin as the backend). Set
 // VITE_API_URL only when the frontend is hosted separately from the
 // backend (e.g. Vercel + Render).
-import { readSessionPrefs } from "./sessionPrefs.js";
+import { effectivePlannedMinutes } from "./sessionPrefs.js";
 
 const BASE_URL = `${import.meta.env.VITE_API_URL || ""}/api`;
 
@@ -223,7 +223,7 @@ export const startSession = (tag_id, note, task_id, device_name, planned_minutes
       note,
       task_id,
       device_name,
-      planned_minutes: planned_minutes === undefined ? readSessionPrefs().plannedMinutes ?? null : planned_minutes,
+      planned_minutes: planned_minutes === undefined ? effectivePlannedMinutes() : planned_minutes,
     }),
   });
 export const stopSession = (id, note, quality) =>

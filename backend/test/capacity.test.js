@@ -101,3 +101,38 @@ test("a week that fits is not flagged", () => {
   });
   assert.equal(c.overcommitted, false);
 });
+
+import { computeWeekdayCapacity, capacityHoursBetween } from "../src/lib/capacity.js";
+
+test("weekday capacity averages each weekday, pulled toward the overall average", () => {
+  const days = [];
+  for (let w = 0; w < 6; w++) {
+    days.push({ weekday: 1, hours: 6 }); // Mondays heavy
+    days.push({ weekday: 6, hours: 0 }); // Saturdays off
+    for (const wd of [2, 3, 4, 5]) days.push({ weekday: wd, hours: 3 });
+  }
+  const cap = computeWeekdayCapacity(days, 3);
+  assert.ok(cap[1] > 5 && cap[1] < 6, `Monday ${cap[1]}`);
+  assert.ok(cap[6] > 0 && cap[6] < 1, `Saturday ${cap[6]}`);
+  assert.equal(cap[0], 3); // never seen: the overall average
+});
+
+test("capacity over a window uses each day's own hours", () => {
+  const weekdayOf = (ms) => new Date(ms).getUTCDay();
+  const fri = Date.UTC(2026, 11, 18, 0); // Friday midnight
+  const hours = [1, 6, 3, 3, 3, 3, 0]; // Sun..Sat
+  // Fri + Sat + Sun = 3 + 0 + 1
+  assert.equal(capacityHoursBetween(fri, fri + 3 * D, { avgDailyHours: 3, weekdayHours: hours, weekdayOf }), 4);
+  // Flat average falls back to avg x days.
+  assert.equal(capacityHoursBetween(fri, fri + 3 * D, { avgDailyHours: 3, weekdayOf }), 9);
+});
+
+test("a weekend deadline that fits a flat average can be tight by weekday", () => {
+  const weekdayOf = (ms) => new Date(ms).getUTCDay();
+  const fri = Date.UTC(2026, 11, 18, 0);
+  const items = [{ id: 1, remainingHours: 7, dueMs: fri + 3 * D }];
+  const flat = computeCapacityPace(items, 3, { nowMs: fri, weekdayOf });
+  const byDay = computeCapacityPace(items, 3, { nowMs: fri, weekdayOf, weekdayHours: [1, 6, 3, 3, 3, 3, 0] });
+  assert.equal(flat.get(1).status, "onTrack"); // 7 of 9
+  assert.equal(byDay.get(1).status, "behind"); // 7 of 4
+});
