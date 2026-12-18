@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Material You: the phone's wallpaper-based accent, the same palette
+         its themed icons use. A darker tone for light mode... -->
+    <color name="notification_accent">@android:color/system_accent1_600</color>
+</resources>

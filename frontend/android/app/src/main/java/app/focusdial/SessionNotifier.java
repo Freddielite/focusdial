@@ -35,7 +35,11 @@ import java.util.Date;
  * SessionNotificationPlugin (src/native.js).
  */
 final class SessionNotifier {
-    static final String CHANNEL_ID = "focus_session";
+    // v2: normal importance so it ranks above silent notifications. A
+    // channel's importance can't be raised after it's created, hence a new id;
+    // the old low-importance "focus_session" is deleted in ensureChannel.
+    static final String CHANNEL_ID = "focus_session_live";
+    private static final String OLD_CHANNEL_ID = "focus_session";
     static final int RUNNING_ID = 4201;
     static final int RATING_ID = 4202;
 
@@ -102,11 +106,17 @@ final class SessionNotifier {
     static void ensureChannel(Context ctx) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
-        if (nm == null || nm.getNotificationChannel(CHANNEL_ID) != null) return;
-        // Low importance: always visible in the shade and status bar, but
-        // no sound, vibration or heads-up banner. It's a status, not an alert.
-        NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Focus session", NotificationManager.IMPORTANCE_LOW);
+        if (nm == null) return;
+        if (nm.getNotificationChannel(OLD_CHANNEL_ID) != null) nm.deleteNotificationChannel(OLD_CHANNEL_ID);
+        if (nm.getNotificationChannel(CHANNEL_ID) != null) return;
+        // Default importance, so it sits with the normal notifications instead
+        // of sinking into the "Silent" group, but with no sound and no
+        // vibration (and default importance never pops up as a banner).
+        NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Focus session", NotificationManager.IMPORTANCE_DEFAULT);
         ch.setDescription("The timer for a running session, and the rating after you stop");
+        ch.setSound(null, null);
+        ch.enableVibration(false);
+        ch.enableLights(false);
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
     }
@@ -127,8 +137,21 @@ final class SessionNotifier {
 
     // ---------- the running notification ----------
 
-    /** state: null = running normally; otherwise a status line ("Stopping…"). */
+    /**
+     * Shows or updates the timer. While SessionTimerService runs, this same
+     * id is its foreground notification, so updating it here updates that.
+     * state: null = running normally; otherwise a status line ("Stopping…").
+     */
     static void showRunning(Context ctx, Session s, String state, boolean withStop) {
+        if (!canNotify(ctx)) return;
+        try {
+            NotificationManagerCompat.from(ctx).notify(RUNNING_ID, buildRunning(ctx, s, state, withStop));
+        } catch (SecurityException ignored) {
+            // permission revoked in between
+        }
+    }
+
+    static android.app.Notification buildRunning(Context ctx, Session s, String state, boolean withStop) {
         ensureChannel(ctx);
         String title = s.tagName != null && !s.tagName.isEmpty() ? s.tagName : "Focus session";
         String started = "Started " + DateFormat.getTimeFormat(ctx).format(new Date(s.startedAt));
@@ -147,7 +170,7 @@ final class SessionNotifier {
 
         NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_focusdial)
-            .setColor(ContextCompat.getColor(ctx, R.color.colorAccent))
+            .setColor(ContextCompat.getColor(ctx, R.color.notification_accent))
             // Plain title/text too: used on the lock screen and by screen readers.
             .setContentTitle(title)
             .setContentText(line)
@@ -161,14 +184,31 @@ final class SessionNotifier {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            // Foreground-service notifications are normally held back ~10s
+            // on Android 12+; show this one straight away.
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openApp(ctx))
             .setDeleteIntent(action(ctx, SessionActionReceiver.ACTION_DISMISSED, s.id, null, null));
         if (withStop) {
             b.addAction(0, "Stop", action(ctx, SessionActionReceiver.ACTION_STOP, s.id, null, s.apiBase));
         }
-        notify(ctx, RUNNING_ID, b);
+        return b.build();
+    }
+
+    /**
+     * Starts the timer as a foreground service, which Android ranks near the
+     * top of the shade (like navigation or a stopwatch) instead of letting
+     * newer notifications push it down. Only allowed while the app is in
+     * the foreground; if Android refuses, falls back to a plain notification.
+     */
+    static void startTimer(Context ctx, Session s) {
+        try {
+            ContextCompat.startForegroundService(ctx, new Intent(ctx, SessionTimerService.class));
+        } catch (Exception e) {
+            showRunning(ctx, s, null, true);
+        }
     }
 
     private static RemoteViews sessionView(Context ctx, int layout, String title, String line, long base) {
@@ -180,6 +220,11 @@ final class SessionNotifier {
     }
 
     static void cancelRunning(Context ctx) {
+        try {
+            ctx.stopService(new Intent(ctx, SessionTimerService.class));
+        } catch (Exception ignored) {
+            // not running
+        }
         NotificationManagerCompat.from(ctx).cancel(RUNNING_ID);
     }
 
@@ -193,7 +238,7 @@ final class SessionNotifier {
             : "How focused were you?";
         NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_focusdial)
-            .setColor(ContextCompat.getColor(ctx, R.color.colorAccent))
+            .setColor(ContextCompat.getColor(ctx, R.color.notification_accent))
             .setContentTitle(title)
             .setContentText(text)
             .setAutoCancel(true)
@@ -212,7 +257,7 @@ final class SessionNotifier {
         ensureChannel(ctx);
         NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_focusdial)
-            .setColor(ContextCompat.getColor(ctx, R.color.colorAccent))
+            .setColor(ContextCompat.getColor(ctx, R.color.notification_accent))
             .setContentTitle(title)
             .setContentText(text)
             .setAutoCancel(true)

@@ -7,4 +7,9 @@
     <!-- Shown for a moment while the live site loads: matches the app's
          paper background so there's no white flash. -->
     <color name="window_background">#F2EEE6</color>
+    <!-- Notification accent (small icon, Stop/rating buttons). Android 12+
+         uses the phone's Material You colour instead: values-v31 and
+         values-night-v31. Below 12 there's no system palette, so the brand
+         orange stays. -->
+    <color name="notification_accent">#FF5A1F</color>
 </resources>

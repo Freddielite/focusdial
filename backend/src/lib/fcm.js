@@ -84,7 +84,10 @@ export function buildMessage(tokens, payload) {
       notification: {
         channelId: ANDROID_CHANNEL_ID,
         icon: "ic_stat_focusdial",
-        color: "#FF5A1F",
+        // No colour here on purpose: the app's default
+        // (AndroidManifest default_notification_color) is the phone's
+        // Material You accent on Android 12+, which a fixed colour would
+        // override.
         // A newer notification with the same tag replaces the older one,
         // matching what the service worker does for Web Push.
         ...(payload.tag ? { tag: String(payload.tag) } : {}),

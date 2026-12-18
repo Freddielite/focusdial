@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- ...and a lighter one in dark mode, so it stays readable. -->
+    <color name="notification_accent">@android:color/system_accent1_200</color>
+</resources>

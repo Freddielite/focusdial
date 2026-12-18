@@ -4170,6 +4170,19 @@ Native, no FCM involved: `android/.../SessionNotifier.java` (builds it),
   Long on the Java side, and Capacitor's `getDouble` returns null for
   Longs (that's why the first build showed nothing). The plugin now reads
   any Number.
+- **Pinned near the top:** `SessionTimerService` is a do-nothing
+  foreground service (type `specialUse`) that holds the timer as its
+  foreground notification while a session runs; Android ranks FGS
+  notifications above ordinary ones. Started from the plugin's `show()`
+  (app in foreground, as Android requires), stopped by
+  `SessionNotifier.cancelRunning`. Falls back to a plain notification if
+  Android refuses. `FOREGROUND_SERVICE_IMMEDIATE` skips the ~10s FGS
+  delay. Channel `focus_session_live` is default importance but silent
+  (the old low-importance `focus_session` is deleted).
+- **Colour:** `@color/notification_accent` = Material You
+  (`system_accent1_600` light / `_200` dark, `values-v31`,
+  `values-night-v31`), brand orange below Android 12. Also the manifest's
+  default FCM colour; `lib/fcm.js` no longer sends a fixed colour.
 - Known gaps: a session stopped on *another device* keeps its
   notification until this phone's app next opens (refreshRunning clears
   it); after a phone reboot it reappears when the app is opened.

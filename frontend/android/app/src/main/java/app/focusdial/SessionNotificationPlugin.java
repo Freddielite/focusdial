@@ -60,7 +60,9 @@ public class SessionNotificationPlugin extends Plugin {
         SessionNotifier.Session current = SessionNotifier.load(ctx);
         if (!s.sameAs(current) || !SessionNotifier.isRunningShown(ctx)) {
             SessionNotifier.save(ctx, s);
-            SessionNotifier.showRunning(ctx, s, null, true);
+            // The app is open (this is called from the page), which is when
+            // Android allows starting a foreground service.
+            SessionNotifier.startTimer(ctx, s);
         }
         ret.put("shown", true);
         call.resolve(ret);
