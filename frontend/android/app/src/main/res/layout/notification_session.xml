@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Body of the running-session notification (SessionNotifier.showRunning):
+<!-- Expanded running-session notification (SessionNotifier.showRunning):
      tag on top, a big live timer, then "Started 9:42 AM · task". Android
      adds the app header and the Stop button around it
-     (DecoratedCustomViewStyle). Only RemoteViews-safe views here. -->
+     (DecoratedCustomViewStyle). The collapsed view is
+     notification_session_small.xml (one row, so nothing gets cut off).
+     Only RemoteViews-safe views here. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -24,7 +26,10 @@
         android:layout_height="wrap_content"
         android:fontFamily="monospace"
         android:textAppearance="@style/TextAppearance.Compat.Notification.Title"
-        android:textSize="26sp"
+        android:includeFontPadding="false"
+        android:layout_marginTop="2dp"
+        android:layout_marginBottom="2dp"
+        android:textSize="30sp"
         android:textStyle="bold" />
 
     <TextView

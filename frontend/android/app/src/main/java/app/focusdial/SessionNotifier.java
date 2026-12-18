@@ -140,10 +140,10 @@ final class SessionNotifier {
         // Big live timer. Chronometer counts from an elapsedRealtime base, so
         // convert the wall-clock start time into that clock.
         long base = SystemClock.elapsedRealtime() - (System.currentTimeMillis() - s.startedAt);
-        RemoteViews view = new RemoteViews(ctx.getPackageName(), R.layout.notification_session);
-        view.setTextViewText(R.id.session_title, title);
-        view.setChronometer(R.id.session_timer, base, null, true);
-        view.setTextViewText(R.id.session_subtitle, line);
+        // Collapsed: one row (a collapsed custom view has a fixed short height,
+        // and three stacked rows got the last one cut off). Expanded: big timer.
+        RemoteViews small = sessionView(ctx, R.layout.notification_session_small, title, line, base);
+        RemoteViews big = sessionView(ctx, R.layout.notification_session, title, line, base);
 
         NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_focusdial)
@@ -151,8 +151,8 @@ final class SessionNotifier {
             // Plain title/text too: used on the lock screen and by screen readers.
             .setContentTitle(title)
             .setContentText(line)
-            .setCustomContentView(view)
-            .setCustomBigContentView(view)
+            .setCustomContentView(small)
+            .setCustomBigContentView(big)
             .setStyle(new NotificationCompat.DecoratedCustomViewStyle())
             .setWhen(s.startedAt)
             .setShowWhen(false)
@@ -169,6 +169,14 @@ final class SessionNotifier {
             b.addAction(0, "Stop", action(ctx, SessionActionReceiver.ACTION_STOP, s.id, null, s.apiBase));
         }
         notify(ctx, RUNNING_ID, b);
+    }
+
+    private static RemoteViews sessionView(Context ctx, int layout, String title, String line, long base) {
+        RemoteViews v = new RemoteViews(ctx.getPackageName(), layout);
+        v.setTextViewText(R.id.session_title, title);
+        v.setTextViewText(R.id.session_subtitle, line);
+        v.setChronometer(R.id.session_timer, base, null, true);
+        return v;
     }
 
     static void cancelRunning(Context ctx) {

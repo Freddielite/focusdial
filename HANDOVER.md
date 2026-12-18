@@ -4162,6 +4162,14 @@ Native, no FCM involved: `android/.../SessionNotifier.java` (builds it),
 - JS: `push.js` `showRunningSessionNotification` / `clear…` route to
   `native.js` in the app; `TimerPanel` refreshes on the plugin's
   `stopped` event and re-posts when the in-app rating changes.
+- Two layouts: `notification_session_small.xml` (collapsed: one row,
+  tag + "Started…" left, timer right; a collapsed custom view has a fixed
+  short height, and a stacked layout got its last line cut off) and
+  `notification_session.xml` (expanded: big timer, details, Stop).
+- The start time is sent as `ms + 0.5`: a whole-number ms timestamp is a
+  Long on the Java side, and Capacitor's `getDouble` returns null for
+  Longs (that's why the first build showed nothing). The plugin now reads
+  any Number.
 - Known gaps: a session stopped on *another device* keeps its
   notification until this phone's app next opens (refreshRunning clears
   it); after a phone reboot it reappears when the app is opened.
