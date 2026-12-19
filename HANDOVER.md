@@ -4513,4 +4513,15 @@ browser and installed-web-app versions.
   stretchy spacer floated Stop & save further down. The spacer now sits
   above the bottom group, and the notice, stats and button are spaced by
   one `--room-gap` (14px) each (App.css "Bottom group").
+- **Focus room still scrolled on the owner's phone** (screenshot: header
+  under the status bar, dark band below). With the Do Not Disturb chip and
+  the time-up card the room was taller than the screen because the dial had
+  a fixed size. Now, while the timer runs (`fd-room--running`, not editing),
+  the room is exactly the screen with `overflow: hidden`, and the dial is
+  the one flexible part (`flex: 1`, `container-type: size`): it takes the
+  height left and stays square; clock and caption scale with `cqmin` and
+  are sized to stay inside the ring. Shorter screens (<= 760px) get tighter
+  header spacing. The wrap-up screen and the edit panel can still scroll.
+  Measured in Chrome at 412 x 928 (the owner's phone) down to 640: no
+  scrolling, everything on screen, equal gaps, text inside the ring.
 

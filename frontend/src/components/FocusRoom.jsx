@@ -240,7 +240,12 @@ export default function FocusRoom({
     <AnimatePresence>
       {open && (
         <motion.div
-          className={`fd-room ${complete && !wrap ? "fd-room--complete" : ""}`}
+          // fd-room--running: the timer screen, which always fits the
+          // screen exactly and never scrolls (App.css "One screen, no
+          // scrolling"). The wrap-up screen and the edit panel may scroll.
+          className={`fd-room ${complete && !wrap ? "fd-room--complete" : ""} ${wrap ? "fd-room--wrap" : "fd-room--running"} ${
+            editing ? "fd-room--editing" : ""
+          }`}
           role="dialog"
           aria-modal="true"
           aria-label="Focus room"

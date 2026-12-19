@@ -20,8 +20,9 @@
 - Settings → **This phone** to add the widget and tile in one tap; shows
   "Added" once they're there.
 - **Lock after:** immediately (default), 1, 5 or 15 minutes.
-- **Focus room:** the time-up card, the stats and Stop & save now have equal
-  spacing.
+- **Focus room always fits the screen** and can't be scrolled: the dial
+  shrinks to fit instead. The time-up card, the stats and Stop & save have
+  equal spacing.
 - **Fixed: Unlock did nothing** when the lock was set to Immediately; the
   fingerprint prompt now appears as soon as you're back in the app.
 - **Fixed: the lock screen and focus room could be dragged up and down**

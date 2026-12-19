@@ -8121,6 +8121,72 @@ summary:active {
   height: 50px;
 }
 
+/* One screen, no scrolling (Dec 2026, owner's phone): while the timer
+   runs, the room is exactly the screen. Everything keeps its natural size
+   except the dial, which takes whatever height is left and stays square
+   inside it (the clock text scales with the dial's smaller side, cqmin).
+   Before, the dial had a fixed size, so with the Do Not Disturb chip and
+   the time-up card the room was taller than the phone: it could be dragged,
+   the header slid under the status bar and a dark band showed below. */
+.fd-room--running:not(.fd-room--editing) {
+  overflow: hidden;
+}
+.fd-room--running:not(.fd-room--editing) .fd-room__inner {
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+}
+.fd-room--running:not(.fd-room--editing) .fd-room__dial {
+  flex: 1 1 0;
+  min-height: 120px;
+  width: 100%;
+  max-width: 440px;
+  aspect-ratio: auto;
+  margin: clamp(6px, 1.8vh, 24px) auto clamp(4px, 1vh, 12px);
+  container-type: size;
+}
+.fd-room--running:not(.fd-room--editing) .fd-room__dial-svg {
+  /* Square, centred in whatever box the dial gets. */
+  width: 100%;
+  height: 100%;
+}
+/* Sized to stay inside the ring at any dial size: the clock is about
+   3.4x its font size wide ("+27:07"), the caption about 14x; the space
+   inside the ticks is roughly 72% of the dial. */
+.fd-room--running:not(.fd-room--editing) .fd-room__clock {
+  font-size: 21cqmin;
+}
+.fd-room--running:not(.fd-room--editing) .fd-room__caption {
+  font-size: clamp(10px, 4.6cqmin, 18px);
+  white-space: nowrap;
+}
+.fd-room--running:not(.fd-room--editing) .fd-room__dial-center {
+  gap: 2cqmin;
+}
+/* The spare height now goes to the dial, so the gap above the bottom group
+   is the same fixed gap as inside it. */
+.fd-room--running:not(.fd-room--editing) .fd-room__spacer {
+  flex: 0 0 auto;
+  min-height: 0;
+  height: var(--room-gap, 14px);
+}
+/* Shorter phones: a little less air around the header, so the dial
+   doesn't have to shrink as much. */
+@media (max-height: 760px) {
+  .fd-room--running .fd-room__title {
+    margin: 6px 0 6px;
+    font-size: clamp(30px, 5.4vh, 48px);
+  }
+  .fd-room--running .fd-room__meta {
+    padding: 7px 14px;
+  }
+  .fd-room--running .fd-room__inner {
+    padding-top: calc(8px + env(safe-area-inset-top));
+    padding-bottom: calc(10px + env(safe-area-inset-bottom));
+    --room-gap: 10px;
+  }
+}
+
 .fd-room__eyebrow {
   gap: 10px;
   font-size: 15px;
