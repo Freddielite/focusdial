@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { spring } from "../motion.js";
+import { freezeScroll } from "../scrollLock.js";
 import { formatDuration } from "../format.js";
 
 // Fixed width per bar column so labels always have enough room to sit
@@ -70,6 +71,7 @@ export default function TrendChart({ weeklyTotals, monthlyTotals, weekOverWeek, 
   // (week/month) since a selection from one view's bars doesn't map to
   // anything meaningful in the other.
   const [selected, setSelected] = useState(null);
+  useEffect(() => (selected ? freezeScroll() : undefined), [selected]);
   const now = new Date();
   const data = view === "week" ? weeklyTotals : monthlyTotals;
 

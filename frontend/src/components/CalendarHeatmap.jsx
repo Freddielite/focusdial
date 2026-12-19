@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { spring } from "../motion.js";
+import { freezeScroll } from "../scrollLock.js";
 import { formatDuration } from "../format.js";
 import { startOfLocalDay } from "../analytics.js";
 import { QUALITY_LABEL } from "./SessionLog.jsx";
@@ -55,6 +56,7 @@ function keyOf(d) {
 // caps the expanded view at 12 weeks.
 export default function CalendarHeatmap({ daily, streakDays, history }) {
   const [selectedDay, setSelectedDay] = useState(null);
+  useEffect(() => (selectedDay ? freezeScroll() : undefined), [selectedDay]);
   const [weeksShown, setWeeksShown] = useState(4);
   const byKey = new Map(daily.map((d) => [d.dateKey, d]));
   const maxSeconds = Math.max(...daily.map((d) => d.seconds), 1);

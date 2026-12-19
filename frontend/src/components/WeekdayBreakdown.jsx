@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { spring } from "../motion.js";
+import { freezeScroll } from "../scrollLock.js";
 import { formatDuration } from "../format.js";
 
 // Matches the Monday-first order analytics.js already reorders `weekday`
@@ -55,6 +56,7 @@ function tagBreakdownFor(sessions) {
 
 export default function WeekdayBreakdown({ weekday, bestWeekday, history }) {
   const [selected, setSelected] = useState(null); // the clicked weekday entry, or null
+  useEffect(() => (selected ? freezeScroll() : undefined), [selected]);
   const maxSeconds = Math.max(...weekday.map((d) => d.seconds), 1);
 
   const detailSessions = selected ? sessionsForWeekday(history, selected.day) : [];

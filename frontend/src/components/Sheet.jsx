@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { motion, useDragControls, useMotionValue, useTransform, animate } from "framer-motion";
 import { spring, haptic, prefersReducedMotion } from "../motion.js";
+import { freezeScroll } from "../scrollLock.js";
 
 // Shared bottom sheet. Rises from the bottom edge on a bouncy spring,
 // follows the finger when dragged down (from the handle or anywhere on
@@ -24,6 +25,8 @@ export default function Sheet({ onClose, className = "", children, labelledBy, d
   const backdropOpacity = useTransform(y, [0, 320], [1, 0.2]);
   const reduce = prefersReducedMotion();
   const panelRef = useRef(null);
+  // Nothing behind an open sheet scrolls (shared counter, scrollLock.js).
+  useEffect(() => freezeScroll(), []);
   // A sheet whose content overflows scrolls normally and can only be
   // dragged by its handle; a short sheet can be dragged from anywhere.
   const [scrollable, setScrollable] = useState(false);

@@ -8720,6 +8720,9 @@ summary:active {
 
 .fd-modal-panel--sheet {
   position: relative;
+  /* A sheet that reaches the end of its own scroll never hands the rest
+     to the page behind it. */
+  overscroll-behavior: contain;
 }
 
 .fd-confirm-body {
