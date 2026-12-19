@@ -1,5 +1,33 @@
 # FocusDial upgrade: what changed
 
+## Round 6: Live Update, first run, polish (needs a new APK for the native parts)
+
+- **Android 16 Live Update (native, untested on a device).** The running
+  session is posted as a standard ongoing notification with
+  `Notification.ProgressStyle` (progress bar to the planned length, a dimmer
+  break segment, a finish marker) and asks to be promoted
+  (`POST_PROMOTED_NOTIFICATIONS`, lock screen + status-bar chip).
+  `SessionTimerService` re-posts it once a minute so the bar moves. Built in
+  `SessionNotifier.buildLiveUpdate`; ProgressStyle is called by reflection
+  and any failure falls back to the old custom-layout notification (which
+  is still what Android 15 and older get). Planned minutes now travel from
+  the web app (`planned_minutes`) into the saved native session.
+- **First-run setup (Android app, brand-new install):** three short screens
+  (notifications, widget + tile, what Do Not Disturb will do).
+- **Do Not Disturb is offered right before the first session**, once, and
+  only if access isn't already granted.
+- **"What's new" sheet** after an update (`src/whatsNew.js`: bump `id` and
+  edit the items each release).
+- **Fixed:** the ⋯ menu was clipped by the row; the page behind sheets
+  scrolled; taps on the bottom bar were swallowed (pull-to-refresh, gesture
+  zone); the budget ring's number overflowed; the custom length field had a
+  square focus box; the bar covered the field while typing; a stuck scroll
+  lock now heals itself.
+- **Not done yet:** distraction blocking, extra notification buttons + native
+  end-of-session alert, three more widgets, Play in-app updates, Assistant
+  voice start.
+
+
 ## Round 5: feels like an app (needs a new APK)
 
 - **Opens instantly, works offline.** The app shows what's saved on the

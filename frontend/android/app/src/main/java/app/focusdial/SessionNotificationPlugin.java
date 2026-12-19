@@ -58,6 +58,8 @@ public class SessionNotificationPlugin extends Plugin {
         s.tagName = emptyToNull(call.getString("tagName"));
         s.taskTitle = emptyToNull(call.getString("taskTitle"));
         s.quality = emptyToNull(call.getString("quality"));
+        Object rawPlan = call.getData().opt("plannedMinutes");
+        s.plannedMinutes = rawPlan instanceof Number ? Math.max(0, Math.min(600, ((Number) rawPlan).intValue())) : 0;
         s.apiBase = apiBase;
 
         SessionNotifier.Session current = SessionNotifier.load(ctx);

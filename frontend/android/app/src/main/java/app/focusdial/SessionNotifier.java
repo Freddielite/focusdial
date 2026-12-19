@@ -1,11 +1,14 @@
 package app.focusdial;
 
+import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.SystemClock;
 import android.service.notification.StatusBarNotification;
@@ -16,7 +19,9 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 
 /**
  * The "session running" notification in the Android app, plus the
@@ -55,10 +60,13 @@ final class SessionNotifier {
         String taskTitle;
         String quality;
         String apiBase;
+        /** Planned length in minutes; 0 for an open-ended session. */
+        int plannedMinutes;
 
         boolean sameAs(Session o) {
             return o != null && eq(id, o.id) && startedAt == o.startedAt && eq(tagName, o.tagName)
-                && eq(taskTitle, o.taskTitle) && eq(quality, o.quality) && eq(apiBase, o.apiBase);
+                && eq(taskTitle, o.taskTitle) && eq(quality, o.quality) && eq(apiBase, o.apiBase)
+                && plannedMinutes == o.plannedMinutes;
         }
 
         private static boolean eq(String a, String b) {
@@ -76,6 +84,7 @@ final class SessionNotifier {
             .putString("taskTitle", s.taskTitle)
             .putString("quality", s.quality)
             .putString("apiBase", s.apiBase)
+            .putInt("plannedMinutes", s.plannedMinutes)
             .apply();
         redrawOutsideViews(ctx);
     }
@@ -91,6 +100,7 @@ final class SessionNotifier {
         s.taskTitle = p.getString("taskTitle", null);
         s.quality = p.getString("quality", null);
         s.apiBase = p.getString("apiBase", null);
+        s.plannedMinutes = p.getInt("plannedMinutes", 0);
         return s;
     }
 
@@ -161,6 +171,12 @@ final class SessionNotifier {
 
     static android.app.Notification buildRunning(Context ctx, Session s, String state, boolean withStop) {
         ensureChannel(ctx);
+        // Android 16+: a Live Update (progress bar, lock screen, status-bar
+        // chip). Anything unexpected there falls back to the notification below.
+        if (Build.VERSION.SDK_INT >= 36) {
+            android.app.Notification live = buildLiveUpdate(ctx, s, state, withStop);
+            if (live != null) return live;
+        }
         String title = s.tagName != null && !s.tagName.isEmpty() ? s.tagName : "Focus session";
         String started = "Started " + DateFormat.getTimeFormat(ctx).format(new Date(s.startedAt));
         StringBuilder sub = new StringBuilder(started);
@@ -203,6 +219,117 @@ final class SessionNotifier {
             b.addAction(0, "Stop", action(ctx, SessionActionReceiver.ACTION_STOP, s.id, null, s.apiBase));
         }
         return b.build();
+    }
+
+    // ---------- Android 16 Live Update ----------
+
+    /**
+     * The same session as an Android 16 "Live Update": a standard (no custom
+     * layout) ongoing notification with Notification.ProgressStyle, which the
+     * system can promote to the lock screen and a status-bar chip. The bar
+     * fills toward the planned length, followed by a dimmer segment for the
+     * break. The timer is still a Chronometer, so it ticks with the app
+     * closed; the bar itself is refreshed once a minute by SessionTimerService.
+     *
+     * ProgressStyle is looked up by reflection and the whole method is wrapped:
+     * if this device's API differs in any detail, it returns null and the
+     * caller shows the regular notification instead of failing.
+     */
+    private static android.app.Notification buildLiveUpdate(Context ctx, Session s, String state, boolean withStop) {
+        try {
+            String title = s.tagName != null && !s.tagName.isEmpty() ? s.tagName : "Focus session";
+            long elapsedSec = Math.max(0, (System.currentTimeMillis() - s.startedAt) / 1000);
+            StringBuilder text = new StringBuilder();
+            if (state != null) {
+                text.append(state);
+            } else {
+                if (s.plannedMinutes > 0) {
+                    long leftMin = Math.max(0, (s.plannedMinutes * 60L - elapsedSec + 59) / 60);
+                    text.append(leftMin > 0 ? leftMin + "m left" : "Time's up");
+                } else {
+                    text.append("Started ").append(DateFormat.getTimeFormat(ctx).format(new Date(s.startedAt)));
+                }
+                if (s.taskTitle != null && !s.taskTitle.isEmpty()) text.append(" · ").append(s.taskTitle);
+                if (s.quality != null) text.append(" · ").append(qualityLabel(s.quality));
+            }
+            int accent = ContextCompat.getColor(ctx, R.color.notification_accent);
+
+            Notification.Builder b = new Notification.Builder(ctx, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_focusdial)
+                .setColor(accent)
+                .setContentTitle(title)
+                .setContentText(text.toString())
+                .setWhen(s.startedAt)
+                .setShowWhen(true)
+                .setUsesChronometer(true)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setCategory(Notification.CATEGORY_PROGRESS)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+                .setContentIntent(openApp(ctx))
+                .setDeleteIntent(action(ctx, SessionActionReceiver.ACTION_DISMISSED, s.id, null, null));
+            if (withStop) {
+                PendingIntent stop = action(ctx, SessionActionReceiver.ACTION_STOP, s.id, null, s.apiBase);
+                b.addAction(new Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_stat_focusdial), "Stop", stop).build());
+            }
+            if (s.plannedMinutes > 0) {
+                Notification.Style style = progressStyle(accent, s.plannedMinutes, elapsedSec);
+                if (style != null) b.setStyle(style);
+            }
+            // Ask Android to promote it (needs POST_PROMOTED_NOTIFICATIONS, in
+            // the manifest). The extra is the documented key; the setter is
+            // tried too in case this build exposes it.
+            b.getExtras().putBoolean("android.requestPromotedOngoing", true);
+            try {
+                Notification.Builder.class.getMethod("setRequestPromotedOngoing", boolean.class).invoke(b, true);
+            } catch (Throwable ignored) {
+                // the extra above is enough
+            }
+            return b.build();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Session segment + break segment, with progress = time elapsed (seconds). */
+    private static Notification.Style progressStyle(int accent, int plannedMinutes, long elapsedSec) {
+        try {
+            int plannedSec = plannedMinutes * 60;
+            int breakSec = (plannedMinutes >= 50 ? 10 : 5) * 60;
+            Class<?> styleC = Class.forName("android.app.Notification$ProgressStyle");
+            Class<?> segC = Class.forName("android.app.Notification$ProgressStyle$Segment");
+            Object style = styleC.getConstructor().newInstance();
+
+            Object session = segC.getConstructor(int.class).newInstance(plannedSec);
+            segC.getMethod("setColor", int.class).invoke(session, accent);
+            Object rest = segC.getConstructor(int.class).newInstance(breakSec);
+            int dim = Color.argb(110, Color.red(accent), Color.green(accent), Color.blue(accent));
+            segC.getMethod("setColor", int.class).invoke(rest, dim);
+            List<Object> segments = new ArrayList<>();
+            segments.add(session);
+            segments.add(rest);
+            styleC.getMethod("setProgressSegments", List.class).invoke(style, segments);
+
+            // The bar fills to the end of the session; the break stays as
+            // the dimmer stretch ahead.
+            int progress = (int) Math.min(elapsedSec, plannedSec);
+            styleC.getMethod("setProgress", int.class).invoke(style, progress);
+
+            try {
+                Class<?> pointC = Class.forName("android.app.Notification$ProgressStyle$Point");
+                Object end = pointC.getConstructor(int.class).newInstance(plannedSec);
+                pointC.getMethod("setColor", int.class).invoke(end, accent);
+                List<Object> points = new ArrayList<>();
+                points.add(end);
+                styleC.getMethod("setProgressPoints", List.class).invoke(style, points);
+            } catch (Throwable ignored) {
+                // the finish marker is optional
+            }
+            return (Notification.Style) style;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     /**

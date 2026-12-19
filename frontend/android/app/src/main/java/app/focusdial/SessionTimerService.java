@@ -5,7 +5,9 @@ import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 
 import androidx.core.app.ServiceCompat;
 
@@ -22,6 +24,22 @@ import androidx.core.app.ServiceCompat;
  * from the open app, as Android requires.
  */
 public class SessionTimerService extends Service {
+    // Android 16 Live Update: the progress bar can't move by itself, so
+    // re-post the notification once a minute while the service holds it.
+    private static final long TICK_MS = 60_000L;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            SessionNotifier.Session s = SessionNotifier.load(SessionTimerService.this);
+            if (s == null) return;
+            if (Build.VERSION.SDK_INT >= 36 && s.plannedMinutes > 0) {
+                SessionNotifier.showRunning(SessionTimerService.this, s, null, true);
+            }
+            handler.postDelayed(this, TICK_MS);
+        }
+    };
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         SessionNotifier.Session s = SessionNotifier.load(this);
@@ -39,6 +57,8 @@ public class SessionTimerService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        handler.removeCallbacks(tick);
+        if (Build.VERSION.SDK_INT >= 36 && s.plannedMinutes > 0) handler.postDelayed(tick, TICK_MS);
         // If Android ever kills it, bring it back from the saved session (a
         // null intent then; the session comes from SharedPreferences anyway).
         return START_STICKY;
@@ -46,6 +66,7 @@ public class SessionTimerService extends Service {
 
     @Override
     public void onDestroy() {
+        handler.removeCallbacks(tick);
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
         super.onDestroy();
     }

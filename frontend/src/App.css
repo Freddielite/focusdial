@@ -10272,3 +10272,82 @@ body::after {
   background: transparent;
   opacity: 0.8;
 }
+
+/* ---------- Welcome sheets (first run, what's new) ---------- */
+.fd-welcome {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 6px;
+}
+
+.fd-welcome__title {
+  margin: 0;
+  font: 400 30px/1.1 var(--font-display);
+}
+
+.fd-welcome__body {
+  margin: 0;
+  color: var(--on-ink-dim);
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.fd-welcome__list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fd-welcome__list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fd-welcome__list span {
+  color: var(--on-ink-dim);
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.fd-welcome__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.fd-welcome__note {
+  margin: 0;
+  color: var(--on-ink-dim);
+  font-size: 14px;
+}
+
+.fd-welcome__nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.fd-welcome__dots {
+  display: flex;
+  gap: 6px;
+}
+
+.fd-welcome__dots span {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--ink-line);
+  transition: width 160ms ease-out, background 160ms ease-out;
+}
+
+.fd-welcome__dots span.is-on {
+  width: 22px;
+  background: var(--orange);
+}

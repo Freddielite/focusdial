@@ -19,6 +19,11 @@ import DeadlinesView from "./components/DeadlinesView.jsx";
 import PlanView from "./components/PlanView.jsx";
 import SettingsView from "./components/SettingsView.jsx";
 import NamePromptModal from "./components/NamePromptModal.jsx";
+import { WhatsNewSheet, FirstRunSheet } from "./components/WelcomeSheets.jsx";
+import { WHATS_NEW, whatsNewSeen, markWhatsNewSeen } from "./whatsNew.js";
+
+const WHATS_NEW_ID = WHATS_NEW.id;
+import { isNativeApp } from "./native.js";
 import DailyPlanModal from "./components/DailyPlanModal.jsx";
 import { maybePushEvent, initNativePush } from "./push.js";
 import { formatDuration, firstName } from "./format.js";
@@ -226,6 +231,10 @@ export default function App({ user, onLogout, onUserUpdated }) {
   // not "never ask again." See NamePromptModal for why that's the
   // deliberate choice rather than a stored dismissal flag.
   const [namePromptDismissed, setNamePromptDismissed] = useState(false);
+  // "firstrun" (new to the Android app) or "whatsnew" (updated), decided once
+  // the app has loaded and nothing else is asking for attention.
+  const [welcome, setWelcome] = useState(null);
+  const welcomeDecided = useRef(false);
   // Home-screen shortcuts (see manifest.webmanifest's `shortcuts`) deep
   // link via ?tab=... - read once at mount rather than defaulting to
   // "today" and switching in an effect, so there's no visible flash of
@@ -1140,6 +1149,25 @@ export default function App({ user, onLogout, onUserUpdated }) {
   const EVENING_HOUR = 17;
   const { morningSeenToday, eveningSeenToday, markMorningSeen, markEveningSeen } = useDailyRitualSeen();
   const [dailyRitualMode, setDailyRitualMode] = useState(null);
+
+  // Welcome sheets: once, after an update ("What's new") or on a brand-new
+  // Android install (first-run setup). Waits until the app is loaded and
+  // nothing else (name prompt, daily plan) is asking for attention.
+  useEffect(() => {
+    if (welcomeDecided.current) return;
+    if (showSplash || !loaded || dailyRitualMode || locked) return;
+    if (!user?.displayName && !namePromptDismissed) return;
+    welcomeDecided.current = true;
+    const seen = whatsNewSeen();
+    if (seen === WHATS_NEW_ID) return;
+    const brandNew = history.length === 0;
+    markWhatsNewSeen();
+    if (brandNew) {
+      if (isNativeApp()) setWelcome("firstrun");
+      return; // a new web visitor has nothing to catch up on
+    }
+    setWelcome("whatsnew");
+  }, [showSplash, loaded, dailyRitualMode, locked, user, namePromptDismissed, history]);
   useEffect(() => {
     if (!loaded || dailyRitualMode) return;
     const hour = new Date(nowTick).getHours();
@@ -1858,6 +1886,11 @@ export default function App({ user, onLogout, onUserUpdated }) {
           />
         </motion.div>
       )}
+
+      <AnimatePresence>
+        {welcome === "firstrun" && <FirstRunSheet onClose={() => setWelcome(null)} />}
+        {welcome === "whatsnew" && <WhatsNewSheet onClose={() => setWelcome(null)} />}
+      </AnimatePresence>
 
       <AnimatePresence>
         {!showSplash && loaded && !user?.displayName && !namePromptDismissed && (

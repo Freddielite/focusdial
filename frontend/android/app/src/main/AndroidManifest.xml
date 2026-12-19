@@ -131,6 +131,9 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Android 13+ asks before an app may show notifications. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Android 16: lets the running-session notification be promoted to a
+         Live Update (lock screen + status-bar chip). Granted automatically. -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- The running-session timer (SessionTimerService). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- "Do Not Disturb while focusing" (FocusDnd). The person still has to

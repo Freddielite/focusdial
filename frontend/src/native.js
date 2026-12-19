@@ -293,6 +293,9 @@ export async function showNativeSessionNotification(session, apiBase) {
       tagName: session.tag_name || "",
       taskTitle: session.task_title || "",
       quality: session.quality || "",
+      // Minutes the session was planned for (0 = open-ended). Drives the
+      // progress bar of the Android 16 Live Update.
+      plannedMinutes: Number(session.planned_minutes) || 0,
       apiBase,
     });
   } catch (err) {
@@ -358,6 +361,30 @@ export async function setFocusModeEnabled(enabled) {
     // fall through to a fresh status read
   }
   return getFocusModeStatus();
+}
+
+// Do Not Disturb access is asked for right before the first session (the
+// moment it makes sense), not on install: offered once, and never when the
+// access is already granted.
+const FOCUS_OFFERED_KEY = "focusdial-focusmode-offered";
+
+export async function shouldOfferFocusMode() {
+  if (focusModeSupport() !== "native") return false;
+  try {
+    if (localStorage.getItem(FOCUS_OFFERED_KEY)) return false;
+  } catch {
+    return false;
+  }
+  const s = await getFocusModeStatus();
+  return !s.granted;
+}
+
+export function markFocusModeOffered() {
+  try {
+    localStorage.setItem(FOCUS_OFFERED_KEY, "1");
+  } catch {
+    // ignore
+  }
 }
 
 export async function openFocusModeSettings() {

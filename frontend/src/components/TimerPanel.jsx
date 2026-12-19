@@ -14,7 +14,8 @@ import FocusRoom from "./FocusRoom.jsx";
 import RollingClock from "./RollingClock.jsx";
 import { LENGTH_PRESETS, readSessionPrefs, writeSessionPrefs, suggestedBreakMinutes, readBreak, writeBreak, effectivePlannedMinutes } from "../sessionPrefs.js";
 import { playChime, primeAudio, startSoundscape, stopSoundscape, SOUNDSCAPES, createWakeLock } from "../focusAudio.js";
-import { focusModeSupport, getFocusModeStatus } from "../native.js";
+import { focusModeSupport, getFocusModeStatus, shouldOfferFocusMode, markFocusModeOffered, setFocusModeEnabled, openFocusModeSettings } from "../native.js";
+import { useConfirm } from "./ConfirmDialog.jsx";
 import Collapse from "./Collapse.jsx";
 
 function PlayGlyph() {
@@ -107,6 +108,7 @@ export default function TimerPanel({
     if (!prefs.lengthPicked && learnedMinutes) setPlannedMinutes(learnedMinutes);
   }, [learnedMinutes, prefs.lengthPicked]);
   const [customOpen, setCustomOpen] = useState(false);
+  const confirm = useConfirm();
   const [timeUp, setTimeUp] = useState(false);
   // Session ids that have already chimed, so a re-render, a refresh of
   // the running row or a reload doesn't chime twice.
@@ -479,6 +481,23 @@ export default function TimerPanel({
   // minutesOverride: a length chosen from outside the panel (the "Focus
   // 25m" launcher shortcut), used for this session only.
   async function handleStart(tagIdOverride, minutesOverride) {
+    // First session on this phone: offer to silence notifications while
+    // focusing. Asked once, here, because this is when it makes sense.
+    if (await shouldOfferFocusMode()) {
+      markFocusModeOffered();
+      const yes = await confirm({
+        title: "Silence your phone while you focus?",
+        body: "FocusDial can switch on Do Not Disturb for the length of each session and restore it when you stop. Android will ask you to allow it. You can change this any time in Settings → Focus sessions.",
+        confirmLabel: "Set it up",
+        cancelLabel: "Not now",
+        danger: false,
+      });
+      if (yes) {
+        await setFocusModeEnabled(true);
+        // Open Android's access page just after the session has started.
+        setTimeout(() => openFocusModeSettings(), 1200);
+      }
+    }
     const minutesToUse = minutesOverride || plannedMinutes;
     setBusy(true);
     setError(null);
