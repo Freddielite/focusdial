@@ -15,6 +15,27 @@ function apply() {
   document.body.style.overflow = value;
 }
 
+// Anything that legitimately freezes the page. If the counter says "frozen"
+// but none of these is on screen, a layer went away without letting go
+// (an animation that never finished, a remount): thaw instead of leaving
+// the app unable to scroll.
+const LAYERS = ".fd-room, .fd-lock, .fd-sheet-overlay, .fd-modal-overlay, .fd-datefield__backdrop";
+
+export function thawIfOrphaned() {
+  if (typeof document === "undefined" || typeof document.querySelector !== "function") return;
+  if (holders > 0 && !document.querySelector(LAYERS)) holders = 0;
+  apply();
+}
+
+// Checked at the start of every touch and whenever the app comes back to
+// the front, so a stuck lock fixes itself on the next finger-down.
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("touchstart", thawIfOrphaned, { capture: true, passive: true });
+  window.addEventListener("pageshow", thawIfOrphaned);
+  window.addEventListener("focus", thawIfOrphaned);
+  document.addEventListener?.("visibilitychange", thawIfOrphaned);
+}
+
 // Returns a release function; calling it more than once is harmless.
 export function freezeScroll() {
   holders += 1;

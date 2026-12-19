@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { motion, useDragControls, useMotionValue, useTransform, animate } from "framer-motion";
+import { motion, useDragControls, useMotionValue, useTransform, animate, useIsPresent } from "framer-motion";
 import { spring, haptic, prefersReducedMotion } from "../motion.js";
 import { freezeScroll } from "../scrollLock.js";
 
@@ -26,7 +26,11 @@ export default function Sheet({ onClose, className = "", children, labelledBy, d
   const reduce = prefersReducedMotion();
   const panelRef = useRef(null);
   // Nothing behind an open sheet scrolls (shared counter, scrollLock.js).
-  useEffect(() => freezeScroll(), []);
+  // Held only while the sheet is actually open: the moment it starts closing
+  // the page is free again, even if its exit animation is slow or never
+  // finishes.
+  const isPresent = useIsPresent();
+  useEffect(() => (isPresent ? freezeScroll() : undefined), [isPresent]);
   // A sheet whose content overflows scrolls normally and can only be
   // dragged by its handle; a short sheet can be dragged from anywhere.
   const [scrollable, setScrollable] = useState(false);

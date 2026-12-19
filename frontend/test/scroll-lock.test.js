@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 globalThis.document = { documentElement: { style: { overflow: "" } }, body: { style: { overflow: "" } } };
-const { freezeScroll } = await import("../src/scrollLock.js");
+const { freezeScroll, thawIfOrphaned } = await import("../src/scrollLock.js");
 const frozen = () => document.body.style.overflow === "hidden" && document.documentElement.style.overflow === "hidden";
 
 test("opening locked with a session running, then unlocking and closing the room", () => {
@@ -26,4 +26,22 @@ test("any order, and releasing twice, is harmless", () => {
   assert.equal(frozen(), false);
   b();
   assert.equal(frozen(), false);
+});
+
+test("a lock whose layer is gone (never released) thaws itself; a live layer keeps it", () => {
+  let layerOnScreen = true;
+  document.querySelector = () => (layerOnScreen ? {} : null);
+  const stuck = freezeScroll();
+  thawIfOrphaned();
+  assert.equal(frozen(), true, "layer still on screen: stays frozen");
+  layerOnScreen = false;
+  thawIfOrphaned();
+  assert.equal(frozen(), false, "no layer left: the page scrolls again");
+  stuck(); // the late release must not freeze or unbalance anything
+  assert.equal(frozen(), false);
+  const next = freezeScroll();
+  assert.equal(frozen(), true);
+  next();
+  assert.equal(frozen(), false);
+  delete document.querySelector;
 });

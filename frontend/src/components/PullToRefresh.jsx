@@ -7,7 +7,7 @@ const DEAD_ZONE = 10; // px of downward drag before a touch counts as a pull rat
 // Touches that start here are never a pull: the tab bar (a finger that
 // drifts a few px down while tapping it used to be swallowed as a pull and
 // cancelled the tap), full-screen layers, sheets and menus.
-const NO_PULL = ".fd-tabnav, .fd-room, .fd-lock, .fd-modal-overlay, [role=\"dialog\"], [role=\"menu\"], [role=\"listbox\"]";
+const NO_PULL = ".fd-tabnav, .fd-room, .fd-lock, .fd-modal-overlay, .fd-datefield__backdrop, [role=\"dialog\"], [role=\"menu\"], [role=\"listbox\"]";
 const MAX_PULL = 64; // px past which further dragging stops adding visual pull (diminishing resistance)
 
 // body already has overscroll-behavior-y: contain (see App.css), so the
