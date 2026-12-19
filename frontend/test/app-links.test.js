@@ -38,3 +38,21 @@ test("an action posted before its screen is showing waits for it", () => {
   assert.equal(seen, "log");
   assert.deepEqual(actions.takeAppAction("log"), { type: "log" });
 });
+
+test("app lock timing", async () => {
+  const { lockOnLeave, lockOnReturn } = await import("../src/native.js");
+  // Immediately: locks as you leave, and on return.
+  assert.equal(lockOnLeave({ afterSeconds: 0, quickTrip: false }), true);
+  assert.equal(lockOnReturn({ awayMs: 500, afterSeconds: 0, quickTrip: false, authSettling: false }), true);
+  // After 5 minutes: not on leaving, not after 2 minutes, yes after 6.
+  assert.equal(lockOnLeave({ afterSeconds: 300, quickTrip: false }), false);
+  assert.equal(lockOnReturn({ awayMs: 120000, afterSeconds: 300, quickTrip: false, authSettling: false }), false);
+  assert.equal(lockOnReturn({ awayMs: 360000, afterSeconds: 300, quickTrip: false, authSettling: false }), true);
+  // The fingerprint prompt itself never re-locks the app.
+  assert.equal(lockOnReturn({ awayMs: 3000, afterSeconds: 0, quickTrip: false, authSettling: true }), false);
+  // A quick trip to the app's own system screens doesn't lock...
+  assert.equal(lockOnLeave({ afterSeconds: 0, quickTrip: true }), false);
+  assert.equal(lockOnReturn({ awayMs: 30000, afterSeconds: 0, quickTrip: true, authSettling: false }), false);
+  // ...but staying away from there for long still does.
+  assert.equal(lockOnReturn({ awayMs: 600000, afterSeconds: 0, quickTrip: true, authSettling: false }), true);
+});

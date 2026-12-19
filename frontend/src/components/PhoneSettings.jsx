@@ -6,7 +6,11 @@ import {
   getHomeWidgetStatus,
   pinHomeWidget,
   addQuickSettingsTile,
+  LOCK_AFTER_OPTIONS,
+  appLockAfterSeconds,
+  setAppLockAfterSeconds,
 } from "../native.js";
+import Dropdown from "./Dropdown.jsx";
 
 // Settings → This phone (Android app only): the fingerprint lock, and
 // one-tap buttons for Android's own "add widget" / "add tile" dialogs.
@@ -16,6 +20,7 @@ export default function PhoneSettings({ Row, Toggle }) {
   const [lock, setLock] = useState(null);
   const [widget, setWidget] = useState(null);
   const [note, setNote] = useState("");
+  const [lockAfter, setLockAfter] = useState(appLockAfterSeconds);
 
   const refresh = useCallback(() => {
     getAppLockStatus().then(setLock);
@@ -55,8 +60,8 @@ export default function PhoneSettings({ Row, Toggle }) {
     setNote("");
     try {
       const r = await addQuickSettingsTile();
-      if (r === 1) setNote("The Focus tile is already in your Quick Settings.");
-      else if (r === 2) setNote("Added. Swipe down twice to find the Focus tile.");
+      if (r === 2) setNote("Added. Swipe down twice to find the Focus tile.");
+      refresh();
     } catch {
       setNote("Swipe down twice, tap the pencil, and drag the Focus tile in.");
     }
@@ -81,26 +86,39 @@ export default function PhoneSettings({ Row, Toggle }) {
             : "Today's total, what's next, and Start / Stop without opening the app."
         }
       >
-        {widget.widgets === 0 && (
+        {widget.widgets > 0 ? (
+          <span className="fd-set-row__status">Added</span>
+        ) : (
           <button type="button" className="fd-link-btn" onClick={widget.canPinWidget ? addWidget : () => setNote("Long-press your home screen, tap Widgets, and find FocusDial.")}>
             Add
           </button>
         )}
       </Row>
-      <Row title="Quick Settings tile" desc="A Focus tile in the pull-down shade: tap to start, tap again to stop.">
-        <button
-          type="button"
-          className="fd-link-btn"
-          onClick={widget.canAddTile ? addTile : () => setNote("Swipe down twice, tap the pencil, and drag the Focus tile in.")}
-        >
-          Add
-        </button>
+      <Row
+        title="Quick Settings tile"
+        desc={
+          widget.tileAdded
+            ? "In your Quick Settings: swipe down and tap Focus to start, tap again to stop."
+            : "A Focus tile in the pull-down shade: tap to start, tap again to stop."
+        }
+      >
+        {widget.tileAdded ? (
+          <span className="fd-set-row__status">Added</span>
+        ) : (
+          <button
+            type="button"
+            className="fd-link-btn"
+            onClick={widget.canAddTile ? addTile : () => setNote("Swipe down twice, tap the pencil, and drag the Focus tile in.")}
+          >
+            Add
+          </button>
+        )}
       </Row>
       <Row
         title="Lock with fingerprint"
         desc={
           lock.available
-            ? "Asks for your fingerprint, face or PIN when FocusDial opens, and after a minute away."
+            ? "Asks for your fingerprint, face or PIN when FocusDial opens or you come back to it."
             : lock.reason === "none-enrolled"
               ? "Set up a fingerprint, face or screen lock in your phone's settings first."
               : "This phone has no fingerprint, face or screen lock to use."
@@ -108,6 +126,32 @@ export default function PhoneSettings({ Row, Toggle }) {
       >
         <Toggle checked={lock.enabled} onChange={changeLock} label="Lock with fingerprint" disabled={!lock.available && !lock.enabled} />
       </Row>
+      {lock.enabled && (
+        <Row
+          title="Lock after"
+          desc={
+            lockAfter === 0
+              ? "Locks the moment you leave FocusDial."
+              : "Locks if you've been out of FocusDial for longer than this."
+          }
+        >
+          <Dropdown
+            className="fd-select fd-select--inline"
+            value={String(lockAfter)}
+            onChange={(e) => {
+              const seconds = Number(e.target.value);
+              setAppLockAfterSeconds(seconds);
+              setLockAfter(seconds);
+            }}
+          >
+            {LOCK_AFTER_OPTIONS.map((o) => (
+              <option key={o.seconds} value={String(o.seconds)}>
+                {o.label}
+              </option>
+            ))}
+          </Dropdown>
+        </Row>
+      )}
       {note && <div className="fd-set-card__notice">{note}</div>}
     </>
   );

@@ -20,7 +20,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
  *   update({ apiBase, signedIn, tagId?, tagName?, plannedMinutes?,
  *            todaySeconds, dayKey, nextUpTitle? })
  *   clear()   on sign-out
- *   status()  -> { widgets, canPinWidget, canAddTile }
+ *   status()  -> { widgets, canPinWidget, canAddTile, tileAdded }
  *   pinWidget()  Android's own "Add to home screen?" dialog (8+)
  *   addTile()    Android's own "Add tile?" dialog (13+) -> { result }
  */
@@ -77,6 +77,7 @@ public class HomeWidgetPlugin extends Plugin {
         ret.put("widgets", count);
         ret.put("canPinWidget", canPinWidget());
         ret.put("canAddTile", Build.VERSION.SDK_INT >= 33);
+        ret.put("tileAdded", FocusTileService.isAdded(getContext()));
         call.resolve(ret);
     }
 
@@ -119,6 +120,8 @@ public class HomeWidgetPlugin extends Plugin {
                 Icon.createWithResource(ctx, R.drawable.ic_stat_focusdial),
                 ctx.getMainExecutor(),
                 result -> {
+                    // 1 = already there, 2 = just added.
+                    if (result != null && (result == 1 || result == 2)) FocusTileService.setAdded(ctx, true);
                     JSObject ret = new JSObject();
                     ret.put("result", result);
                     call.resolve(ret);

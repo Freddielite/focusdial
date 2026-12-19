@@ -17,7 +17,11 @@
 - **Back gesture** closes sheets and popups like a native app.
 - **Proper launch screen** held until the app is ready; no double splash.
 - **Optional fingerprint lock**, and a well-timed Play Store review ask.
-- Settings → **This phone** to add the widget and tile in one tap.
+- Settings → **This phone** to add the widget and tile in one tap; shows
+  "Added" once they're there.
+- **Lock after:** immediately (default), 1, 5 or 15 minutes.
+- **Fixed: the focus room flickered every second** (the rolling clock's
+  animation made the phone redraw the cards below it on every tick).
 
 ## Round 4: the app learns you (adaptive learning)
 

@@ -98,6 +98,7 @@ export function onDeepLink(fn) {
 }
 
 export async function openInSystemBrowser(pathOrUrl) {
+  suppressLockBriefly();
   const url = new URL(pathOrUrl, window.location.origin).toString();
   await Browser.open({ url, presentationStyle: "popover" });
 }
@@ -362,6 +363,7 @@ export async function setFocusModeEnabled(enabled) {
 export async function openFocusModeSettings() {
   if (focusModeSupport() !== "native") return;
   try {
+    suppressLockBriefly();
     await FocusMode.openSettings();
   } catch {
     // ignore: the row explains where to find it
@@ -520,6 +522,71 @@ export function onAppAction(fn) {
 
 // ---------- App lock ----------
 const LOCK_KEY = "fd-app-lock";
+// How long the app can be away before it locks, in seconds. 0 locks the
+// moment you leave (the default: an app lock is for when you put the
+// phone down).
+const LOCK_AFTER_KEY = "fd-app-lock-after";
+export const LOCK_AFTER_OPTIONS = [
+  { seconds: 0, label: "Immediately" },
+  { seconds: 60, label: "After 1 minute" },
+  { seconds: 300, label: "After 5 minutes" },
+  { seconds: 900, label: "After 15 minutes" },
+];
+export function appLockAfterSeconds() {
+  try {
+    const v = Number(localStorage.getItem(LOCK_AFTER_KEY));
+    return LOCK_AFTER_OPTIONS.some((o) => o.seconds === v) ? v : 0;
+  } catch {
+    return 0;
+  }
+}
+export function setAppLockAfterSeconds(seconds) {
+  try {
+    localStorage.setItem(LOCK_AFTER_KEY, String(seconds));
+  } catch {
+    // storage unavailable
+  }
+}
+
+// Leaving the app for one of its own system screens (the fingerprint
+// prompt itself, Android's "add widget" / "add tile" dialogs, the Do Not
+// Disturb access page, Google sign-in in the browser) isn't leaving, so
+// it mustn't lock: with "Immediately" the fingerprint prompt would
+// otherwise lock the app again the moment it unlocked it.
+let authUntil = 0;
+let suppressUntil = 0;
+export function suppressLockBriefly(ms = 120000) {
+  suppressUntil = Date.now() + ms;
+}
+export function endLockSuppression() {
+  suppressUntil = 0;
+}
+export function lockSuppressed() {
+  return Date.now() < Math.max(authUntil, suppressUntil);
+}
+// The lock rules, kept pure so they can be tested:
+// - leaving: lock at once if the delay is "Immediately" (so the app
+//   switcher shows the lock screen), unless it's a quick trip to one of
+//   the app's own system screens.
+// - coming back: lock if away at least the delay, unless it was a quick
+//   trip (under 2 minutes) or the fingerprint prompt is still settling.
+export function lockOnLeave({ afterSeconds, quickTrip }) {
+  return !quickTrip && afterSeconds === 0;
+}
+export function lockOnReturn({ awayMs, afterSeconds, quickTrip, authSettling }) {
+  if (authSettling) return false;
+  if (quickTrip && awayMs < 120000) return false;
+  return awayMs >= afterSeconds * 1000;
+}
+
+async function authenticate() {
+  authUntil = Infinity;
+  try {
+    await AppLock.authenticate();
+  } finally {
+    authUntil = Date.now() + 2000;
+  }
+}
 export function appLockSupported() {
   return pluginAvailable("AppLock");
 }
@@ -542,7 +609,7 @@ export async function getAppLockStatus() {
 // Turning it on asks for the fingerprint once, so nobody locks themselves
 // out with a sensor that doesn't work for them.
 export async function setAppLockEnabled(enabled) {
-  if (enabled) await AppLock.authenticate();
+  if (enabled) await authenticate();
   try {
     if (enabled) localStorage.setItem(LOCK_KEY, "1");
     else localStorage.removeItem(LOCK_KEY);
@@ -552,7 +619,7 @@ export async function setAppLockEnabled(enabled) {
   return getAppLockStatus();
 }
 export async function unlockApp() {
-  await AppLock.authenticate();
+  await authenticate();
 }
 // Calls fn(true) when the app goes to the background and fn(false) when
 // it comes back. Returns an unsubscribe function.
@@ -583,15 +650,17 @@ export async function getHomeWidgetStatus() {
   if (!pluginAvailable("HomeWidget")) return { supported: false };
   try {
     const s = await HomeWidget.status();
-    return { supported: true, widgets: s.widgets || 0, canPinWidget: !!s.canPinWidget, canAddTile: !!s.canAddTile };
+    return { supported: true, widgets: s.widgets || 0, canPinWidget: !!s.canPinWidget, canAddTile: !!s.canAddTile, tileAdded: !!s.tileAdded };
   } catch {
     return { supported: false };
   }
 }
 export async function pinHomeWidget() {
+  suppressLockBriefly();
   await HomeWidget.pinWidget();
 }
 export async function addQuickSettingsTile() {
+  suppressLockBriefly();
   const r = await HomeWidget.addTile();
   // StatusBarManager: 0 not added, 1 already added, 2 added.
   return r?.result;

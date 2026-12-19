@@ -2,6 +2,7 @@ package app.focusdial;
 
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -18,9 +19,38 @@ public class FocusTileService extends TileService {
     private final Handler main = new Handler(Looper.getMainLooper());
     private boolean busy;
 
+    // Android has no "is this tile in Quick Settings?" query, so the tile
+    // remembers it from its own callbacks, for Settings → This phone to
+    // show "Added" instead of an Add button. onStartListening only runs
+    // while the tile is in the shade, which also catches a tile added
+    // before this was tracked.
+    private static final String PREFS = "focusdial_tile";
+
+    static boolean isAdded(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("added", false);
+    }
+
+    static void setAdded(Context ctx, boolean added) {
+        SharedPreferences.Editor e = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
+        e.putBoolean("added", added).apply();
+    }
+
+    @Override
+    public void onTileAdded() {
+        super.onTileAdded();
+        setAdded(this, true);
+    }
+
+    @Override
+    public void onTileRemoved() {
+        super.onTileRemoved();
+        setAdded(this, false);
+    }
+
     @Override
     public void onStartListening() {
         super.onStartListening();
+        setAdded(this, true);
         render(null);
     }
 

@@ -9610,21 +9610,30 @@ input[type="checkbox"] {
   font-variant-numeric: tabular-nums;
 }
 
+/* Animated with `top` and `color`, not transform/opacity, on purpose.
+   Transform and opacity animations run on the compositor, and while one
+   runs Chrome has to assume it may overlap everything painted after it,
+   so once a second (every tick) it lifted the focus room's notice card,
+   stat chips and buttons into their own layers and dropped them again.
+   On Android WebView that showed as the room flickering every second
+   (Dec 2026 screen recording). These properties are drawn normally, in
+   the digit's own small box, with no layer changes. Same look. */
 .fd-roll__digit {
   display: inline-block;
+  position: relative;
   animation: fd-digit-in 460ms var(--ease-spring);
 }
 
 @keyframes fd-digit-in {
   from {
-    transform: translateY(55%);
-    opacity: 0;
+    top: 0.55em;
+    color: transparent;
   }
   45% {
-    opacity: 1;
+    color: inherit;
   }
   to {
-    transform: none;
+    top: 0;
   }
 }
 

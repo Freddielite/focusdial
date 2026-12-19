@@ -4465,3 +4465,32 @@ browser and installed-web-app versions.
 - Starting from the widget/tile with the app fully closed may show the
   timer as a normal (not pinned) notification on Android 12+: background
   foreground-service limits; `startTimer` falls back on purpose.
+
+### Follow-ups after the first phone test (Dec 19)
+- **Focus room flickered every second.** Found from the owner's screen
+  recording plus Chrome's layer tree: the rolling clock digits animated
+  `transform`/`opacity` (compositor animations), and while one runs Chrome
+  assumes it may overlap everything painted after it, so every tick it
+  lifted the room's notice card, stat chips and buttons into their own
+  layers and dropped them again (7 new layers per element in 6 seconds).
+  On Android WebView each swap redrew those areas visibly. `.fd-roll__digit`
+  now animates `top` and `color` instead: same roll, no layer changes
+  (measured: 0 churn). Also fixes the Today running timer. If anything
+  similar ever flickers: look for a transform/opacity animation that
+  repeats, and check LayerTree churn with CDP.
+- **Quick Settings tile kept showing "Add".** Android can't be asked
+  whether a tile is added, so `FocusTileService` records it from
+  onTileAdded / onTileRemoved / onStartListening and from the add dialog's
+  result; `HomeWidgetPlugin.status` returns `tileAdded`; Settings shows
+  "Added". The widget row does the same from the widget count.
+- **Lock timing:** Settings → This phone → Lock after: Immediately
+  (default), 1, 5 or 15 minutes (localStorage `fd-app-lock-after`). With
+  Immediately the lock screen goes up as the app leaves, so the app
+  switcher preview shows it. Trips to the app's own system screens
+  (fingerprint prompt, add widget/tile dialogs, Do Not Disturb access,
+  Google sign-in) don't lock if back within 2 minutes; otherwise the
+  fingerprint prompt itself would re-lock the app straight after
+  unlocking. Rules are pure functions (`lockOnLeave` / `lockOnReturn` in
+  native.js), tested in `frontend/test/app-links.test.js`. The prompt is
+  only shown while the app is in front (re-asked on each return).
+

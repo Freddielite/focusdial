@@ -56,6 +56,11 @@ import {
   onAppAction,
   isAppLockEnabled,
   unlockApp,
+  appLockAfterSeconds,
+  lockSuppressed,
+  endLockSuppression,
+  lockOnLeave,
+  lockOnReturn,
   onAppActiveChange,
   maybeAskForReview,
   sharedToTaskTitle,
@@ -168,17 +173,27 @@ function shortDate(d) {
 // Fingerprint lock (Settings → This phone): covers the app until the
 // phone's own fingerprint / face / PIN prompt succeeds. Asks once on its
 // own; the button asks again.
-function AppLockScreen({ onUnlocked }) {
+// askSignal changes each time the app comes back to the front: the prompt
+// is only shown while the app is visible (asking while it's in the
+// background just fails).
+function AppLockScreen({ onUnlocked, askSignal }) {
   const [failed, setFailed] = useState(false);
+  const asking = useRef(false);
   const ask = useCallback(() => {
+    if (asking.current) return;
+    asking.current = true;
     setFailed(false);
     unlockApp()
       .then(onUnlocked)
-      .catch(() => setFailed(true));
+      .catch(() => setFailed(true))
+      .finally(() => {
+        asking.current = false;
+      });
   }, [onUnlocked]);
   useEffect(() => {
-    ask();
-  }, [ask]);
+    if (!document.hidden) ask();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askSignal]);
   return (
     <div className="fd-lock" role="dialog" aria-modal="true" aria-label="FocusDial is locked">
       <FocusMark />
@@ -496,6 +511,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
   // ---- App round: native behaviour (native.js) ----
   // The app lock: on at start-up and after a minute in the background.
   const [locked, setLocked] = useState(() => isAppLockEnabled());
+  const [lockAsk, setLockAsk] = useState(0);
   const lockedRef = useRef(locked);
   lockedRef.current = locked;
   const activeTabRef = useRef(activeTab);
@@ -506,10 +522,30 @@ export default function App({ user, onLogout, onUserUpdated }) {
       notOnHome: () => activeTabRef.current !== "today",
       goHome: () => setActiveTab("today"),
     });
+    // Lock after the chosen time away (Settings → This phone → Lock
+    // after; default immediately). With "Immediately" the lock screen goes
+    // up as the app leaves, so the app switcher's preview shows it too.
+    // A quick trip to one of the app's own system screens (fingerprint
+    // prompt, add widget/tile, Do Not Disturb access, Google sign-in)
+    // doesn't count as leaving (native.js lockSuppressed).
     let wentAwayAt = null;
+    let quickTrip = false;
     const offActive = onAppActiveChange((background) => {
-      if (background) wentAwayAt = Date.now();
-      else if (wentAwayAt && Date.now() - wentAwayAt > 60000 && isAppLockEnabled()) setLocked(true);
+      if (!isAppLockEnabled()) return;
+      if (background) {
+        wentAwayAt = Date.now();
+        quickTrip = lockSuppressed();
+        if (lockOnLeave({ afterSeconds: appLockAfterSeconds(), quickTrip })) setLocked(true);
+        return;
+      }
+      const awayMs = wentAwayAt == null ? 0 : Date.now() - wentAwayAt;
+      const lock = lockOnReturn({ awayMs, afterSeconds: appLockAfterSeconds(), quickTrip, authSettling: lockSuppressed() && !quickTrip });
+      wentAwayAt = null;
+      quickTrip = false;
+      endLockSuppression();
+      if (lock) setLocked(true);
+      // Back in the app: the lock screen (if up) asks for the fingerprint now.
+      setLockAsk((n) => n + 1);
     });
     // Shortcuts, shares and links from outside: switch to Today and let
     // the right component carry it out (appActions.js).
@@ -1580,7 +1616,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
 
   return (
     <div className="fd-app">
-      {locked && <AppLockScreen onUnlocked={() => setLocked(false)} />}
+      {locked && <AppLockScreen askSignal={lockAsk} onUnlocked={() => setLocked(false)} />}
       <AnimatePresence>{showSplash && <Splash onComplete={() => setShowSplash(false)} />}</AnimatePresence>
 
       {!showSplash && (
