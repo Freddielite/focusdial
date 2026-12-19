@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press the app icon. Each opens a focusdial:// link that the web
+     app handles (src/native.js handleAppLink). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_focus"
+        android:shortcutId="start_25"
+        android:shortcutLongLabel="@string/shortcut_start_25_long"
+        android:shortcutShortLabel="@string/shortcut_start_25">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="focusdial://start?minutes=25"
+            android:targetClass="app.focusdial.MainActivity"
+            android:targetPackage="app.focusdial" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_focus"
+        android:shortcutId="start_50"
+        android:shortcutLongLabel="@string/shortcut_start_50_long"
+        android:shortcutShortLabel="@string/shortcut_start_50">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="focusdial://start?minutes=50"
+            android:targetClass="app.focusdial.MainActivity"
+            android:targetPackage="app.focusdial" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_log"
+        android:shortcutId="log_session"
+        android:shortcutLongLabel="@string/shortcut_log_long"
+        android:shortcutShortLabel="@string/shortcut_log">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="focusdial://log"
+            android:targetClass="app.focusdial.MainActivity"
+            android:targetPackage="app.focusdial" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_task"
+        android:shortcutId="add_task"
+        android:shortcutLongLabel="@string/shortcut_task_long"
+        android:shortcutShortLabel="@string/shortcut_task">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="focusdial://task"
+            android:targetClass="app.focusdial.MainActivity"
+            android:targetPackage="app.focusdial" />
+    </shortcut>
+</shortcuts>

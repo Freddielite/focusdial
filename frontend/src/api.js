@@ -4,7 +4,7 @@
 // backend (e.g. Vercel + Render).
 import { effectivePlannedMinutes } from "./sessionPrefs.js";
 
-const BASE_URL = `${import.meta.env.VITE_API_URL || ""}/api`;
+const BASE_URL = `${import.meta.env?.VITE_API_URL || ""}/api`;
 
 // Exported so push.js can hand the service worker a full, working stop
 // URL inside a notification's data - the SW runs as a separate script
@@ -105,7 +105,31 @@ function newIdempotencyKey() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
 }
 
+// A request that never got an answer (no connection, server unreachable,
+// timed out) as opposed to one the server answered with an error. The
+// offline layer (offline.js) queues the former and surfaces the latter.
+function networkError(message) {
+  const err = new Error(message || "You're offline. Check your connection and try again.");
+  err.network = true;
+  return err;
+}
+
+export function isNetworkError(err) {
+  return Boolean(err) && !err.status && (err.network === true || err instanceof TypeError);
+}
+
+function isOffline() {
+  try {
+    return typeof navigator !== "undefined" && navigator.onLine === false;
+  } catch {
+    return false;
+  }
+}
+
 async function apiFetch(path, options = {}) {
+  // The phone says there's no connection at all: fail at once instead of
+  // waiting out the 45s timeout, so offline actions feel instant.
+  if (isOffline()) throw networkError();
   // Every POST carries an Idempotency-Key, generated once per user action
   // and re-sent unchanged if this function retries. If the first attempt
   // actually reached the server (a network error can happen *after* the
@@ -126,7 +150,7 @@ async function apiFetch(path, options = {}) {
       return await attemptFetch(path, options, REQUEST_TIMEOUT_MS);
     } catch (err) {
       if (!isRetryable(err, options)) {
-        if (err.name === "AbortError") throw new Error("Request timed out. Check your connection and try again.");
+        if (err.name === "AbortError") throw networkError("Request timed out. Check your connection and try again.");
         throw err;
       }
       // One retry only, after a short pause - a sleeping backend is
@@ -137,7 +161,8 @@ async function apiFetch(path, options = {}) {
       try {
         return await attemptFetch(path, options, REQUEST_TIMEOUT_MS);
       } catch (err2) {
-        if (err2.name === "AbortError") throw new Error("Request timed out. Check your connection and try again.");
+        if (err2.name === "AbortError") throw networkError("Request timed out. Check your connection and try again.");
+        if (err2 instanceof TypeError) throw networkError();
         throw err2;
       }
     }
@@ -210,6 +235,10 @@ export const setTagArchived = (id, archived) =>
 // {name, color} here leaves archived/budget_id untouched.
 export const updateTag = (id, name, color) =>
   apiFetch(`/tags/${id}`, { method: "PATCH", body: JSON.stringify({ name, color }) });
+
+// Any call, for the offline sync (offline.js), which replays queued
+// actions with their own Idempotency-Key.
+export const apiRequest = (path, options) => apiFetch(path, options);
 
 export const getRunningSession = () => apiFetch("/sessions/running");
 // planned_minutes: a number, null for open-ended, or left out to use the

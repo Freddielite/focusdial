@@ -1,6 +1,6 @@
 import { cloneElement } from "react";
 import { motion } from "framer-motion";
-import { spring } from "../motion.js";
+import { spring, haptic } from "../motion.js";
 import { formatDuration } from "../format.js";
 import { WEEKDAYS, hourLabel, rhythmShiftText } from "../profile.js";
 import { isCorrected, signatureFor, describeRankingShift } from "../learning.js";
@@ -110,7 +110,13 @@ export default function YouView({ profile, userName, learned = null }) {
     }
     return true;
   };
-  const correct = (key, value) => (learned?.onCorrect ? () => learned.onCorrect(key, signatureFor[key](value)) : undefined);
+  const correct = (key, value) =>
+    learned?.onCorrect
+      ? () => {
+          haptic("light");
+          learned.onCorrect(key, signatureFor[key](value));
+        }
+      : undefined;
 
   // ---- What the app is picking up: things learned from reactions and
   // from the fitted models, as opposed to the summaries below. ----

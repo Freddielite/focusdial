@@ -12,6 +12,12 @@ what a website can't have:
   every other app.
 - Native haptics, a matching status bar, a proper launch screen, and file
   downloads (session/data exports) saved to the Downloads folder.
+- **Works offline** (Dec 2026): a full copy of the app is bundled in the
+  APK (`dist/offline-app.html`, built by `npm run build`) and opens
+  instantly when the live site can't be reached; see "Offline" below.
+- **Home-screen widget, Quick Settings tile, launcher shortcuts, share
+  to FocusDial, fingerprint lock, back gesture, Play review prompt**
+  (Dec 2026); see HANDOVER "App round".
 
 Because it loads the live site, **UI changes ship by deploying the web
 app to Vercel as usual; no new APK is needed.** Rebuild the APK only when
@@ -31,7 +37,8 @@ something in `android/` or `capacitor.config.json` changes.
 
 ```bash
 cd frontend
-npx cap sync android          # copies config + plugins into android/
+npm run build                 # also builds the offline copy (dist/offline-app.html)
+npx cap sync android          # copies dist/, config + plugins into android/
 cd android
 ./gradlew assembleDebug       # Windows: gradlew.bat assembleDebug
 ```
@@ -68,3 +75,19 @@ and press Run.
   plus a backend change to send through FCM.
 - Wallpaper changed? The *System* accent is re-read each time the app
   comes back to the foreground.
+
+## Offline
+
+`capacitor.config.json` sets `server.hostname` to the live site's host and
+`server.errorPath` to `offline-app.html`. When the live site can't load
+(no connection at launch, which MainActivity checks first, or a failed
+load), Capacitor serves that page **from inside the APK** at
+`https://focusdial.vercel.app/offline-app.html`: the same origin as the
+live site, so it shares the login cookie and the data saved on the phone
+(`src/offline.js`). It goes back to the live site by itself as soon as the
+connection returns, and the live site syncs anything done offline.
+
+So the bundled copy is only as new as the last APK build: rebuild now and
+then so the offline copy doesn't drift far from the live site. Nothing
+breaks if it's older; it's only used while offline.
+

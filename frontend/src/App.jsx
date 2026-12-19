@@ -45,8 +45,32 @@ import { computeSummary, computeMonthlyReview, computeBudgetProgress, computeDea
 import { computePriorityRanking, computeUnscheduledSuggestion } from "./priorityEngine.js";
 import { computeWeekCommitment } from "./capacity.js";
 import { computeProfile, computeWeekdayProfile } from "./profile.js";
-import { effectiveWeights, isCorrected, signatureFor, suggestLengthToday, usableCompletionModel, usableQualityModel } from "./learning.js";
+import { effectiveWeights, isCorrected, signatureFor, suggestLengthToday, usableCompletionModel, usableQualityModel, localDayKey } from "./learning.js";
 import { setSuggestedLength } from "./sessionPrefs.js";
+import { isNetworkError, API_BASE_URL } from "./api.js";
+import { effectivePlannedMinutes } from "./sessionPrefs.js";
+import {
+  initBackGesture,
+  syncHomeWidget,
+  homeWidgetSupported,
+  onAppAction,
+  isAppLockEnabled,
+  unlockApp,
+  onAppActiveChange,
+  maybeAskForReview,
+  sharedToTaskTitle,
+} from "./native.js";
+import { postAppAction } from "./appActions.js";
+import {
+  saveSnapshot,
+  loadSnapshot,
+  pendingOps,
+  applyPending,
+  flushOutbox,
+  onOutboxChange,
+  refreshOutboxCount,
+  onSyncConflict,
+} from "./offline.js";
 import { useSuggestionDismissals } from "./hooks/useSuggestionDismissals.js";
 import { useDailyRitualSeen } from "./hooks/useDailyRitual.js";
 import Collapse from "./components/Collapse.jsx";
@@ -141,6 +165,32 @@ function shortDate(d) {
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+// Fingerprint lock (Settings → This phone): covers the app until the
+// phone's own fingerprint / face / PIN prompt succeeds. Asks once on its
+// own; the button asks again.
+function AppLockScreen({ onUnlocked }) {
+  const [failed, setFailed] = useState(false);
+  const ask = useCallback(() => {
+    setFailed(false);
+    unlockApp()
+      .then(onUnlocked)
+      .catch(() => setFailed(true));
+  }, [onUnlocked]);
+  useEffect(() => {
+    ask();
+  }, [ask]);
+  return (
+    <div className="fd-lock" role="dialog" aria-modal="true" aria-label="FocusDial is locked">
+      <FocusMark />
+      <p className="fd-lock__title">FocusDial is locked</p>
+      {failed && <p className="fd-lock__hint">Not unlocked. Try again when you&apos;re ready.</p>}
+      <button type="button" className="fd-btn fd-btn--start" onClick={ask}>
+        Unlock
+      </button>
+    </div>
+  );
+}
+
 export default function App({ user, onLogout, onUserUpdated }) {
   // Every place this app addresses someone by name (greeting, weekly
   // review title, streak message, push notifications) wants just the
@@ -148,7 +198,10 @@ export default function App({ user, onLogout, onUserUpdated }) {
   // comment in format.js. Computed once here rather than at each call
   // site so there's one place, not several, doing that reduction.
   const userFirstName = user?.displayName ? firstName(user.displayName) : null;
-  const [showSplash, setShowSplash] = useState(true);
+  // The in-app splash. Skipped in an Android app that has its own native
+  // launch screen (MainActivity holds it until the page is ready): two
+  // splashes back to back would undo the instant open.
+  const [showSplash, setShowSplash] = useState(() => !homeWidgetSupported());
   // Local-only, not persisted - "Skip for now" means "not this session,"
   // not "never ask again." See NamePromptModal for why that's the
   // deliberate choice rather than a stored dismissal flag.
@@ -292,7 +345,46 @@ export default function App({ user, onLogout, onUserUpdated }) {
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState(null);
 
+  // Puts one loaded data set on screen (fresh from the server, or the
+  // saved copy from offline.js, with any unsynced actions laid over it).
+  function applyData(d) {
+    setTags(d.tags);
+    setAllTags(d.allTags);
+    setHistory(d.history);
+    setBudgets(d.budgets);
+    setDeadlines(d.deadlines);
+    setReminders(d.reminders);
+    setTasks(d.tasks);
+    setCompletedTasks(d.completedTasks);
+    if (d.settings) setSettings({ ...DEFAULT_SETTINGS, ...d.settings });
+    setTodayBusyBlocks(d.busy?.blocks || []);
+    setGoogleConnected(Boolean(d.busy?.connected));
+    setQualityModel(usableQualityModel(d.qualityModel?.model));
+    setCompletionModel(usableCompletionModel(d.qualityModel?.completionModel));
+    if (d.learning) setLearning(d.learning);
+  }
+
+  // Offline / instant open (offline.js): whether what's on screen is the
+  // saved copy because the server can't be reached, and how many actions
+  // are waiting to sync.
+  const [offlineMode, setOfflineMode] = useState(false);
+  const [pendingCount, setPendingCount] = useState(0);
+  const freshRef = useRef(false);
+
+  // The saved copy, with unsynced actions over it. Returns false if
+  // there's none for this person.
+  async function showSavedCopy() {
+    const snap = await loadSnapshot(user?.id);
+    if (!snap) return false;
+    applyData(applyPending(snap.data, await pendingOps()));
+    setError(null);
+    setLoaded(true);
+    return true;
+  }
+
   async function loadAll() {
+    // Anything done offline goes first, so the fresh load includes it.
+    if ((await pendingOps()).length > 0) await flushOutbox().catch(() => {});
     // Up to 3 attempts with a short, increasing delay - absorbs a
     // transient blip (spotty wifi, a mobile network handoff) rather than
     // showing an error banner for what's usually a half-second hiccup.
@@ -323,7 +415,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
           listReminders(),
           listTasks(),
           listCompletedTasks(),
-          getSettings().catch(() => DEFAULT_SETTINGS),
+          getSettings().catch((err) => (isNetworkError(err) ? Promise.reject(err) : DEFAULT_SETTINGS)),
           // The route itself already degrades gracefully (returns
           // connected:false or an empty blocks array rather than
           // erroring) if Google isn't connected or is briefly
@@ -338,24 +430,35 @@ export default function App({ user, onLogout, onUserUpdated }) {
           // Same: nothing learned yet just means default behaviour.
           getLearning().catch(() => null),
         ]);
-        setTags(tagData);
-        setAllTags(allTagData);
-        setHistory(hist);
-        setBudgets(budgetData);
-        setDeadlines(deadlineData);
-        setReminders(reminderData);
-        setTasks(taskData);
-        setCompletedTasks(completedTaskData);
-        if (settingsData) setSettings({ ...DEFAULT_SETTINGS, ...settingsData });
-        setTodayBusyBlocks(busyData?.blocks || []);
-        setGoogleConnected(Boolean(busyData?.connected));
-        setQualityModel(usableQualityModel(qualityModelData?.model));
-        setCompletionModel(usableCompletionModel(qualityModelData?.completionModel));
-        if (learningData) setLearning(learningData);
+        const data = {
+          tags: tagData,
+          allTags: allTagData,
+          history: hist,
+          budgets: budgetData,
+          deadlines: deadlineData,
+          reminders: reminderData,
+          tasks: taskData,
+          completedTasks: completedTaskData,
+          settings: settingsData,
+          busy: busyData,
+          qualityModel: qualityModelData,
+          learning: learningData,
+        };
+        freshRef.current = true;
+        // What the server said, as the next saved copy; on screen, with
+        // anything still unsynced laid over it.
+        saveSnapshot(user?.id, data);
+        applyData(applyPending(data, await pendingOps()));
+        setOfflineMode(false);
         setError(null);
         setLoaded(true);
         return;
       } catch (err) {
+        // No connection: the saved copy is the app until it's back.
+        if (isNetworkError(err) && (await showSavedCopy())) {
+          setOfflineMode(true);
+          return;
+        }
         if (attempt === 2) {
           setError(err.message);
           return;
@@ -364,6 +467,85 @@ export default function App({ user, onLogout, onUserUpdated }) {
       }
     }
   }
+
+  // Instant open: the saved copy goes on screen at once, unless fresh data
+  // somehow beat it there.
+  useEffect(() => {
+    loadSnapshot(user?.id).then((snap) => {
+      if (snap && !freshRef.current) showSavedCopy();
+    });
+    refreshOutboxCount();
+    const offCount = onOutboxChange(setPendingCount);
+    const offConflict = onSyncConflict(() =>
+      toast({
+        title: "Saved your offline session",
+        body: "Another device already had a session running, so yours was saved as finished at the time it synced.",
+      })
+    );
+    // Back online: sync and refresh. While offline, check every 30s too,
+    // since phones don't always announce it.
+    const onOnline = () => loadAll();
+    window.addEventListener("online", onOnline);
+    return () => {
+      offCount();
+      offConflict();
+      window.removeEventListener("online", onOnline);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // ---- App round: native behaviour (native.js) ----
+  // The app lock: on at start-up and after a minute in the background.
+  const [locked, setLocked] = useState(() => isAppLockEnabled());
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  useEffect(() => {
+    initBackGesture({
+      isLocked: () => lockedRef.current,
+      notOnHome: () => activeTabRef.current !== "today",
+      goHome: () => setActiveTab("today"),
+    });
+    let wentAwayAt = null;
+    const offActive = onAppActiveChange((background) => {
+      if (background) wentAwayAt = Date.now();
+      else if (wentAwayAt && Date.now() - wentAwayAt > 60000 && isAppLockEnabled()) setLocked(true);
+    });
+    // Shortcuts, shares and links from outside: switch to Today and let
+    // the right component carry it out (appActions.js).
+    const offActions = onAppAction((action) => {
+      setActiveTab("today");
+      postAppAction(action);
+    });
+    // Installed web app: the system share sheet opens /?title=…&text=…&url=…
+    // (manifest.webmanifest share_target; the browser replaces the query
+    // with the shared fields, so their presence is the signal).
+    const params = new URLSearchParams(window.location.search);
+    // Installed web app shortcuts (manifest.webmanifest "shortcuts").
+    if (params.get("start")) postAppAction({ type: "start", minutes: Number(params.get("start")) || null });
+    if (params.get("addtask") === "1") postAppAction({ type: "task", title: "" });
+    const isShare = params.has("title") || params.has("text") || params.has("url");
+    if (isShare) {
+      const title = sharedToTaskTitle({ title: params.get("title"), text: params.get("text"), url: params.get("url") });
+      if (title) postAppAction({ type: "task", title });
+    }
+    if (isShare || params.has("start") || params.has("addtask")) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+    return () => {
+      offActive();
+      offActions();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!offlineMode) return undefined;
+    const id = setInterval(() => loadAll(), 30000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offlineMode]);
+
 
   // TagManager's create/delete/archive/unarchive only ever change the
   // tags table - nothing about sessions, budgets, deadlines, reminders,
@@ -793,6 +975,34 @@ export default function App({ user, onLogout, onUserUpdated }) {
   useEffect(() => {
     setSuggestedLength(defaultLength);
   }, [defaultLength]);
+
+  // The home-screen widget and Quick Settings tile (native.js): today's
+  // total, what's next, and what a one-tap Start should use (the tag of
+  // your last session, today's length). Sent only when it changes;
+  // rounded to the minute so a running timer doesn't resend every second.
+  const lastTagId = useMemo(() => {
+    for (let i = history.length - 1; i >= 0; i--) if (history[i].tag_id) return history[i].tag_id;
+    return null;
+  }, [history]);
+  const nextUpTitle = priorityRanking.ranked[0]?.task?.title || null;
+  const todayMinuteBucket = Math.floor(summary.todaySeconds / 60) * 60;
+  useEffect(() => {
+    if (!loaded) return;
+    const tag = allTags.find((t) => t.id === lastTagId) || null;
+    syncHomeWidget(
+      {
+        signedIn: true,
+        tagId: tag?.id || null,
+        tagName: tag?.name || null,
+        plannedMinutes: defaultLength || effectivePlannedMinutes() || null,
+        todaySeconds: todayMinuteBucket,
+        dayKey: localDayKey(new Date()),
+        nextUpTitle,
+      },
+      API_BASE_URL
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, lastTagId, allTags, defaultLength, todayMinuteBucket, nextUpTitle, dayKey]);
 
   // The models refit a few seconds after sessions change (backend
   // lib/modelTraining.js). Pick up the new fit shortly after, so what the
@@ -1338,6 +1548,12 @@ export default function App({ user, onLogout, onUserUpdated }) {
     if (upsertHistory(completed)) refreshTasks();
     else loadAll();
     setSessionsVersion((v) => v + 1);
+    // A good moment to ask for a Play Store review: just finished a
+    // session in a strong week, after at least two weeks of use.
+    const firstMs = history[0] ? new Date(history[0].started_at).getTime() : Date.now();
+    maybeAskForReview({
+      goodWeek: Date.now() - firstMs > 14 * 24 * 60 * 60 * 1000 && (summary.streakDays >= 5 || summary.weekSeconds >= 5 * 3600),
+    });
   }
   function handleSessionCreated(created) {
     if (upsertHistory(created)) refreshTasks();
@@ -1364,6 +1580,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
 
   return (
     <div className="fd-app">
+      {locked && <AppLockScreen onUnlocked={() => setLocked(false)} />}
       <AnimatePresence>{showSplash && <Splash onComplete={() => setShowSplash(false)} />}</AnimatePresence>
 
       {!showSplash && (
@@ -1402,14 +1619,27 @@ export default function App({ user, onLogout, onUserUpdated }) {
           )}
 
           <AnimatePresence>
-            {waking && (
+            {offlineMode && (
+              <Collapse className="fd-banner fd-banner--offline" role="status">
+                You&apos;re offline, showing what&apos;s saved on this device.
+                {pendingCount > 0
+                  ? ` ${pendingCount} change${pendingCount === 1 ? "" : "s"} will sync when you're back.`
+                  : " Sessions and tasks you add now will sync when you're back."}
+              </Collapse>
+            )}
+            {!offlineMode && pendingCount > 0 && (
+              <Collapse className="fd-banner" role="status">
+                Syncing {pendingCount} change{pendingCount === 1 ? "" : "s"} made offline…
+              </Collapse>
+            )}
+            {waking && !offlineMode && (
               <Collapse
                 className="fd-banner"
               >
-                Loading. Please wait, this can take a moment.
+                {loaded ? "Updating…" : "Loading. Please wait, this can take a moment."}
               </Collapse>
             )}
-            {!waking && error && (
+            {!waking && !offlineMode && error && (
               <Collapse
                 className="fd-banner fd-banner--error"
               >

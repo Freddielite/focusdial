@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import HeroCard from "./HeroCard.jsx";
+import { takeAppAction, onAppActionPosted } from "../appActions.js";
 import TimerPanel from "./TimerPanel.jsx";
 import ManualEntryForm from "./ManualEntryForm.jsx";
 import SessionLog from "./SessionLog.jsx";
@@ -57,6 +58,12 @@ export default function TodayView({
   // refresh doesn't reopen it.
   const [logOpen, setLogOpen] = useState(false);
   const [backfillOpen, setBackfillOpen] = useState(() => new URLSearchParams(window.location.search).get("log") === "1");
+  // "Log session" from the launcher shortcut (appActions.js).
+  useEffect(() => {
+    const run = () => takeAppAction("log") && setBackfillOpen(true);
+    run();
+    return onAppActionPosted((type) => type === "log" && run());
+  }, []);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (!params.has("log") && !params.has("logStart")) return;

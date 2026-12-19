@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import App from "./App.jsx";
 import AuthGate from "./components/AuthGate.jsx";
-import { getMe, logout, setUnauthorizedHandler } from "./api.js";
+import { getMe, logout, setUnauthorizedHandler, isNetworkError } from "./api.js";
+import { cachedUser, rememberUser, forgetOfflineData } from "./offline.js";
+import { clearHomeWidget } from "./native.js";
 import { disablePush, isPushSupported } from "./push.js";
 
 // Per-person data kept in this browser. Cleared on sign-out so the next
@@ -55,20 +57,36 @@ function AuthLoadingScreen({ label }) {
 const MIN_LOGOUT_SCREEN_MS = 600;
 
 export default function AuthRoot() {
-  const [status, setStatus] = useState("loading"); // "loading" | "authed" | "anon" | "loggingOut"
-  const [user, setUser] = useState(null);
+  // Instant open: someone signed in on this device before opens straight
+  // into the app (showing their saved data, see offline.js) while the
+  // server confirms in the background. It used to wait for /auth/me,
+  // which on a sleeping backend meant a blank screen for up to a minute,
+  // and with no connection meant the sign-in screen.
+  const [initialUser] = useState(cachedUser);
+  const [status, setStatus] = useState(initialUser ? "authed" : "loading"); // "loading" | "authed" | "anon" | "loggingOut"
+  const [user, setUser] = useState(initialUser);
 
   useEffect(() => {
     getMe()
       .then((r) => {
         if (r.user) {
           setUser(r.user);
+          rememberUser(r.user);
           setStatus("authed");
         } else {
+          // Signed out on the server: nothing of theirs stays here.
+          forgetOfflineData();
+          setUser(null);
           setStatus("anon");
         }
       })
-      .catch(() => setStatus("anon"));
+      .catch((err) => {
+        // No answer (offline, or the server unreachable): stay in the
+        // saved copy if there is one. A real server error with nothing
+        // saved still lands on sign-in, as before.
+        if (initialUser && (isNetworkError(err) || err.status >= 500)) return;
+        setStatus("anon");
+      });
 
     // If a session expires mid-use (cookie cleared, server-side logout
     // from elsewhere, etc.), any API call will 401 - this drops straight
@@ -76,13 +94,17 @@ export default function AuthRoot() {
     // separately showing its own confusing "failed to load" error.
     setUnauthorizedHandler(() => {
       clearPersonalDeviceData();
+      forgetOfflineData();
+      clearHomeWidget();
       setUser(null);
       setStatus("anon");
     });
     return () => setUnauthorizedHandler(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function handleAuthenticated(loggedInUser) {
+    rememberUser(loggedInUser);
     setUser(loggedInUser);
     setStatus("authed");
   }
@@ -96,6 +118,8 @@ export default function AuthRoot() {
       console.error("push unsubscribe on logout failed:", err);
     }
     clearPersonalDeviceData();
+    await forgetOfflineData();
+    clearHomeWidget();
     try {
       await logout();
     } catch (err) {
@@ -123,7 +147,14 @@ export default function AuthRoot() {
           another child for framer-motion to coordinate. The overlay
           below just renders on top of it while the request is in
           flight. */}
-      {status !== "anon" && user && <App user={user} onLogout={handleLogout} onUserUpdated={setUser} />}
+      {status !== "anon" && user && <App
+          user={user}
+          onLogout={handleLogout}
+          onUserUpdated={(u) => {
+            rememberUser(u);
+            setUser(u);
+          }}
+        />}
       <AnimatePresence>
         {status === "loggingOut" && <AuthLoadingScreen key="logging-out" label="Signing out…" />}
       </AnimatePresence>

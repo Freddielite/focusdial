@@ -1,5 +1,24 @@
 # FocusDial upgrade: what changed
 
+## Round 5: feels like an app (needs a new APK)
+
+- **Opens instantly, works offline.** The app shows what's saved on the
+  phone at once instead of waiting for the server (or showing sign-in
+  when there's no signal). Sessions and tasks can be started, rated,
+  stopped and added offline, and sync, in order and never twice, when the
+  connection is back. In the Android app a full copy is built into the
+  APK, so it opens even in airplane mode.
+- **Home-screen widget:** today's total, what's next, Start / Stop
+  without opening the app.
+- **Quick Settings tile:** start or stop focus from the pull-down shade.
+- **Long-press shortcuts:** Focus 25m, Focus 50m, Log session, Add task.
+- **Share → FocusDial** from any app makes a task (also in the installed
+  web app).
+- **Back gesture** closes sheets and popups like a native app.
+- **Proper launch screen** held until the app is ready; no double splash.
+- **Optional fingerprint lock**, and a well-timed Play Store review ask.
+- Settings → **This phone** to add the widget and tile in one tap.
+
 ## Round 4: the app learns you (adaptive learning)
 
 - **Fixed: the quality model learned the wrong hours.** It trained in UTC

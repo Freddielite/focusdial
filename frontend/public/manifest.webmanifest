@@ -47,55 +47,35 @@
   ],
   "shortcuts": [
     {
-      "name": "Start a focus session",
-      "short_name": "Start",
-      "url": "/?tab=today",
+      "name": "Start a 25-minute focus session",
+      "short_name": "Focus 25m",
+      "url": "/?tab=today&start=25",
       "icons": [
         {
-          "src": "/icons/icon-maskable-192.png",
-          "sizes": "192x192",
-          "purpose": "maskable"
-        },
-        {
-          "src": "/icons/icon-monochrome-192.png",
-          "sizes": "192x192",
-          "purpose": "monochrome"
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192"
         }
       ]
     },
     {
-      "name": "Deadlines",
-      "short_name": "Deadlines",
-      "url": "/?tab=deadlines",
+      "name": "Add a task",
+      "short_name": "Add task",
+      "url": "/?tab=today&addtask=1",
       "icons": [
         {
-          "src": "/icons/icon-maskable-192.png",
-          "sizes": "192x192",
-          "purpose": "maskable"
-        },
-        {
-          "src": "/icons/icon-monochrome-192.png",
-          "sizes": "192x192",
-          "purpose": "monochrome"
-        }
-      ]
-    },
-    {
-      "name": "Reminders",
-      "short_name": "Reminders",
-      "url": "/?tab=plan",
-      "icons": [
-        {
-          "src": "/icons/icon-maskable-192.png",
-          "sizes": "192x192",
-          "purpose": "maskable"
-        },
-        {
-          "src": "/icons/icon-monochrome-192.png",
-          "sizes": "192x192",
-          "purpose": "monochrome"
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192"
         }
       ]
     }
-  ]
+  ],
+  "share_target": {
+    "action": "/",
+    "method": "GET",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url"
+    }
+  }
 }

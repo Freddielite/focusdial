@@ -24,7 +24,7 @@ export const EVIDENCE_HALF_LIFE_DAYS = 45;
 export const PRIOR_STRENGTH = 2;
 export const SAME_HOUR_WEIGHT = 0.3;
 export const SEND_THRESHOLD = 0.3;
-export const EXPLORE_UNTIL = 3;
+export const EXPLORE_UNTIL = 6;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

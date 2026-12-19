@@ -56,10 +56,27 @@ async function fetchRunningSessionRow(userId) {
   return rows[0] || null;
 }
 
+// Offline replay (frontend offline.js): a session started with no
+// connection is sent later with the time it really started. Allowed up to
+// OFFLINE_REPLAY_HOURS back and a minute ahead (phone clocks drift);
+// anything else is refused rather than quietly logging a wrong time.
+const OFFLINE_REPLAY_HOURS = 24;
+const CLOCK_SKEW_MS = 60 * 1000;
+function parseReplayTime(value) {
+  if (value === undefined || value === null || value === "") return null;
+  const t = new Date(value);
+  if (Number.isNaN(t.getTime())) return undefined;
+  const now = Date.now();
+  if (t.getTime() > now + CLOCK_SKEW_MS || t.getTime() < now - OFFLINE_REPLAY_HOURS * 3600 * 1000) return undefined;
+  return new Date(Math.min(t.getTime(), now));
+}
+
 sessionsRouter.post("/sessions/start", async (req, res) => {
-  const { tag_id, note, task_id, device_name, planned_minutes } = req.body || {};
+  const { tag_id, note, task_id, device_name, planned_minutes, started_at } = req.body || {};
   const planned = parsePlannedMinutes(planned_minutes);
   if (planned === undefined) return res.status(400).json({ error: "planned_minutes must be a whole number from 1 to 600, or null" });
+  const startedAt = parseReplayTime(started_at);
+  if (startedAt === undefined) return res.status(400).json({ error: `started_at must be within the last ${OFFLINE_REPLAY_HOURS} hours` });
   try {
     const { rows: existing } = await pool.query(
       `SELECT id FROM sessions WHERE user_id = $1 AND ended_at IS NULL LIMIT 1`,
@@ -83,13 +100,13 @@ sessionsRouter.post("/sessions/start", async (req, res) => {
     const { rows } = await pool.query(
       `WITH inserted AS (
          INSERT INTO sessions (tag_id, started_at, note, source, task_id, device_name, user_id, planned_minutes)
-         VALUES ($1, now(), $2, 'timer', $3, $4, $5, $6) RETURNING *
+         VALUES ($1, COALESCE($7::timestamptz, now()), $2, 'timer', $3, $4, $5, $6) RETURNING *
        )
        SELECT inserted.*, t.name AS tag_name, t.color AS tag_color, tk.title AS task_title
        FROM inserted
        LEFT JOIN tags t ON t.id = inserted.tag_id
        LEFT JOIN tasks tk ON tk.id = inserted.task_id`,
-      [tag_id || null, note || null, task_id || null, device_name || null, req.userId, planned]
+      [tag_id || null, note || null, task_id || null, device_name || null, req.userId, planned, startedAt]
     );
     // Starting a session against a task counts as "touching" it for the
     // priority engine's staleness clock (Feature 3) - same reasoning as
@@ -146,21 +163,26 @@ function isFuture(isoString) {
 }
 
 sessionsRouter.post("/sessions/:id/stop", async (req, res) => {
-  const { note, quality } = req.body || {};
+  const { note, quality, ended_at } = req.body || {};
   if (quality && !QUALITY_VALUES.includes(quality)) {
     return res.status(400).json({ error: "quality must be focused, neutral, or distracted" });
   }
+  // Offline replay: stopped with no connection, sent later with the real
+  // stop time. Never before the session started (GREATEST below).
+  const endedAt = parseReplayTime(ended_at);
+  if (endedAt === undefined) return res.status(400).json({ error: `ended_at must be within the last ${OFFLINE_REPLAY_HOURS} hours` });
   try {
     const { rows } = await pool.query(
       `WITH updated AS (
-         UPDATE sessions SET ended_at = now(), note = COALESCE($3, note), quality = COALESCE($4, quality), updated_at = now()
+         UPDATE sessions SET ended_at = GREATEST(started_at + interval '1 second', COALESCE($5::timestamptz, now())),
+                             note = COALESCE($3, note), quality = COALESCE($4, quality), updated_at = now()
          WHERE id = $1 AND user_id = $2 AND ended_at IS NULL RETURNING *
        )
        SELECT updated.*, t.name AS tag_name, t.color AS tag_color, tk.title AS task_title
        FROM updated
        LEFT JOIN tags t ON t.id = updated.tag_id
        LEFT JOIN tasks tk ON tk.id = updated.task_id`,
-      [req.params.id, req.userId, note || null, quality || null]
+      [req.params.id, req.userId, note || null, quality || null, endedAt]
     );
     if (rows.length === 0) {
       return res.status(404).json({ error: "no running session with that id" });
@@ -194,7 +216,15 @@ sessionsRouter.post("/sessions/:id/quality", async (req, res) => {
 // already known, as opposed to the start/stop pair above which only
 // knows the end time once you call /stop.
 sessionsRouter.post("/sessions", async (req, res) => {
-  const { tag_id, started_at, ended_at, note, quality, task_id } = req.body || {};
+  const { tag_id, started_at, ended_at, note, quality, task_id, planned_minutes, source } = req.body || {};
+  // A timer session run entirely offline is replayed through here with its
+  // real start and end, and stays a timer session (it counts toward the
+  // sweet spot and the learned models like any other).
+  if (source !== undefined && source !== "timer" && source !== "manual") {
+    return res.status(400).json({ error: "source must be timer or manual" });
+  }
+  const planned = parsePlannedMinutes(planned_minutes);
+  if (planned === undefined) return res.status(400).json({ error: "planned_minutes must be a whole number from 1 to 600, or null" });
   if (!started_at || !ended_at) {
     return res.status(400).json({ error: "started_at and ended_at are required" });
   }
@@ -213,14 +243,14 @@ sessionsRouter.post("/sessions", async (req, res) => {
   try {
     const { rows } = await pool.query(
       `WITH inserted AS (
-         INSERT INTO sessions (tag_id, started_at, ended_at, note, quality, source, task_id, user_id)
-         VALUES ($1, $2, $3, $4, $5, 'manual', $6, $7) RETURNING *
+         INSERT INTO sessions (tag_id, started_at, ended_at, note, quality, source, task_id, user_id, planned_minutes)
+         VALUES ($1, $2, $3, $4, $5, $8, $6, $7, $9) RETURNING *
        )
        SELECT inserted.*, t.name AS tag_name, t.color AS tag_color, tk.title AS task_title
        FROM inserted
        LEFT JOIN tags t ON t.id = inserted.tag_id
        LEFT JOIN tasks tk ON tk.id = inserted.task_id`,
-      [tag_id || null, started_at, ended_at, note || null, quality || null, task_id || null, req.userId]
+      [tag_id || null, started_at, ended_at, note || null, quality || null, task_id || null, req.userId, source || "manual", planned]
     );
     // Same staleness-clock touch as /sessions/start above - a manually
     // backfilled session against a task is still real evidence the task

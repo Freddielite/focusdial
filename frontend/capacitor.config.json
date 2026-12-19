@@ -7,7 +7,9 @@
     "cleartext": false,
     "allowNavigation": [
       "focusdial.vercel.app"
-    ]
+    ],
+    "hostname": "focusdial.vercel.app",
+    "errorPath": "offline-app.html"
   },
   "android": {
     "backgroundColor": "#16130f"

@@ -1,7 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { takeAppAction, onAppActionPosted } from "../appActions.js";
 import { motion, AnimatePresence } from "framer-motion";
 import { haptic, spring } from "../motion.js";
-import { createTask, updateTask, deleteTask, bumpTask } from "../api.js";
+import { deleteTask, bumpTask } from "../api.js";
+// Offline-aware: adding and finishing tasks works with no connection.
+import { createTask, updateTask } from "../offline.js";
 import { useConfirm } from "./ConfirmDialog.jsx";
 import { useToast } from "./Toast.jsx";
 import { useUndoableDelete } from "../hooks/useUndoableDelete.js";
@@ -117,6 +120,19 @@ function daysStale(task, now) {
 
 export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChanged }) {
   const [title, setTitle] = useState("");
+  // "Add task" from the launcher shortcut, or text shared from another app
+  // (appActions.js): open the form, filled in with what was shared.
+  useEffect(() => {
+    function run() {
+      const action = takeAppAction("task");
+      if (!action) return;
+      setAdding(true);
+      if (action.title) setTitle(action.title);
+    }
+    run();
+    return onAppActionPosted((type) => type === "task" && run());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Collapsed by default -- this form is meant to stay a fast one-line
   // "quick task" add, so a due date is an opt-in extra step (the small
   // 📅 toggle) rather than a field always sitting there for the common

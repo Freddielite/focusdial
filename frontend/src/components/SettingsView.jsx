@@ -15,6 +15,7 @@ import { useToast } from "./Toast.jsx";
 import { formatDuration, formatHour } from "../format.js";
 import { NOTIFICATION_LEVELS, presetFor, currentLevel } from "../notificationLevels.js";
 import FocusModeSetting from "./FocusModeSetting.jsx";
+import PhoneSettings from "./PhoneSettings.jsx";
 import Collapse from "./Collapse.jsx";
 
 const THEME_LABEL = { system: "Auto", light: "Light", dark: "Dark" };
@@ -712,7 +713,7 @@ function HabitPeaks({ tagId }) {
   // What the nudge timing has learned (backend lib/nudgeBandit.js): which
   // of these times a nudge actually helps at.
   let learned = null;
-  if (data && data.days.length > 0 && data.nudgesJudged >= 3) {
+  if (data && data.days.length > 0 && data.nudgesJudged >= 6) {
     const rated = data.days.flatMap((d) => d.hours.filter((h) => h.responseRate != null).map((h) => ({ ...h, weekday: d.weekday })));
     const quiet = rated.filter((h) => h.responseRate < 0.3);
     learned =
@@ -927,6 +928,17 @@ export default function SettingsView({
           onToggle={() => toggle("focus")}
         >
           <FocusModeSetting Row={Row} Toggle={Toggle} />
+        </SettingsSection>
+
+        {/* This phone: widget, Quick Settings tile, fingerprint lock. */}
+        <SettingsSection
+          id="phone"
+          title="This phone"
+          summary="Widget, quick tile, fingerprint lock"
+          open={isOpen("phone")}
+          onToggle={() => toggle("phone")}
+        >
+          <PhoneSettings Row={Row} Toggle={Toggle} />
         </SettingsSection>
 
         {/* 2. Tags */}

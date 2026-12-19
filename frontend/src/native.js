@@ -367,3 +367,232 @@ export async function openFocusModeSettings() {
     // ignore: the row explains where to find it
   }
 }
+
+// ======================================================================
+// App round (see HANDOVER "App round"): back gesture, home-screen widget,
+// Quick Settings tile, shortcuts, sharing, app lock, review prompt.
+// Each is a no-op in a browser and in an APK built before it existed.
+// ======================================================================
+const HomeWidget = registerPlugin("HomeWidget");
+const ShareTarget = registerPlugin("ShareTarget");
+const AppLock = registerPlugin("AppLock");
+const AppReview = registerPlugin("AppReview");
+
+function pluginAvailable(name) {
+  try {
+    return isNativeApp() && Capacitor.isPluginAvailable(name);
+  } catch {
+    return false;
+  }
+}
+
+function apiBaseUrl(apiBase) {
+  return new URL(apiBase, window.location.origin).href.replace(/\/$/, "");
+}
+
+// ---------- Back gesture ----------
+// Android's back gesture closes whatever is on top, like a native app:
+// an open menu, then a sheet or popup, then the focus room; on another
+// tab it goes to Today; on Today it sends the app to the background
+// (instead of closing it or stepping back through page history).
+// Everything it closes already closes on Escape or a tap outside, so
+// this just does the same thing.
+let backInstalled = false;
+export function initBackGesture({ isLocked, notOnHome, goHome }) {
+  if (backInstalled || !isNativeApp()) return;
+  backInstalled = true;
+  App.addListener("backButton", () => {
+    if (isLocked?.()) {
+      App.minimizeApp().catch(() => {});
+      return;
+    }
+    const escape = (target) => target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    if (document.querySelector('[role="menu"], [role="listbox"]')) {
+      escape(document);
+      return;
+    }
+    const overlays = document.querySelectorAll(".fd-modal-overlay");
+    const top = overlays[overlays.length - 1];
+    if (top) {
+      if (top.classList.contains("fd-sheet-overlay")) escape(top);
+      else top.click();
+      return;
+    }
+    if (document.querySelector(".fd-room")) {
+      escape(window);
+      return;
+    }
+    if (notOnHome?.()) {
+      goHome?.();
+      return;
+    }
+    App.minimizeApp().catch(() => {});
+  }).catch(() => {});
+}
+
+// ---------- Home-screen widget and Quick Settings tile ----------
+// The widget and tile start sessions natively with the last-used tag and
+// length, and show today's total and what's next, so the app keeps them
+// up to date. Sent only when something changed.
+let lastWidgetJson = null;
+export function syncHomeWidget(state, apiBase) {
+  if (!pluginAvailable("HomeWidget")) return;
+  const payload = { ...state, apiBase: apiBaseUrl(apiBase) };
+  const json = JSON.stringify(payload);
+  if (json === lastWidgetJson) return;
+  lastWidgetJson = json;
+  HomeWidget.update(payload).catch(() => {
+    lastWidgetJson = null;
+  });
+}
+
+export function clearHomeWidget() {
+  lastWidgetJson = null;
+  if (!pluginAvailable("HomeWidget")) return;
+  HomeWidget.clear().catch(() => {});
+}
+
+export function homeWidgetSupported() {
+  return pluginAvailable("HomeWidget");
+}
+
+// ---------- Shortcuts, widget taps and sharing ----------
+// focusdial://start?minutes=25 | focusdial://log | focusdial://task
+// (long-press shortcuts, res/xml/shortcuts.xml), and text shared from
+// another app. Turned into an app action for App.jsx to carry out.
+export function parseAppLink(url) {
+  let u;
+  try {
+    u = url instanceof URL ? url : new URL(url);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "focusdial:") return null;
+  // focusdial://start parses with "start" as the host.
+  const kind = u.host || u.pathname.replace(/^\/+/, "");
+  if (kind === "start") {
+    const minutes = Number(u.searchParams.get("minutes"));
+    return { type: "start", minutes: Number.isInteger(minutes) && minutes > 0 && minutes <= 600 ? minutes : null };
+  }
+  if (kind === "log") return { type: "log" };
+  if (kind === "task") return { type: "task", title: (u.searchParams.get("title") || "").slice(0, 200) };
+  return null;
+}
+
+// Shared text -> a task title: the subject if there is one, plus a link
+// if the text has one; otherwise the text itself. Capped at 200 (the
+// tasks title limit).
+export function sharedToTaskTitle({ subject = "", text = "", title = "", url = "" } = {}) {
+  const clean = (s) => String(s || "").replace(/\s+/g, " ").trim();
+  const head = clean(subject) || clean(title);
+  const body = clean(text);
+  const link = clean(url) || (body.match(/https?:\/\/\S+/) || [])[0] || "";
+  let out;
+  if (head && link && !head.includes(link)) out = `${head} ${link}`;
+  else if (head) out = head;
+  else out = body || link;
+  return out.slice(0, 200);
+}
+
+export function onAppAction(fn) {
+  const offLink = onDeepLink((url) => {
+    const action = parseAppLink(url);
+    if (action) fn(action);
+  });
+  let shareHandle = null;
+  if (pluginAvailable("ShareTarget")) {
+    ShareTarget.takePending()
+      .then((d) => {
+        const title = sharedToTaskTitle(d || {});
+        if (title) fn({ type: "task", title });
+      })
+      .catch(() => {});
+    shareHandle = ShareTarget.addListener("shared", (d) => {
+      const title = sharedToTaskTitle(d || {});
+      if (title) fn({ type: "task", title });
+    });
+  }
+  return () => {
+    offLink();
+    shareHandle?.then((h) => h.remove()).catch(() => {});
+  };
+}
+
+// ---------- App lock ----------
+const LOCK_KEY = "fd-app-lock";
+export function appLockSupported() {
+  return pluginAvailable("AppLock");
+}
+export function isAppLockEnabled() {
+  try {
+    return appLockSupported() && localStorage.getItem(LOCK_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+export async function getAppLockStatus() {
+  if (!appLockSupported()) return { supported: false, available: false, enabled: false };
+  try {
+    const s = await AppLock.status();
+    return { supported: true, available: !!s.available, reason: s.reason || null, enabled: isAppLockEnabled() };
+  } catch {
+    return { supported: true, available: false, enabled: false };
+  }
+}
+// Turning it on asks for the fingerprint once, so nobody locks themselves
+// out with a sensor that doesn't work for them.
+export async function setAppLockEnabled(enabled) {
+  if (enabled) await AppLock.authenticate();
+  try {
+    if (enabled) localStorage.setItem(LOCK_KEY, "1");
+    else localStorage.removeItem(LOCK_KEY);
+  } catch {
+    // storage unavailable: the lock just won't stick
+  }
+  return getAppLockStatus();
+}
+export async function unlockApp() {
+  await AppLock.authenticate();
+}
+// Calls fn(true) when the app goes to the background and fn(false) when
+// it comes back. Returns an unsubscribe function.
+export function onAppActiveChange(fn) {
+  if (!isNativeApp()) return () => {};
+  const handle = App.addListener("appStateChange", ({ isActive }) => fn(!isActive));
+  return () => handle.then((h) => h.remove()).catch(() => {});
+}
+
+// ---------- Play Store review ----------
+// After a strong week, and at most every 120 days. Google Play decides
+// whether the card actually shows.
+const REVIEW_KEY = "fd-review-asked-at";
+export function maybeAskForReview({ goodWeek }) {
+  if (!goodWeek || !pluginAvailable("AppReview")) return;
+  try {
+    const last = Number(localStorage.getItem(REVIEW_KEY) || 0);
+    if (Date.now() - last < 120 * 24 * 60 * 60 * 1000) return;
+    localStorage.setItem(REVIEW_KEY, String(Date.now()));
+  } catch {
+    return;
+  }
+  AppReview.request().catch(() => {});
+}
+
+// Settings → This phone: Android's own dialogs to add the widget / tile.
+export async function getHomeWidgetStatus() {
+  if (!pluginAvailable("HomeWidget")) return { supported: false };
+  try {
+    const s = await HomeWidget.status();
+    return { supported: true, widgets: s.widgets || 0, canPinWidget: !!s.canPinWidget, canAddTile: !!s.canAddTile };
+  } catch {
+    return { supported: false };
+  }
+}
+export async function pinHomeWidget() {
+  await HomeWidget.pinWidget();
+}
+export async function addQuickSettingsTile() {
+  const r = await HomeWidget.addTile();
+  // StatusBarManager: 0 not added, 1 already added, 2 added.
+  return r?.result;
+}

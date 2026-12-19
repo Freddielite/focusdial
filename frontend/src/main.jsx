@@ -39,10 +39,32 @@ ReactDOM.createRoot(document.getElementById("root")).render(
   </React.StrictMode>
 );
 
+// The offline copy bundled in the Android app (scripts/build-offline-shell.mjs)
+// is only for while the live site can't be reached. As soon as it can,
+// go back to it: the live site has the newest version, and syncs what
+// was done offline on its first load (offline.js).
+const isOfflineShell = typeof window !== "undefined" && window.__FD_OFFLINE_SHELL__ === true;
+if (isOfflineShell) {
+  let leaving = false;
+  const backToLive = () => {
+    if (leaving) return;
+    fetch("/manifest.webmanifest", { cache: "no-store" })
+      .then((r) => {
+        if (!r.ok || leaving) return;
+        leaving = true;
+        window.location.replace("/");
+      })
+      .catch(() => {});
+  };
+  window.addEventListener("online", backToLive);
+  setInterval(backToLive, 20000);
+}
+
 // Registered after load so it never delays first paint. Guarded by a
 // feature check since this also needs to run fine in dev/preview
-// environments that may not support service workers.
-if ("serviceWorker" in navigator) {
+// environments that may not support service workers. Not from the
+// offline copy, which isn't the page the worker is for.
+if ("serviceWorker" in navigator && !isOfflineShell) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("/sw.js").catch((err) => {
       console.warn("Service worker registration failed:", err);

@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { startSession, postLearningEvent } from "../api.js";
+import { postLearningEvent } from "../api.js";
+import { startSession } from "../offline.js";
 import { useDeviceName } from "../hooks/useDeviceName.js";
-import { spring } from "../motion.js";
+import { spring, haptic } from "../motion.js";
 import { PRIORITY_WEIGHTS } from "../priorityWeights.js";
 import { hourLabel } from "../profile.js";
 import Collapse from "./Collapse.jsx";
@@ -114,6 +115,7 @@ export default function NextUpCard({
   async function start(key, tagId, taskId) {
     setError("");
     setStartingKey(key);
+    haptic("medium");
     try {
       await startSession(tagId || null, null, taskId || null, deviceName);
       window.dispatchEvent(new Event("fd-session-started-elsewhere"));

@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { haptic, spring } from "../motion.js";
-import { getRunningSession, startSession, stopSession, updateSession, updateTask } from "../api.js";
+// Offline-aware versions (offline.js): with no connection a session can
+// still be started, rated and stopped, and syncs when the phone is back.
+import { getRunningSession, startSession, stopSession, updateSession, updateTask } from "../offline.js";
+import { takeAppAction, onAppActionPosted } from "../appActions.js";
 import { formatClock, formatDuration } from "../format.js";
 import { showRunningSessionNotification, clearRunningSessionNotification, onSessionStoppedFromNotification } from "../push.js";
 import { matchTagForText } from "../analytics.js";
@@ -136,6 +139,7 @@ export default function TimerPanel({
   }, [running?.id, roomOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function pickLength(minutes) {
+    haptic("tick");
     setPlannedMinutes(minutes);
     setPrefs(writeSessionPrefs({ plannedMinutes: minutes, lengthPicked: true }));
   }
@@ -472,7 +476,10 @@ export default function TimerPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quality, running?.id]);
 
-  async function handleStart(tagIdOverride) {
+  // minutesOverride: a length chosen from outside the panel (the "Focus
+  // 25m" launcher shortcut), used for this session only.
+  async function handleStart(tagIdOverride, minutesOverride) {
+    const minutesToUse = minutesOverride || plannedMinutes;
     setBusy(true);
     setError(null);
     setConflict(null);
@@ -497,7 +504,7 @@ export default function TimerPanel({
       note: initialNote,
       source: "timer",
     };
-    optimistic.planned_minutes = plannedMinutes;
+    optimistic.planned_minutes = minutesToUse;
     reportRunning(optimistic);
     minimizedSessionId = null;
     haptic("medium");
@@ -510,7 +517,13 @@ export default function TimerPanel({
     setRoomOpen(true);
     setEditing(false);
     try {
-      const s = await startSession(tagToUse, initialNote, selectedTask || null, deviceName, plannedMinutes);
+      const tagRow = (tags || []).find((t) => t.id === tagToUse) || null;
+      const taskRow = selectedTask ? (tasks || []).find((t) => t.id === selectedTask) : null;
+      const s = await startSession(tagToUse, initialNote, selectedTask || null, deviceName, minutesToUse, {
+        tag_name: tagRow?.name || null,
+        tag_color: tagRow?.color || null,
+        task_title: taskRow?.title || null,
+      });
       setSelectedTag(tagToUse || "");
       setUserPickedTag(true);
       // Whatever was typed into quick-start already saved as the
@@ -569,6 +582,26 @@ export default function TimerPanel({
   // of being lost to a stop-and-restart. Useful on its own, and it's
   // also what a Deadline card's "Switch running timer to X" action
   // relies on when it's the one initiating the change instead.
+  // "Focus 25m" from the launcher shortcut (appActions.js): start right
+  // away, unless something is already running (then just show it). Through
+  // a ref so it uses this render's tag and task, not the first render's.
+  const handleStartRef = useRef(handleStart);
+  handleStartRef.current = handleStart;
+  useEffect(() => {
+    function run() {
+      const action = takeAppAction("start");
+      if (!action) return;
+      if (runningRef.current) {
+        setRoomOpen(true);
+        return;
+      }
+      handleStartRef.current(undefined, action.minutes || undefined);
+    }
+    run();
+    return onAppActionPosted((type) => type === "start" && run());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   async function handleRetag(newTagId) {
     if (!running || running.id == null) return;
     setRetagBusy(true);
@@ -598,8 +631,9 @@ export default function TimerPanel({
     setBusy(true);
     setError(null);
     try {
-      let completed = await stopSession(running.id, note.trim() || null, quality);
-      if (stopAtMs && Date.now() - stopAtMs > WRAP_BACKDATE_AFTER_MS) {
+      let completed = await stopSession(running.id, note.trim() || null, quality, { session: running, endedAt: stopAtMs });
+      // A stop saved offline already carries the real stop time.
+      if (!completed.local && !completed.queued && stopAtMs && Date.now() - stopAtMs > WRAP_BACKDATE_AFTER_MS) {
         const minEnd = new Date(running.started_at).getTime() + 1000;
         const endedAt = new Date(Math.max(stopAtMs, minEnd)).toISOString();
         completed = (await updateSession(running.id, { ended_at: endedAt }).catch(() => null)) || completed;

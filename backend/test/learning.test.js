@@ -159,7 +159,9 @@ test("reset of sessions forgets what was learned; export includes it", async () 
 const UTC = { timezone: "UTC", offsetMinutes: 0 };
 const TUESDAY = new Date("2026-12-15T19:05:00Z");
 const PAST_TUESDAYS = ["2026-12-08", "2026-12-01", "2026-11-24", "2026-11-17"];
-const OLDER_TUESDAYS = ["2026-11-10", "2026-11-03", "2026-10-27", "2026-10-20"];
+// Eight earlier Tuesdays: the model only starts holding nudges back once
+// six have a known outcome (nudgeBandit.js EXPLORE_UNTIL).
+const OLDER_TUESDAYS = ["2026-11-10", "2026-11-03", "2026-10-27", "2026-10-20", "2026-10-13", "2026-10-06", "2026-09-29", "2026-09-22"];
 
 async function nudgeUser({ answeredBefore }) {
   const { c, user } = await signUp(srv.base);
@@ -169,7 +171,7 @@ async function nudgeUser({ answeredBefore }) {
     const s = new Date(`${d}T19:10:00Z`);
     await pool.query(`INSERT INTO sessions (user_id, started_at, ended_at, source) VALUES ($1, $2, $3, 'manual')`, [user.id, s, new Date(s.getTime() + 25 * 60000)]);
   }
-  // Four earlier start nudges in that slot, delivered, answered or not.
+  // Earlier start nudges in that slot, delivered, answered or not.
   for (const d of OLDER_TUESDAYS) {
     const sent = new Date(`${d}T19:00:00Z`);
     await pool.query(`INSERT INTO habit_nudges (user_id, kind, local_date, local_hour, sent_at, delivered_to) VALUES ($1, 'start', $2, 19, $3, 1)`, [
@@ -200,13 +202,29 @@ test("a slot whose nudges keep getting ignored is held back, and the decision st
   assert.equal(quiet.rowCount, 0);
 });
 
+test("with only a few nudges judged, it never holds one back", async () => {
+  // The old back-off rule's case: 1 of 3 answered must still send.
+  _setNudgeRngForTests(() => 0.001);
+  const { c, user } = await signUp(srv.base);
+  await c.put("/api/settings", { timezone: "UTC", active_hours_start: 0, active_hours_end: 24, automation_idle_nudge: false });
+  for (const d of PAST_TUESDAYS) {
+    const s = new Date(`${d}T19:10:00Z`);
+    await pool.query(`INSERT INTO sessions (user_id, started_at, ended_at, source) VALUES ($1, $2, $3, 'manual')`, [user.id, s, new Date(s.getTime() + 25 * 60000)]);
+  }
+  for (const d of ["2026-11-10", "2026-11-03", "2026-10-27"]) {
+    await pool.query(`INSERT INTO habit_nudges (user_id, kind, local_date, local_hour, sent_at, delivered_to) VALUES ($1, 'start', $2, 19, $3, 1)`, [user.id, d, new Date(`${d}T19:00:00Z`)]);
+  }
+  const { rows } = await pool.query(`SELECT s.*, u.display_name FROM settings s JOIN users u ON u.id = s.user_id WHERE s.user_id = $1`, [user.id]);
+  assert.equal(await checkHabitNudge(user.id, UTC, rows[0], TUESDAY), true);
+});
+
 test("a slot whose nudges get answered keeps being sent", async () => {
   _setNudgeRngForTests(lcg(42));
   const { c, user, settings } = await nudgeUser({ answeredBefore: true });
   assert.equal(await checkHabitNudge(user.id, UTC, settings, TUESDAY), true);
   const res = await c.get("/api/habit/peaks?all=1");
   assert.equal(res.status, 200);
-  assert.ok(res.body.nudgesJudged >= 4);
+  assert.ok(res.body.nudgesJudged >= 8);
   const tue = res.body.days.find((d) => d.weekday === 2);
   assert.ok(tue.hours[0].responseRate > 0.5, `response rate ${tue.hours[0].responseRate}`);
 });

@@ -7,9 +7,9 @@ import {
   updateDeadline,
   logDeadlineProgress,
   getRunningSession,
-  startSession,
   updateSession,
 } from "../api.js";
+import { startSession } from "../offline.js";
 import { formatDuration, formatCountdown } from "../format.js";
 import { computeCapacityPace } from "../capacity.js";
 import { estimateMultiplier, WEEKDAYS } from "../profile.js";

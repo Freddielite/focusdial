@@ -147,6 +147,9 @@ export async function showRunningSessionNotification(session) {
   if (isNativeApp()) {
     return showNativeSessionNotification(session, new URL(API_BASE_URL, window.location.origin).href.replace(/\/$/, ""));
   }
+  // A session started offline (offline.js) has no server id yet, so the
+  // browser notification's Stop button would have nothing to call.
+  if (typeof session?.id === "string" && session.id.startsWith("local-")) return;
   if (!isWebPushSupported() || Notification.permission !== "granted") return;
   try {
     const reg = await navigator.serviceWorker.ready;

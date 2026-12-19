@@ -5,3 +5,4 @@ dist/
 # Firebase config for the Android app: lives only on the build machine
 # (see HANDOVER.md, "Push notifications in the Android app").
 frontend/android/app/google-services.json
+dist-offline

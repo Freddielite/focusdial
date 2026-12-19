@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { spring } from "../motion.js";
-import { createManualSession, updateTask } from "../api.js";
+import { createManualSession } from "../api.js";
+import { updateTask } from "../offline.js";
 import { toLocalInputValue } from "../format.js";
 import Dropdown from "./Dropdown.jsx";
 import { DateTimePicker } from "./DateTimeField.jsx";

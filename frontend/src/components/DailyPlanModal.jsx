@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { startSession } from "../api.js";
+import { startSession } from "../offline.js";
 import { useDeviceName } from "../hooks/useDeviceName.js";
 import { formatDuration } from "../format.js";
 import Sheet from "./Sheet.jsx";

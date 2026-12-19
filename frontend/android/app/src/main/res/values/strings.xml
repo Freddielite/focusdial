@@ -6,4 +6,24 @@
     <string name="custom_url_scheme">app.focusdial</string>
     <!-- Push notification channel; keep in sync with src/native.js and backend lib/fcm.js. -->
     <string name="default_notification_channel_id" translatable="false">focusdial</string>
+    <!-- Home-screen widget (FocusWidget) -->
+    <string name="widget_description">Today\'s focus time, what\'s next, and one-tap Start and Stop</string>
+    <string name="widget_today_empty">Today 0m</string>
+    <string name="widget_ready">Ready when you are</string>
+    <string name="widget_start">Start focus</string>
+    <string name="widget_start_minutes">Start %1$dm focus</string>
+    <string name="widget_stop">Stop</string>
+    <string name="widget_open">Open FocusDial</string>
+    <string name="widget_signed_out">Sign in to start from here</string>
+    <!-- Quick Settings tile (FocusTileService) -->
+    <string name="tile_label">Focus</string>
+    <!-- Launcher shortcuts (res/xml/shortcuts.xml) -->
+    <string name="shortcut_start_25">Focus 25m</string>
+    <string name="shortcut_start_25_long">Start a 25-minute focus session</string>
+    <string name="shortcut_start_50">Focus 50m</string>
+    <string name="shortcut_start_50_long">Start a 50-minute focus session</string>
+    <string name="shortcut_log">Log session</string>
+    <string name="shortcut_log_long">Log a past session</string>
+    <string name="shortcut_task">Add task</string>
+    <string name="shortcut_task_long">Add a task</string>
 </resources>

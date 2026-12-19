@@ -77,6 +77,7 @@ final class SessionNotifier {
             .putString("quality", s.quality)
             .putString("apiBase", s.apiBase)
             .apply();
+        redrawOutsideViews(ctx);
     }
 
     static Session load(Context ctx) {
@@ -95,6 +96,13 @@ final class SessionNotifier {
 
     static void forget(Context ctx) {
         prefs(ctx).edit().clear().apply();
+        redrawOutsideViews(ctx);
+    }
+
+    /** The widget and the Quick Settings tile show whether a session runs. */
+    private static void redrawOutsideViews(Context ctx) {
+        FocusWidget.refresh(ctx);
+        FocusTileService.refresh(ctx);
     }
 
     private static SharedPreferences prefs(Context ctx) {

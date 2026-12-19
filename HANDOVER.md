@@ -4266,7 +4266,9 @@ cron fallback replaces it on the next tick.
   (same "answered" rule as the 3-strike back-off), prior borrowed from
   the person's overall answer rate, same hour on other weekdays at 0.3
   weight, evidence half-life 45 days. Thompson sampling: send if the draw
-  is >= 0.3. Always sends until 3 nudges have a known outcome. A held-back
+  is >= 0.3. Always sends until 6 nudges have a known outcome (was 3
+  until the App round: with 1 of 3 answered it held nudges back at random,
+  which made a habit-nudge test flaky and was too eager on thin data). A held-back
   nudge is claimed with `habit_nudges.skipped = true` so later ticks in
   the hour don't re-roll; every "was a nudge sent?" query ignores skipped
   rows. Simulated over 20 weeks: an 80%-answered slot is always sent, a
@@ -4345,3 +4347,121 @@ the thresholds (15 effective labels, 0.3 send threshold, 30-day
 half-life, shift t >= 3) are reasoned and simulated, not tuned on real
 accounts. Worth a look after a few weeks: `learning_events` volume and
 `habit_nudges` skipped share.
+
+## App round: offline, widget, tile, shortcuts, sharing, polish (Dec 2026)
+
+**Goal.** Make the Android app feel like an app, not a website in a shell.
+Needs a new APK (native code changed). The web parts also improve the
+browser and installed-web-app versions.
+
+### 1. Instant open and offline
+- **Saved copy** (`frontend/src/offline.js`, IndexedDB, per user): every
+  successful load is saved. On open, AuthRoot opens straight into the app
+  for a returning user (cached user in localStorage) and App shows the
+  saved copy at once, then swaps in fresh data. Before this, a sleeping
+  Render backend meant a blank screen for up to a minute, and no
+  connection meant the sign-in screen.
+- **Offline actions:** session start / stop / rating and task add / finish
+  work with no connection. The offline-aware calls in offline.js try the
+  server and only on a *network* error (api.js `isNetworkError`; server
+  errors are not offline) do it locally and queue it (the outbox). Items
+  made offline get `local-...` ids, mapped to real ids as they sync.
+  `api.js` fails fast when `navigator.onLine` is false.
+- **Sync** (`flushOutbox`): in order, on load, on the `online` event,
+  every 30s while offline, and when the timer polls. Each action carries
+  its own Idempotency-Key, so an interrupted sync never saves twice. A
+  "try later" failure (network, 401, 429, 5xx) stops the sync and keeps
+  the rest; an outright refusal drops that one action so it can't block
+  the others. A session started offline while another device started one
+  is kept as a finished session up to the sync time (toast says so).
+- **Backend:** `/sessions/start` takes `started_at`, `/sessions/:id/stop`
+  takes `ended_at` (both within 24h back, 1 min ahead), and `POST
+  /sessions` takes `source: "timer"` + `planned_minutes`, so replayed
+  sessions keep their real times and stay timer sessions for the learning
+  models. Tests: `backend/test/offline-replay.test.js`.
+- **Unsynced actions are laid over loaded data** (`applyPending`), so
+  nothing seems to vanish before it syncs. Banners: "You're offline,
+  showing what's saved… N changes will sync" / "Syncing N changes…".
+- Sign-out and a 401 clear the saved copy, outbox and cached user.
+
+### 2. The bundled offline copy (Android)
+- `npm run build` now also runs `scripts/build-offline-shell.mjs`: a
+  second build of the same source with scripts, styles and fonts inlined
+  into one file, `dist/offline-app.html` (~1.5 MB).
+- `capacitor.config.json`: `server.hostname: "focusdial.vercel.app"`,
+  `server.errorPath: "offline-app.html"`. Capacitor serves the error page
+  from the APK at `https://focusdial.vercel.app/offline-app.html`: same
+  origin as the live site, so the cookie and IndexedDB are shared.
+  Checked against Capacitor 8's source (WebViewLocalServer, Bridge).
+- MainActivity loads it at once when there's no network at launch;
+  otherwise Capacitor falls back to it when the live load fails. It sets
+  `window.__FD_OFFLINE_SHELL__`; `main.jsx` then skips the service worker
+  and returns to `/` as soon as the site answers again.
+- Online behaviour and the push-to-deploy workflow are unchanged.
+
+### 3. Outside the app
+- **Widget** (`FocusWidget.java`, `layout/widget_focus.xml`): today's
+  total, the next task, a live timer while running, one Start / Stop
+  button. Data from `QuickStart` prefs, written by the app via
+  `HomeWidgetPlugin.update` (App.jsx: last session's tag, today's length,
+  today's total to the minute, Next up's top task). Redrawn on every
+  start/stop (SessionNotifier.save/forget) and on app resume.
+- **Quick Settings tile** (`FocusTileService.java`): tap to start/stop.
+- Both start natively via `SessionApi.start` (WebView cookie, like the
+  notification's Stop), then show the timer notification.
+- **Launcher shortcuts** (`res/xml/shortcuts.xml`): Focus 25m / 50m, Log
+  session, Add task, as `focusdial://start?minutes=25|log|task` links.
+  `native.js parseAppLink` → `appActions.js` → TimerPanel / TodayView /
+  TasksWidget take the action when on screen (survives a cold start).
+- **Share → FocusDial** (SEND text/plain → `ShareTargetPlugin`) opens
+  Add task filled in (`sharedToTaskTitle`). The installed web app gets
+  the same via `manifest.webmanifest` `share_target` (GET to `/`; the
+  shared fields' presence is the signal) and two web shortcuts.
+- Settings → **This phone**: one-tap "Add" for the widget
+  (`requestPinAppWidget`, Android 8+) and tile (`requestAddTileService`,
+  13+), and the fingerprint lock.
+
+### 4. Polish
+- **Back gesture**: closes the top menu / sheet / popup / focus room, then
+  goes to Today, then backgrounds the app (`initBackGesture`). Predictive
+  back enabled in the manifest.
+- **Launch screen**: `SplashScreen.installSplashScreen` (it was configured
+  but never installed); held until the page draws (max 3.5s). The in-app
+  JS splash is skipped in the new APK, so there aren't two in a row; it
+  still plays in browsers.
+- **Fingerprint lock** (`AppLockPlugin`, androidx.biometric): optional,
+  on open and after a minute away; turning it on asks once.
+- **Play review** (`AppReviewPlugin`, play:review): after finishing a
+  session in a strong week (5-day streak or 5h), after 2+ weeks of use,
+  at most every 120 days; Play decides whether to show it.
+- Haptics on Next up Start, length chips and "That's not right".
+- Fix from the previous round: the learned nudge timing now waits for 6
+  judged nudges (not 3) before holding any back.
+
+### Verified
+- Backend: full suite plus `offline-replay.test.js` against Postgres 16.
+- Frontend: `offline.test.js` (12, fake server: offline session →
+  timer session, interrupted sync, idempotent retry, conflict, refused
+  action), `app-links.test.js` (3), plus earlier suites; lint; build.
+- In Chrome against a local backend: backend unreachable → app opened
+  from the saved copy in 2s with the offline banner; started, rated and
+  stopped a session and added a task offline; back online → both synced
+  (timer session, 25 min, Focused; task open) and banner cleared. The
+  bundled `offline-app.html` cold-started fully offline (fonts included)
+  and returned to `/` when online. Share URL → filled-in task form;
+  `?start=25` → session with planned 25.
+- Java: compiled every app class with javac against hand-written
+  stand-ins for the Android/AndroidX/Capacitor/Play APIs used (no Android
+  SDK reachable here). Catches typos and type errors in our code, not
+  differences between the stand-ins and the real libraries.
+
+### Not verified
+- **Not built with Gradle or run on a phone** (Google's Android servers
+  are blocked here). First build will download androidx.biometric 1.1.0
+  and play:review 2.0.2. Things to check on the phone: widget appears and
+  Start/Stop work with the app closed; tile add + tap; shortcuts on
+  long-press; Share from Chrome; airplane mode → app opens offline; back
+  gesture closes sheets; lock after a minute away.
+- Starting from the widget/tile with the app fully closed may show the
+  timer as a normal (not pinned) notification on Android 12+: background
+  foreground-service limits; `startTimer` falls back on purpose.
