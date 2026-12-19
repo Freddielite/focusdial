@@ -4509,4 +4509,8 @@ browser and installed-web-app versions.
   which in the edge-to-edge Android app came out taller than the room
   itself; now `min-height: 100%` (fits exactly; still scrolls on a short
   phone) and the room's scrollbar is hidden.
+- **Focus room spacing.** The notice card sat 4px above the stats while a
+  stretchy spacer floated Stop & save further down. The spacer now sits
+  above the bottom group, and the notice, stats and button are spaced by
+  one `--room-gap` (14px) each (App.css "Bottom group").
 

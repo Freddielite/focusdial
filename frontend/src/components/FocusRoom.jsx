@@ -367,6 +367,11 @@ export default function FocusRoom({
                   </div>
                 </div>
 
+                {/* Spare height goes here, above the bottom group, so the
+                    notice, the stats and Stop & save sit together with the
+                    same gap between each (App.css "bottom group"). */}
+                <div className="fd-room__spacer" />
+
                 <AnimatePresence>
                   {timeUp && (
                     <motion.div
@@ -423,9 +428,8 @@ export default function FocusRoom({
                   </div>
                 </div>
 
-                <div className="fd-room__spacer" />
                 {error && <div className="fd-room__error">{error}</div>}
-                <button type="button" className="fd-room__primary" onClick={onStop} disabled={busy}>
+                <button type="button" className="fd-room__primary fd-room__primary--group" onClick={onStop} disabled={busy}>
                   <StopGlyph />
                   Stop &amp; save
                 </button>

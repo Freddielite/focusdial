@@ -8189,6 +8189,30 @@ summary:active {
   min-height: 14px;
 }
 
+/* Bottom group of the running room: notice(s), stats, Stop & save. The
+   spacer above takes the spare height; inside the group every gap is the
+   same --room-gap (the notice used to sit 4px above the stats while the
+   button floated further down). */
+.fd-room__inner {
+  --room-gap: 14px;
+}
+.fd-room__spacer + .fd-room__notice,
+.fd-room__spacer + .fd-room__stats {
+  margin-top: 0;
+}
+.fd-room__notice + .fd-room__notice,
+.fd-room__notice + .fd-room__stats {
+  margin-top: var(--room-gap);
+}
+.fd-room__stats + .fd-room__error,
+.fd-room__stats + .fd-room__primary--group,
+.fd-room__error + .fd-room__primary--group {
+  margin-top: var(--room-gap);
+}
+.fd-room__stats + .fd-room__error {
+  margin-bottom: 0;
+}
+
 .fd-room__primary {
   padding: clamp(16px, 2.6dvh, 24px);
   font-size: 20px;
