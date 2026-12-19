@@ -1725,6 +1725,9 @@ textarea:focus-visible {
   background: var(--page);
   color: var(--parchment);
   text-align: center;
+  /* Nothing behind the lock screen can be dragged or scrolled. */
+  touch-action: none;
+  overscroll-behavior: none;
 }
 .fd-lock svg {
   width: 48px;

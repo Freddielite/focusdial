@@ -173,27 +173,38 @@ function shortDate(d) {
 // Fingerprint lock (Settings → This phone): covers the app until the
 // phone's own fingerprint / face / PIN prompt succeeds. Asks once on its
 // own; the button asks again.
-// askSignal changes each time the app comes back to the front: the prompt
-// is only shown while the app is visible (asking while it's in the
-// background just fails).
+// Asks on mount, each time the app comes back to the front (askSignal),
+// and on every Unlock tap. Never blocks on an earlier request: the native
+// side (AppLockPlugin) keeps only the newest, shows it once the app is in
+// front, and answers "superseded" / "busy" for the ones it set aside,
+// which aren't failures. (An earlier version waited for the first request
+// to finish; Android had silently dropped it, so Unlock did nothing.)
 function AppLockScreen({ onUnlocked, askSignal }) {
   const [failed, setFailed] = useState(false);
-  const asking = useRef(false);
   const ask = useCallback(() => {
-    if (asking.current) return;
-    asking.current = true;
     setFailed(false);
     unlockApp()
       .then(onUnlocked)
-      .catch(() => setFailed(true))
-      .finally(() => {
-        asking.current = false;
+      .catch((err) => {
+        if (err?.code === "superseded" || err?.code === "busy") return;
+        setFailed(true);
       });
   }, [onUnlocked]);
   useEffect(() => {
-    if (!document.hidden) ask();
+    ask();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [askSignal]);
+  // Nothing behind the lock screen scrolls while it's up.
+  useEffect(() => {
+    const html = document.documentElement;
+    const prev = [html.style.overflow, document.body.style.overflow];
+    html.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+    return () => {
+      html.style.overflow = prev[0];
+      document.body.style.overflow = prev[1];
+    };
+  }, []);
   return (
     <div className="fd-lock" role="dialog" aria-modal="true" aria-label="FocusDial is locked">
       <FocusMark />

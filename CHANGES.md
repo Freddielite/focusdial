@@ -20,6 +20,10 @@
 - Settings → **This phone** to add the widget and tile in one tap; shows
   "Added" once they're there.
 - **Lock after:** immediately (default), 1, 5 or 15 minutes.
+- **Fixed: Unlock did nothing** when the lock was set to Immediately; the
+  fingerprint prompt now appears as soon as you're back in the app.
+- **Fixed: the lock screen and focus room could be dragged up and down**
+  with a scrollbar showing.
 - **Fixed: the focus room flickered every second** (the rolling clock's
   animation made the phone redraw the cards below it on every tick).
 

@@ -4493,4 +4493,20 @@ browser and installed-web-app versions.
   unlocking. Rules are pure functions (`lockOnLeave` / `lockOnReturn` in
   native.js), tested in `frontend/test/app-links.test.js`. The prompt is
   only shown while the app is in front (re-asked on each return).
+- **Unlock did nothing (second phone test).** With "Lock after:
+  Immediately" the web app asked for the fingerprint as the app left, but
+  Capacitor reports leaving from onStop, after Android has saved the
+  activity state, and androidx.biometric silently drops a prompt started
+  then (no callback). The JS waited on that request forever and ignored
+  Unlock taps. Now `AppLockPlugin` holds a request made while the app
+  isn't resumed and shows it on ON_RESUME; keeps only the newest request
+  ("superseded" / "busy" for the others, ignored by the web app); and
+  AppLockScreen never blocks on an earlier request. native.js counts
+  in-flight requests so the prompt can't re-lock the app.
+- **Lock screen and focus room could be dragged up and down** with a
+  scrollbar. Lock screen: `touch-action: none`, page scrolling frozen
+  while locked. Focus room: `.fd-room__inner` had `min-height: 100dvh`,
+  which in the edge-to-edge Android app came out taller than the room
+  itself; now `min-height: 100%` (fits exactly; still scrolls on a short
+  phone) and the room's scrollbar is hidden.
 

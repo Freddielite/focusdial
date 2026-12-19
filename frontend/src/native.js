@@ -579,12 +579,17 @@ export function lockOnReturn({ awayMs, afterSeconds, quickTrip, authSettling }) 
   return awayMs >= afterSeconds * 1000;
 }
 
+// Requests still waiting or on screen; while any is, leaving and coming
+// back is the prompt's doing, not the person's.
+let authInFlight = 0;
 async function authenticate() {
+  authInFlight += 1;
   authUntil = Infinity;
   try {
     await AppLock.authenticate();
   } finally {
-    authUntil = Date.now() + 2000;
+    authInFlight -= 1;
+    if (authInFlight === 0) authUntil = Date.now() + 2000;
   }
 }
 export function appLockSupported() {

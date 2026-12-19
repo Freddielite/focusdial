@@ -8100,11 +8100,19 @@ summary:active {
 .fd-room {
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* Still scrolls on a phone too short for it, but never shows a bar. */
+  scrollbar-width: none;
+}
+.fd-room::-webkit-scrollbar {
+  display: none;
 }
 
+/* Fill the room exactly, not 100dvh: in the Android app (edge to edge)
+   100dvh came out a few pixels taller than the room itself, so the whole
+   room could be dragged up and down with a scrollbar showing even though
+   everything fit (Dec 2026 recording). */
 .fd-room__inner {
   min-height: 100%;
-  min-height: 100dvh;
   padding: calc(14px + env(safe-area-inset-top)) 20px calc(16px + env(safe-area-inset-bottom));
 }
 
