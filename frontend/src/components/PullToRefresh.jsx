@@ -3,6 +3,11 @@ import { motion } from "framer-motion";
 import FocusMark from "./FocusMark.jsx";
 
 const THRESHOLD = 52; // px of pull needed to trigger a refresh on release
+const DEAD_ZONE = 10; // px of downward drag before a touch counts as a pull rather than a tap
+// Touches that start here are never a pull: the tab bar (a finger that
+// drifts a few px down while tapping it used to be swallowed as a pull and
+// cancelled the tap), full-screen layers, sheets and menus.
+const NO_PULL = ".fd-tabnav, .fd-room, .fd-lock, .fd-modal-overlay, [role=\"dialog\"], [role=\"menu\"], [role=\"listbox\"]";
 const MAX_PULL = 64; // px past which further dragging stops adding visual pull (diminishing resistance)
 
 // body already has overscroll-behavior-y: contain (see App.css), so the
@@ -25,19 +30,24 @@ export default function PullToRefresh({ onRefresh, children }) {
   useEffect(() => {
     function onTouchStart(e) {
       if (window.scrollY > 0 || refreshingRef.current) return;
+      if (e.target instanceof Element && e.target.closest(NO_PULL)) return;
       startY.current = e.touches[0].clientY;
       pulling.current = true;
-      setDragging(true);
     }
 
     function onTouchMove(e) {
       if (!pulling.current || startY.current == null) return;
       const delta = e.touches[0].clientY - startY.current;
-      if (delta <= 0) {
-        pullRef.current = 0;
-        setPull(0);
+      // A tap always wobbles a little: do nothing (no state change, no
+      // preventDefault) until the finger has clearly dragged down.
+      if (delta <= DEAD_ZONE) {
+        if (pullRef.current !== 0) {
+          pullRef.current = 0;
+          setPull(0);
+        }
         return;
       }
+      setDragging(true);
       // Rubber-band: the further past MAX_PULL you drag, the less it
       // actually moves - matches the "give" native overscroll has instead
       // of tracking the finger 1:1 forever.
@@ -48,7 +58,7 @@ export default function PullToRefresh({ onRefresh, children }) {
       // progress - without this, dragging down at scrollY 0 does nothing
       // visually (nothing to scroll to) so it reads as an inert gesture
       // instead of a smooth pull.
-      if (delta > 4) e.preventDefault();
+      e.preventDefault();
     }
 
     async function onTouchEnd() {

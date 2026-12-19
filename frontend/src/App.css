@@ -6087,9 +6087,15 @@ body {
   background: var(--ink);
   border: 1px solid var(--ink-line);
   box-shadow: var(--nav-shadow);
+  /* A tap that drifts a few px must stay a tap: with pan allowed, the
+     WebView can start scrolling the page from the bar and drop the click. */
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .fd-tabnav__btn {
+  touch-action: none;
   position: relative;
   z-index: 1;
   display: inline-flex;
