@@ -2,7 +2,15 @@ import { asyncRouter } from "../lib/asyncRouter.js";
 import { pool } from "../db.js";
 import { sendPushToUser } from "../lib/push.js";
 import { googleConfigured, getAuthedClient, getCalendarClient, fetchSyncTokenBaseline } from "../lib/google.js";
-import { trainQualityModel } from "../lib/qualityModel.js";
+import { QUALITY_MODEL_VERSION, COMPLETION_MODEL_VERSION } from "../lib/qualityModel.js";
+import { retrainUserModels } from "../lib/modelTraining.js";
+import { decideNudge } from "../lib/nudgeBandit.js";
+
+// Randomness for the learned nudge timing; tests pin it.
+let nudgeRng = Math.random;
+export function _setNudgeRngForTests(fn) {
+  nudgeRng = fn || Math.random;
+}
 import { shiftToLocal, localToUtc, localDateISO, localHour, localWeekKey, nextOccurrenceLocal } from "../lib/time.js";
 import { computePeakHours } from "../lib/habitModel.js";
 import { fetchHabitHistory } from "../lib/habitData.js";
@@ -321,7 +329,7 @@ export async function checkIdleNudge(userId, tz, settings, now = new Date()) {
 
   // A "your usual time" nudge just went out: don't stack a second,
   // generic one on top of it.
-  const { rows: habitRecent } = await pool.query(`SELECT 1 FROM habit_nudges WHERE user_id = $1 AND sent_at > $2 LIMIT 1`, [
+  const { rows: habitRecent } = await pool.query(`SELECT 1 FROM habit_nudges WHERE user_id = $1 AND sent_at > $2 AND NOT skipped LIMIT 1`, [
     userId,
     new Date(now.getTime() - HABIT_QUIET_MINUTES * 60000),
   ]);
@@ -429,7 +437,7 @@ export async function checkHabitNudge(userId, tz, settings, now = new Date()) {
   if (activity[0].logged_since || !activity[0].recent) return false;
 
   const todayKey = localDateISO(nowLocal);
-  const { rows: sent } = await pool.query(`SELECT sent_at, local_date FROM habit_nudges WHERE user_id = $1 AND sent_at >= $2`, [
+  const { rows: sent } = await pool.query(`SELECT sent_at, local_date FROM habit_nudges WHERE user_id = $1 AND sent_at >= $2 AND NOT skipped`, [
     userId,
     new Date(now.getTime() - 24 * 60 * 60 * 1000),
   ]);
@@ -442,7 +450,7 @@ export async function checkHabitNudge(userId, tz, settings, now = new Date()) {
                     WHERE s.user_id = n.user_id
                       AND s.started_at BETWEEN n.sent_at - interval '30 minutes' AND n.sent_at + interval '3 hours') AS answered
      FROM habit_nudges n
-     WHERE n.user_id = $1 AND n.kind = 'start' AND n.delivered_to > 0
+     WHERE n.user_id = $1 AND n.kind = 'start' AND n.delivered_to > 0 AND NOT n.skipped
      ORDER BY n.sent_at DESC LIMIT 3`,
     [userId]
   );
@@ -452,6 +460,32 @@ export async function checkHabitNudge(userId, tz, settings, now = new Date()) {
     now.getTime() - new Date(lastStarts[0].sent_at).getTime() < HABIT_BACKOFF_DAYS * 24 * 60 * 60 * 1000
   ) {
     return false;
+  }
+
+  // Learned timing (lib/nudgeBandit.js): has a start nudge in this slot
+  // tended to get a session going? Slots that get ignored are sent less
+  // often. A "don't send" is still claimed, marked skipped, so later
+  // ticks in the same hour don't re-roll the decision.
+  if (due.kind === "start") {
+    const { rows: outcomes } = await pool.query(
+      `SELECT n.sent_at, n.local_date::text AS local_date, n.local_hour,
+              EXISTS (SELECT 1 FROM sessions s
+                      WHERE s.user_id = n.user_id
+                        AND s.started_at BETWEEN n.sent_at - interval '30 minutes' AND n.sent_at + interval '3 hours') AS answered
+       FROM habit_nudges n
+       WHERE n.user_id = $1 AND n.kind = 'start' AND n.delivered_to > 0 AND NOT n.skipped
+         AND n.sent_at < $2::timestamptz - interval '3 hours' AND n.sent_at > $2::timestamptz - interval '180 days'`,
+      [userId, now]
+    );
+    const decision = decideNudge(outcomes, { weekday, hour: due.peakHour }, now, nudgeRng);
+    if (!decision.send) {
+      await pool.query(
+        `INSERT INTO habit_nudges (user_id, kind, local_date, local_hour, sent_at, skipped) VALUES ($1, 'start', $2, $3, $4, true)
+         ON CONFLICT (user_id, kind, local_date, local_hour) DO NOTHING`,
+        [userId, todayKey, due.peakHour, now]
+      );
+      return false;
+    }
   }
 
   // Claim first, send second: the unique key means only one of two
@@ -536,49 +570,33 @@ function localMondayKey(localDate) {
   return localDateISO(monday);
 }
 
-// Refits this user's session-quality model (see lib/qualityModel.js)
-// against their full session history, once every 7 days - not tied to
-// a specific weekday/hour the way checkWeeklyDigest is, since there's
-// no user-facing moment this needs to land on; it just needs to happen
-// roughly weekly and self-correct if a tick gets missed, rather than
-// depend on the cron firing during one specific hour-long window.
-// Silent: unlike every other check in this file, nothing here sends a
-// push or toast - it only updates quality_models, which
-// priorityEngine.js's predictedQualityScore reads from on the
-// frontend. No automation_* settings toggle for this one: there's
-// nothing to opt out of being notified about, since it never notifies.
-async function checkQualityModelTraining(userId) {
-  const { rows: existing } = await pool.query(`SELECT trained_at FROM quality_models WHERE user_id = $1`, [userId]);
-  if (existing.length && new Date(existing[0].trained_at).getTime() > Date.now() - 7 * 24 * 60 * 60 * 1000) {
-    return false; // retrained within the last week already
+// Fallback refit of this user's models (lib/modelTraining.js). Since
+// "Adaptive learning" the models are refit a few seconds after sessions
+// change (routes/sessions.js calls scheduleRetrain), so this only has to
+// catch what that missed: a server restart before a scheduled fit ran, a
+// model stored by an older version (quality-1 was trained on UTC hours,
+// see lib/qualityModel.js), or a model older than a day, so recency
+// weighting keeps moving even for someone who isn't logging. Silent: it
+// never notifies, so there is no automation_* setting for it.
+export async function checkQualityModelTraining(userId, tz = undefined) {
+  const { rows: existing } = await pool.query(`SELECT model, completion_model, trained_at FROM quality_models WHERE user_id = $1`, [userId]);
+  const row = existing[0];
+  const fresh = row && new Date(row.trained_at).getTime() > Date.now() - 24 * 60 * 60 * 1000;
+  const current =
+    row && (row.model == null || row.model.version === QUALITY_MODEL_VERSION) && (row.completion_model == null || row.completion_model.version === COMPLETION_MODEL_VERSION);
+  if (fresh && current) return false;
+
+  // Users with nothing trained yet are retried at most once a day,
+  // instead of reloading their whole history every tick.
+  if (!row) {
+    const { rows: attemptRows } = await pool.query(`SELECT quality_model_attempted_at FROM settings WHERE user_id = $1`, [userId]);
+    const attempted = attemptRows[0]?.quality_model_attempted_at;
+    if (attempted && new Date(attempted).getTime() > Date.now() - 24 * 60 * 60 * 1000) return false;
+    await pool.query(`UPDATE settings SET quality_model_attempted_at = now() WHERE user_id = $1`, [userId]);
   }
 
-  // Users without a model yet (too few labeled sessions) are retried at
-  // most once a day, instead of reloading their whole history every tick.
-  const { rows: attemptRows } = await pool.query(`SELECT quality_model_attempted_at FROM settings WHERE user_id = $1`, [userId]);
-  const attempted = attemptRows[0]?.quality_model_attempted_at;
-  if (!existing.length && attempted && new Date(attempted).getTime() > Date.now() - 24 * 60 * 60 * 1000) return false;
-  await pool.query(`UPDATE settings SET quality_model_attempted_at = now() WHERE user_id = $1`, [userId]);
-
-  const { rows: sessions } = await pool.query(
-    `SELECT id, tag_id, task_id, started_at, ended_at, quality FROM sessions
-     WHERE user_id = $1 AND ended_at IS NOT NULL
-     ORDER BY started_at DESC LIMIT 20000`,
-    [userId]
-  );
-
-  const model = trainQualityModel(sessions);
-  // Not enough (or not balanced enough) labeled data yet - leave
-  // whatever model (if any) is already stored untouched rather than
-  // overwriting a working model with nothing, or erroring.
-  if (!model) return false;
-
-  await pool.query(
-    `INSERT INTO quality_models (user_id, model, trained_at) VALUES ($1, $2, now())
-     ON CONFLICT (user_id) DO UPDATE SET model = $2, trained_at = now()`,
-    [userId, JSON.stringify(model)]
-  );
-  return true;
+  const result = await retrainUserModels(userId, { tz });
+  return result.quality || result.completion;
 }
 
 // Configurable "here's your week" push (day/hour come from Settings - // see the db.js column comments on weekly_digest_day_of_week/hour - // defaulting to Sunday evening for anyone who hasn't touched the
@@ -900,7 +918,7 @@ async function runTick(res) {
           : { skipped: "disabled" };
         // Always runs, no settings gate - see checkQualityModelTraining's
         // own comment for why (nothing to opt out of; it never notifies).
-        const qualityModelRetrained = await checkQualityModelTraining(userId);
+        const qualityModelRetrained = await checkQualityModelTraining(userId, tz);
 
         perUser.push({
           userId,

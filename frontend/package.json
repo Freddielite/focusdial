@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "lint": "eslint src public/sw.js public/offline.js",
+    "lint": "eslint --ext .js,.jsx src public/sw.js public/offline.js",
     "android:sync": "vite build && cap sync android",
     "android:open": "cap open android",
     "test": "node --test test/*.test.js"

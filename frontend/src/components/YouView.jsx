@@ -2,7 +2,8 @@ import { cloneElement } from "react";
 import { motion } from "framer-motion";
 import { spring } from "../motion.js";
 import { formatDuration } from "../format.js";
-import { WEEKDAYS, hourLabel } from "../profile.js";
+import { WEEKDAYS, hourLabel, rhythmShiftText } from "../profile.js";
+import { isCorrected, signatureFor, describeRankingShift } from "../learning.js";
 
 // The "You" page: the focus profile (profile.js) as a portrait rather
 // than a dashboard. Plain statements in the display serif, each with the
@@ -30,7 +31,19 @@ function Confidence({ level }) {
   );
 }
 
-function Note({ statement, evidence, confidence, children, index }) {
+// "That's not right": tells the app a finding is wrong (backend
+// routes/learning.js). The finding is set aside and stops steering
+// anything it steered, and the app looks again with fresher data later.
+function CorrectButton({ onCorrect }) {
+  if (!onCorrect) return null;
+  return (
+    <button type="button" className="fd-you__correct" onClick={onCorrect}>
+      That&apos;s not right
+    </button>
+  );
+}
+
+function Note({ statement, evidence, confidence, children, index, onCorrect }) {
   return (
     <motion.article
       className="fd-card fd-you__note"
@@ -43,6 +56,7 @@ function Note({ statement, evidence, confidence, children, index }) {
       <div className="fd-you__evidence">
         <span>{evidence}</span>
         {confidence && <Confidence level={confidence} />}
+        <CorrectButton onCorrect={onCorrect} />
       </div>
     </motion.article>
   );
@@ -54,15 +68,150 @@ const compactHours = (hours) => (hours < 1 ? `${Math.round(hours * 60)}m` : `${h
 const pct = (x) => `${Math.round(x * 100)}%`;
 const window2 = (p) => `${hourLabel(p.startHour)}–${hourLabel(p.endHour)}`;
 
-export default function YouView({ profile, userName }) {
-  if (!profile) return null;
-  const { weekday, sweetSpot, peakWindow, estimates, followThrough, warnings, forecast, changes, weeklyNote } = profile;
-  const notes = [];
+// Plain names for Next up's factors, for "how I rank for you".
+const FACTOR_LABEL = {
+  urgency: "deadlines",
+  staleness: "tasks that have been waiting",
+  categoryBalance: "tags you've neglected",
+  effortFit: "tasks that fit their usual time",
+  energyFit: "the kind of work you usually do at that hour",
+  predictedQuality: "when your focus tends to be good",
+  peakFit: "your peak hours",
+};
 
-  if (peakWindow) {
+// A fitted model's confidence (0..1) as the page's three-dot scale.
+function modelConfidence(c) {
+  return c >= 0.65 ? "high" : c >= 0.35 ? "medium" : "low";
+}
+
+const CORRECTED_LABEL = {
+  peakWindow: "your peak hours",
+  sweetSpot: "your best session length",
+  weekday: "your usual hours by weekday",
+  estimates: "how your estimates run",
+  followThrough: "your follow-through",
+  rhythmShift: "a change in your rhythm",
+  lengthToday: "today's session length",
+};
+
+export default function YouView({ profile, userName, learned = null }) {
+  if (!profile) return null;
+  const { weekday, sweetSpot, peakWindow, estimates, followThrough, warnings, forecast, changes, weeklyNote, rhythmShift } = profile;
+  const notes = [];
+  const corrections = learned?.corrections || null;
+  // Findings set aside by "That's not right", listed at the bottom with Undo.
+  const correctedKeys = [];
+  // True if this finding should show; records it as corrected otherwise.
+  const shows = (key, value) => {
+    if (!value) return false;
+    if (isCorrected(corrections, key, signatureFor[key](value))) {
+      correctedKeys.push(key);
+      return false;
+    }
+    return true;
+  };
+  const correct = (key, value) => (learned?.onCorrect ? () => learned.onCorrect(key, signatureFor[key](value)) : undefined);
+
+  // ---- What the app is picking up: things learned from reactions and
+  // from the fitted models, as opposed to the summaries below. ----
+  const learning = [];
+  if (rhythmShift && !rhythmShift.ignored && shows("rhythmShift", rhythmShift)) {
+    learning.push(
+      <Note
+        key="shift"
+        statement={<>{rhythmShiftText(rhythmShift)}.</>}
+        evidence={`Compared ${rhythmShift.activeDaysAfter} active days since then with the weeks before.${
+          rhythmShift.kind === "time" && peakWindow?.sinceShift ? " Your peak hours are now learned from the new pattern only." : ""
+        }`}
+        confidence={rhythmShift.confidence}
+        onCorrect={correct("rhythmShift", rhythmShift)}
+      />
+    );
+  } else if (rhythmShift?.ignored) {
+    correctedKeys.push("rhythmShift");
+  }
+
+  const lengthToday = learned?.lengthToday || null;
+  if (lengthToday) {
+    learning.push(
+      <Note
+        key="length-today"
+        statement={
+          lengthToday.shortDay ? (
+            <>
+              Right now, <em>short sessions</em> are landing best.
+            </>
+          ) : (
+            <>
+              Today looks like a <em>{lengthToday.minutes}-minute</em> day.
+            </>
+          )
+        }
+        evidence={`You finish about ${pct(lengthToday.probability)} of ${lengthToday.minutes}-minute sessions at this time of day, after the day you've had so far. New sessions start at this length.`}
+        confidence={modelConfidence(lengthToday.confidence)}
+        onCorrect={correct("lengthToday", lengthToday)}
+      />
+    );
+  }
+
+  const ranking = describeRankingShift(learned?.nextup);
+  if (ranking && (ranking.more.length || ranking.less.length)) {
+    const more = ranking.more.slice(0, 2).map((r) => FACTOR_LABEL[r.key]);
+    const less = ranking.less.slice(0, 2).map((r) => FACTOR_LABEL[r.key]);
+    learning.push(
+      <Note
+        key="ranking"
+        statement={
+          more.length && less.length ? (
+            <>
+              When you pick what&apos;s next, you go for <em>{more.join(" and ")}</em> over <em>{less.join(" or ")}</em>.
+            </>
+          ) : more.length ? (
+            <>
+              When you pick what&apos;s next, you lean toward <em>{more.join(" and ")}</em>.
+            </>
+          ) : (
+            <>
+              When you pick what&apos;s next, <em>{less.join(" and ")}</em> matter less to you than the defaults assumed.
+            </>
+          )
+        }
+        evidence={`Learned from ${ranking.picks} picks and ${ranking.skips} skips in Next up, which now ranks your tasks this way.`}
+        confidence={ranking.reactions >= 25 ? "high" : ranking.reactions >= 12 ? "medium" : "low"}
+      />
+    );
+  }
+
+  const qm = learned?.qualityModel || null;
+  if (qm) {
+    const parts = [];
+    if (qm.ratings) parts.push(`${qm.ratings} focus rating${qm.ratings === 1 ? "" : "s"}`);
+    if (qm.implicit) parts.push(`${qm.implicit} timer session${qm.implicit === 1 ? "" : "s"} you finished or stopped early`);
+    learning.push(
+      <Note
+        key="model"
+        statement={
+          qm.confidence >= 0.65 ? (
+            <>
+              I know <em>when your sessions go well</em>, and Next up leans on it.
+            </>
+          ) : (
+            <>
+              I&apos;m still learning <em>when your sessions go well</em>.
+            </>
+          )
+        }
+        evidence={`From ${parts.join(" and ") || "your sessions"}, recent ones counting most. It updates a few seconds after every session.`}
+        confidence={modelConfidence(qm.confidence)}
+      />
+    );
+  }
+
+  if (shows("peakWindow", peakWindow)) {
     notes.push(
       <Note
         key="peak"
+        onCorrect={correct("peakWindow", peakWindow)}
         statement={
           peakWindow.basis === "ratings" ? (
             <>
@@ -74,15 +223,18 @@ export default function YouView({ profile, userName }) {
             </>
           )
         }
-        evidence={`${pct(peakWindow.share)} of your ${peakWindow.basis === "ratings" ? "well-rated " : ""}focus time falls in those two hours · last 90 days, ${peakWindow.sessions} sessions`}
+        evidence={`${pct(peakWindow.share)} of your ${peakWindow.basis === "ratings" ? "well-rated " : ""}focus time falls in those two hours · ${
+          peakWindow.sinceShift ? "since your rhythm changed" : "last 90 days"
+        }, ${peakWindow.sessions} sessions`}
         confidence={peakWindow.confidence}
       />
     );
   }
 
-  if (sweetSpot) {
+  if (shows("sweetSpot", sweetSpot)) {
     notes.push(
       <Note
+        onCorrect={correct("sweetSpot", sweetSpot)}
         key="sweet"
         statement={
           sweetSpot.basis === "ratings" ? (
@@ -107,13 +259,14 @@ export default function YouView({ profile, userName }) {
     );
   }
 
-  if (weekday) {
+  if (shows("weekday", weekday)) {
     const max = Math.max(...weekday.hours, 0.01);
     // Monday-first, like the rest of the app.
     const order = [1, 2, 3, 4, 5, 6, 0];
     notes.push(
       <Note
         key="week"
+        onCorrect={correct("weekday", weekday)}
         statement={
           weekday.varied ? (
             <>
@@ -148,11 +301,12 @@ export default function YouView({ profile, userName }) {
     );
   }
 
-  if (estimates) {
+  if (shows("estimates", estimates)) {
     const w = estimates.worst;
     notes.push(
       <Note
         key="est"
+        onCorrect={correct("estimates", estimates)}
         statement={
           w ? (
             w.ratio > 1 ? (
@@ -176,13 +330,14 @@ export default function YouView({ profile, userName }) {
     );
   }
 
-  if (followThrough.planned || followThrough.deadlines) {
+  if ((followThrough.planned || followThrough.deadlines) && shows("followThrough", followThrough)) {
     const parts = [];
     if (followThrough.planned) parts.push(`finish ${pct(followThrough.planned.rate)} of the blocks you plan`);
     if (followThrough.deadlines) parts.push(`meet ${pct(followThrough.deadlines.rate)} of your deadlines`);
     notes.push(
       <Note
         key="follow"
+        onCorrect={correct("followThrough", followThrough)}
         statement={<>You {parts.join(" and ")}.</>}
         evidence={[
           followThrough.planned && `${followThrough.planned.n} planned sessions in the last 60 days`,
@@ -217,7 +372,7 @@ export default function YouView({ profile, userName }) {
     );
   }
 
-  const nothingYet = notes.length === 0 && warnings.length === 0 && changes.length === 0;
+  const nothingYet = notes.length === 0 && learning.length === 0 && warnings.length === 0 && changes.length === 0;
 
   return (
     <div className="fd-you">
@@ -228,8 +383,8 @@ export default function YouView({ profile, userName }) {
       </h1>
       <p className="fd-lede">
         {userName ? `${userName}, this` : "This"} is built from {profile.sessionCount} sessions
-        {profile.ratedCount ? `, ${profile.ratedCount} of them rated` : ""}. It only says what your data backs up, and the planner
-        and suggestions use it.
+        {profile.ratedCount ? `, ${profile.ratedCount} of them rated` : ""}. It only says what your data backs up, keeps learning as
+        you go, and the planner and suggestions use it. If something here is wrong, say so and it&apos;ll stop using it.
       </p>
 
       {nothingYet && (
@@ -266,6 +421,15 @@ export default function YouView({ profile, userName }) {
         </section>
       )}
 
+      {learning.length > 0 && (
+        <>
+          <h2 className="fd-section-title fd-section-title--spaced">
+            <em>What</em> I&apos;m picking up
+          </h2>
+          <div className="fd-you__notes">{learning.map((n, i) => cloneElement(n, { index: i }))}</div>
+        </>
+      )}
+
       {notes.length > 0 && (
         <>
           <h2 className="fd-section-title fd-section-title--spaced">
@@ -291,6 +455,25 @@ export default function YouView({ profile, userName }) {
             ))}
           </div>
         </>
+      )}
+
+      {correctedKeys.length > 0 && learned?.onUndoCorrection && (
+        <div className="fd-card fd-you__corrected" aria-label="Things you corrected">
+          <p>
+            You said {correctedKeys.length === 1 ? "this wasn't" : "these weren't"} right, so the app has stopped using{" "}
+            {correctedKeys.length === 1 ? "it" : "them"} and will look again with fresher data:
+          </p>
+          <ul>
+            {[...new Set(correctedKeys)].map((k) => (
+              <li key={k}>
+                <span>{CORRECTED_LABEL[k] || k}</span>
+                <button type="button" onClick={() => learned.onUndoCorrection(k)}>
+                  Undo
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </div>
   );

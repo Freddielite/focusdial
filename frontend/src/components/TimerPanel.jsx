@@ -75,6 +75,10 @@ export default function TimerPanel({
   initialRunning = null,
   // From the focus profile: the session length your focus holds best.
   sweetSpot = null,
+  // Adaptive learning (learning.js suggestLengthToday): the longest length
+  // you're likely to finish right now. Takes over from the sweet spot as
+  // the default when there is one.
+  lengthToday = null,
 }) {
   const [running, setRunning] = useState(initialRunning); // the running session row, or null
   // Mirrors `running` for callbacks registered once at mount (the 60s
@@ -93,10 +97,12 @@ export default function TimerPanel({
   // ---- Planned length, breaks, sound (see sessionPrefs.js) ----
   const [prefs, setPrefs] = useState(readSessionPrefs);
   const [plannedMinutes, setPlannedMinutes] = useState(() => effectivePlannedMinutes());
-  // Follow the sweet spot as it's learned, until you pick a length yourself.
+  // Follow what's learned (today's length, else the sweet spot) until you
+  // pick a length yourself.
+  const learnedMinutes = lengthToday?.minutes ?? sweetSpot?.minutes ?? null;
   useEffect(() => {
-    if (!prefs.lengthPicked && sweetSpot?.minutes) setPlannedMinutes(sweetSpot.minutes);
-  }, [sweetSpot?.minutes, prefs.lengthPicked]);
+    if (!prefs.lengthPicked && learnedMinutes) setPlannedMinutes(learnedMinutes);
+  }, [learnedMinutes, prefs.lengthPicked]);
   const [customOpen, setCustomOpen] = useState(false);
   const [timeUp, setTimeUp] = useState(false);
   // Session ids that have already chimed, so a re-render, a refresh of
@@ -943,7 +949,18 @@ export default function TimerPanel({
               )}
             </div>
           </div>
-          {sweetSpot && (
+          {lengthToday ? (
+            <div className="fd-length__hint">
+              {lengthToday.shortDay
+                ? `Short sessions are landing best right now. You finish about ${Math.round(lengthToday.probability * 100)}% of ${lengthToday.minutes}-minute ones at this point in the day.`
+                : `Today looks like a ${lengthToday.minutes}-minute day: you finish about ${Math.round(lengthToday.probability * 100)}% of sessions like this right now.`}
+              {plannedMinutes !== lengthToday.minutes && (
+                <button type="button" onClick={() => pickLength(lengthToday.minutes)}>
+                  Use {lengthToday.minutes}m
+                </button>
+              )}
+            </div>
+          ) : sweetSpot && (
             <div className="fd-length__hint">
               {sweetSpot.basis === "ratings"
                 ? `Your focus holds best around ${sweetSpot.minutes} min.`

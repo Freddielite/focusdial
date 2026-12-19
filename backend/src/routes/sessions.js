@@ -1,7 +1,21 @@
 import { pool } from "../db.js";
 import { asyncRouter } from "../lib/asyncRouter.js";
+import { scheduleRetrain } from "../lib/modelTraining.js";
 
 export const sessionsRouter = asyncRouter();
+
+// Any successful change to sessions (stop, rate, add, edit, delete) is
+// new evidence for the per-user models, so schedule a refit a few
+// seconds later (lib/modelTraining.js coalesces bursts). Starting a
+// session changes nothing they learn from.
+sessionsRouter.use((req, res, next) => {
+  if (req.method !== "GET" && req.path.startsWith("/sessions") && !req.path.endsWith("/start") && req.userId) {
+    res.on("finish", () => {
+      if (res.statusCode < 300) scheduleRetrain(req.userId);
+    });
+  }
+  next();
+});
 
 // Persisting the running session to the database (rather than only
 // holding it in frontend memory/localStorage) means a page refresh or

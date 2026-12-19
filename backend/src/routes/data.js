@@ -15,7 +15,16 @@ export const dataRouter = asyncRouter();
 // database. Every statement is scoped to the requesting user's own rows
 // only - $1 is always req.userId.
 const CATEGORY_SQL = {
-  sessions: `DELETE FROM sessions WHERE user_id = $1`,
+  // Clearing sessions also forgets everything learned from them: the
+  // fitted models, the Next up adjustments and corrections, and the
+  // reactions log (lib/modelTraining.js, routes/learning.js). Otherwise a
+  // "fresh start" would keep ranking and suggesting from the old data.
+  sessions: [
+    `DELETE FROM sessions WHERE user_id = $1`,
+    `DELETE FROM quality_models WHERE user_id = $1`,
+    `DELETE FROM user_models WHERE user_id = $1`,
+    `DELETE FROM learning_events WHERE user_id = $1`,
+  ],
   tags: `DELETE FROM tags WHERE user_id = $1`,
   budgets: `DELETE FROM budgets WHERE user_id = $1`,
   deadlines: `DELETE FROM deadlines WHERE user_id = $1`,
@@ -75,7 +84,7 @@ dataRouter.post("/data/reset", async (req, res) => {
     const cleared = [];
     // De-duplicate so passing the same category twice can't double-run.
     for (const category of [...new Set(categories)]) {
-      await client.query(CATEGORY_SQL[category], [req.userId]);
+      for (const sql of [].concat(CATEGORY_SQL[category])) await client.query(sql, [req.userId]);
       cleared.push(category);
     }
     await client.query("COMMIT");

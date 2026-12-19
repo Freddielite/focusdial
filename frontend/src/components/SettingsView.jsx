@@ -709,9 +709,25 @@ function HabitPeaks({ tagId }) {
   } else {
     text = data.days.map((d) => `${WEEKDAY_NAMES[d.weekday].slice(0, 3)} ${d.hours.map((h) => formatHour(h.hour)).join(" & ")}`).join(" · ");
   }
+  // What the nudge timing has learned (backend lib/nudgeBandit.js): which
+  // of these times a nudge actually helps at.
+  let learned = null;
+  if (data && data.days.length > 0 && data.nudgesJudged >= 3) {
+    const rated = data.days.flatMap((d) => d.hours.filter((h) => h.responseRate != null).map((h) => ({ ...h, weekday: d.weekday })));
+    const quiet = rated.filter((h) => h.responseRate < 0.3);
+    learned =
+      quiet.length > 0
+        ? `Nudges at ${quiet
+            .slice(0, 3)
+            .map((h) => `${WEEKDAY_NAMES[h.weekday].slice(0, 3)} ${formatHour(h.hour)}`)
+            .join(", ")} rarely get you started, so it sends those less often.`
+        : "Your nudges usually get you started, so it keeps sending them.";
+    if (data.skippedLast30Days > 0) learned += ` Held back ${data.skippedLast30Days} in the last 30 days.`;
+  }
   return (
     <div className="fd-set-card__notice" aria-live="polite">
       <strong>Learned so far:</strong> {text}
+      {learned && <span className="fd-set-card__learned"> {learned}</span>}
     </div>
   );
 }

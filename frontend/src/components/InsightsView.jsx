@@ -61,6 +61,7 @@ export default function InsightsView({
   tagEstimateStats,
   allTags,
   profile = null,
+  learned = null,
 }) {
   const [period, setPeriod] = useState("week");
   const review = period === "month" ? monthlyReview : weeklyReview;
@@ -90,7 +91,7 @@ export default function InsightsView({
       </div>
 
       {period === "you" ? (
-        <YouView profile={profile} userName={userName} />
+        <YouView profile={profile} userName={userName} learned={learned} />
       ) : (
         <>
       <section className="fd-insights-hero">

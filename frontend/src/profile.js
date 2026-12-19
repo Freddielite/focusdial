@@ -26,6 +26,7 @@ import {
 } from "./analytics.js";
 import { computeWeekdayCapacity } from "./capacity.js";
 import { computeTagEstimateStats } from "./priorityEngine.js";
+import { computeRhythmShift } from "./learning.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -488,10 +489,24 @@ export function computeChanges(sessions, tags, now) {
 // ---------------------------------------------------------------------
 // The weekly note: three findings and one suggestion, in plain words.
 // ---------------------------------------------------------------------
+// Plain-language description of a rhythm shift (learning.js).
+export function rhythmShiftText(shift) {
+  const when = shift.daysAgo <= 1 ? "in the last couple of days" : `about ${shift.daysAgo} days ago`;
+  if (shift.kind === "time") {
+    return `Your rhythm moved ${shift.direction} ${when}: your focus now centres around ${hourLabel(Math.round(shift.afterHour) % 24)} instead of ${hourLabel(Math.round(shift.beforeHour) % 24)}`;
+  }
+  const fromWord = shift.direction === "less" ? "down from" : "up from";
+  return `You've been doing ${shift.direction} ${when}: about ${hoursText(shift.afterHours)} on a working day, ${fromWord} ${hoursText(shift.beforeHours)}`;
+}
+
 function buildWeeklyNote(p) {
   // About this week, so it leads with the forecast; it borrows at most one
   // monthly change, since "What changed this month" lists them all below.
   const findings = [];
+  // A recent change in how you work is the most "noticed you" thing the
+  // note can say, so it goes first while it's news.
+  const shift = p.rhythmShift;
+  if (shift && !shift.ignored && shift.daysAgo <= 28) findings.push(rhythmShiftText(shift) + ".");
   if (p.warnings[0]) findings.push(p.warnings[0].title + ". " + p.warnings[0].body);
   if (p.forecast && p.forecast.weekEndHours > 0)
     findings.push(`At your usual pace you'll finish this week around ${hoursText(p.forecast.weekEndHours)}.`);
@@ -530,8 +545,29 @@ export function computeProfile({
   todaySeconds = 0,
   allTimeSeconds = 0,
   now = new Date(),
+  // Signature of a rhythm shift the person said is wrong (learning.js
+  // corrections): it's still reported, marked ignored, but the profile
+  // doesn't re-learn from it.
+  ignoreShiftSignature = null,
 }) {
   const weekday = computeWeekdayProfile(sessions, now, { skipBreaks });
+  // When the working pattern has clearly changed, the peak window is
+  // re-learned from the sessions since the change (if there are enough),
+  // instead of averaging the old pattern with the new one.
+  const shift = computeRhythmShift(sessions, now);
+  const rhythmShift = shift ? { ...shift, ignored: shift.signature === ignoreShiftSignature } : null;
+  let peakWindow = computePeakWindow(sessions, now);
+  if (rhythmShift && !rhythmShift.ignored) {
+    const sinceMs = rhythmShift.sinceDate.getTime();
+    const relearned = computePeakWindow(
+      sessions.filter((s) => new Date(s.started_at).getTime() >= sinceMs),
+      now
+    );
+    if (relearned) {
+      rhythmShift.relearnedPeak = Boolean(peakWindow && (peakWindow.startHour !== relearned.startHour));
+      peakWindow = { ...relearned, sinceShift: rhythmShift.since };
+    }
+  }
   const avgHours = weekday ? weekday.avgHours : computeAvgDailyFocusSeconds(sessions, now, { skipBreaks }) / 3600;
   const p = {
     sessionCount: sessions.length,
@@ -539,7 +575,8 @@ export function computeProfile({
     avgHours,
     weekday,
     sweetSpot: computeSweetSpot(sessions, now),
-    peakWindow: computePeakWindow(sessions, now),
+    peakWindow,
+    rhythmShift,
     estimates: computeEstimateAccuracy(sessions, completedTasks, deadlinesProgress, tags),
     followThrough: computeFollowThrough(sessions, deadlineTrackRecord, now),
     warnings: computeWarnings(sessions, now, restDayOfWeek),

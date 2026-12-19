@@ -2,6 +2,7 @@ import { asyncRouter } from "../lib/asyncRouter.js";
 import { pool } from "../db.js";
 import { computePeakHours, LOOKBACK_WEEKS, MIN_HITS } from "../lib/habitModel.js";
 import { fetchHabitHistory } from "../lib/habitData.js";
+import { slotPosterior, EXPLORE_UNTIL } from "../lib/nudgeBandit.js";
 
 export const habitRouter = asyncRouter();
 
@@ -31,11 +32,36 @@ habitRouter.get("/habit/peaks", async (req, res) => {
   }
   const history = await fetchHabitHistory(req.userId, tagId, new Date(), { tz, skipBreaks: s.skip_breaks !== false });
   const peaks = computePeakHours(history.sessions, tz, new Date(), { days: history.days });
+  // How often a nudge at each of these times has actually got a session
+  // going (lib/nudgeBandit.js): shown once there's enough history to say.
+  const { rows: outcomes } = await pool.query(
+    `SELECT n.sent_at, n.local_date::text AS local_date, n.local_hour,
+            EXISTS (SELECT 1 FROM sessions s
+                    WHERE s.user_id = n.user_id
+                      AND s.started_at BETWEEN n.sent_at - interval '30 minutes' AND n.sent_at + interval '3 hours') AS answered
+     FROM habit_nudges n
+     WHERE n.user_id = $1 AND n.kind = 'start' AND n.delivered_to > 0 AND NOT n.skipped
+       AND n.sent_at < now() - interval '3 hours' AND n.sent_at > now() - interval '180 days'`,
+    [req.userId]
+  );
+  const { rows: skippedRows } = await pool.query(
+    `SELECT count(*)::int AS n FROM habit_nudges WHERE user_id = $1 AND skipped AND sent_at > now() - interval '30 days'`,
+    [req.userId]
+  );
+  const now = new Date();
   res.json({
     lookbackWeeks: LOOKBACK_WEEKS,
     minHits: MIN_HITS,
+    nudgesJudged: outcomes.length,
+    skippedLast30Days: skippedRows[0].n,
     days: Object.entries(peaks)
-      .map(([weekday, hours]) => ({ weekday: Number(weekday), hours }))
+      .map(([weekday, hours]) => ({
+        weekday: Number(weekday),
+        hours: hours.map((h) => ({
+          ...h,
+          responseRate: outcomes.length >= EXPLORE_UNTIL ? slotPosterior(outcomes, { weekday: Number(weekday), hour: h.hour }, now).mean : null,
+        })),
+      }))
       .filter((d) => d.hours.length > 0),
   });
 });

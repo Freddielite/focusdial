@@ -1,5 +1,27 @@
 # FocusDial upgrade: what changed
 
+## Round 4: the app learns you (adaptive learning)
+
+- **Fixed: the quality model learned the wrong hours.** It trained in UTC
+  on the server but predicted in local time. Now trained in your zone;
+  old models are discarded and retrained automatically.
+- **Next up learns what you go for.** Picks and "Not this one" tune your
+  own ranking weights (within safe limits); "Why this?" uses them.
+- **Nudges learn which times help.** Usual-time nudges that keep getting
+  ignored are sent less often (and still tried now and then); Settings
+  says which.
+- **Learns from every timer session,** not only ratings: finishing or
+  stopping early counts. New: "Today looks like a 50-minute day", the
+  length you're likely to finish right now, used as the default.
+- **Learns from day one and keeps up:** models start earlier, weigh recent
+  weeks most, and refit seconds after each session instead of weekly.
+- **Notices when your rhythm changes** (new hours, more or less work) and
+  re-learns your peak hours from the new pattern.
+- **"That's not right"** on You findings: it stops using that finding,
+  with Undo. New "What I'm picking up" section on You.
+- **Fixed: Today tab crash** when a task was due 2+ days away
+  (TasksWidget). Lint now actually checks `.jsx` files.
+
 ## Round 3: Do Not Disturb, headings
 
 - **Do Not Disturb while focusing** (Android app; needs a new APK).

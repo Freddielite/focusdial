@@ -100,7 +100,7 @@ function relativeDay(dateStr) {
   if (diff === 0) return "Today";
   if (diff === 1) return "Tomorrow";
   if (diff === -1) return "Yesterday";
-  return d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: diff > 27 || diff < -27 ? "short" : undefined });
+  return day.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: diff > 27 || diff < -27 ? "short" : undefined });
 }
 
 function estimateLabel(minutes) {

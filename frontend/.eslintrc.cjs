@@ -12,6 +12,8 @@ module.exports = {
     "react/prop-types": "off",
     "no-constant-condition": ["error", { checkLoops: false }], // while (true) { ... break } is used deliberately
     "no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
+    // Plain apostrophes in JSX text render fine; this rule is style only.
+    "react/no-unescaped-entities": "off",
   },
   overrides: [{ files: ["public/sw.js"], env: { serviceworker: true, browser: false } }],
   ignorePatterns: ["dist/", "node_modules/"],

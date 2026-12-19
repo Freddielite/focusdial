@@ -354,3 +354,11 @@ export const sendNotify = (type, title, body) =>
 
 export const resetData = (categories) =>
   apiFetch("/data/reset", { method: "POST", body: JSON.stringify({ categories }) });
+
+// Adaptive learning (backend routes/learning.js): what the app has learned
+// from how you react to it, and your corrections to it.
+export const getLearning = () => apiFetch("/learning");
+export const postLearningEvent = (event) => apiFetch("/learning/events", { method: "POST", body: JSON.stringify(event) });
+export const correctFinding = (key, signature) =>
+  apiFetch("/learning/corrections", { method: "POST", body: JSON.stringify({ key, signature: signature ?? null }) });
+export const undoCorrection = (key) => apiFetch(`/learning/corrections/${encodeURIComponent(key)}`, { method: "DELETE" });

@@ -4229,3 +4229,119 @@ days. Nothing is deleted. Owner's choices: 7 days, keep all old data.
   missing 1–6 days would break a streak but missing 7+ wouldn't. The
   longest-streak record is unaffected.
 - Tests: `backend/test/breaks.test.js`.
+
+## Adaptive learning (Dec 2026)
+
+**Goal.** Make the app feel like it understands the person: learn from how
+they *react* to it, not only from their sessions, follow them as they
+change, and let them correct it. All in-house: small per-user models in
+plain JS, no outside AI service, each person's data trains only their own.
+
+**0. Time zone bug in the quality model (fixed).** `trainQualityModel` ran
+on Render (UTC) and read hours with `getHours()`, while the app predicts
+with the phone's local hour. Every user's hours were learned shifted by
+their UTC offset (1h in Lagos, 5-8h in the Americas), and days split at
+UTC midnight. Training now goes through the user's zone (`localParts` in
+`lib/qualityModel.js`). Models are versioned (`quality-2`); an older
+model is never served (`routes/qualityModel.js` returns null) and the
+cron fallback replaces it on the next tick.
+
+**1. Learning from reactions.**
+- `learning_events` table (append-only log, in the account export) and
+  `user_models` (per-user `nextup` adjustments + `corrections`).
+  Migration `011_adaptive_learning.js`.
+- **Next up weights per person** (`lib/nextupLearning.js`). Starting a
+  task from Next up while others were on offer = "chosen > each other";
+  "Not this one" = a weaker "next > skipped". One Bradley-Terry gradient
+  step per reaction on theta_k, where w_k = base_k * exp(theta_k),
+  renormalised to sum to 1. Clamped to +-1.2 (~0.3x-3.3x default) and
+  pulled gently back to default (PRIOR_PULL), so nothing is switched off
+  or allowed to dominate, and old habits fade. Simulated: agreement with
+  a consistent picker goes from 50% to ~75% within ~10 picks; a random
+  picker stays near default. `NextUpCard.jsx` sends the events
+  (fire-and-forget), "Why this?" uses the learned weights.
+  `BASE_WEIGHTS` must equal `PRIORITY_WEIGHTS` (a frontend test checks).
+- **Nudge timing that learns** (`lib/nudgeBandit.js`). Per weekday+hour
+  slot, a Beta posterior on "a start nudge here gets a session going"
+  (same "answered" rule as the 3-strike back-off), prior borrowed from
+  the person's overall answer rate, same hour on other weekdays at 0.3
+  weight, evidence half-life 45 days. Thompson sampling: send if the draw
+  is >= 0.3. Always sends until 3 nudges have a known outcome. A held-back
+  nudge is claimed with `habit_nudges.skipped = true` so later ticks in
+  the hour don't re-roll; every "was a nudge sent?" query ignores skipped
+  rows. Simulated over 20 weeks: an 80%-answered slot is always sent, a
+  5%-answered slot drops to ~6-8 of 20. Settings → usual times now says
+  which times rarely help and how many were held back (`/habit/peaks`
+  returns `responseRate`, `nudgesJudged`, `skippedLast30Days`).
+
+**2. Learning from every session.** The quality model's labels now
+include implicit ones: a timer session with a planned length that ran
+>= 90% of it counts as a good one, < 60% as stopped early, each at weight
+0.4 (a rating is 1). A second model, **completion**
+(`trainCompletionModel`), predicts P(finish N planned minutes now);
+`learning.js suggestLengthToday` picks the longest of 25/50/90 (+ the
+sweet spot) with P >= 0.7, only within the range of lengths the person
+has actually planned (`plannedMin`/`plannedMax`, no extrapolating to 90
+for someone who only ever did 25s and 50s). It becomes the default
+length (before the sweet spot) and shows under the length chips.
+
+**3. Day-one learning, recency, rhythm shifts.**
+- Every sample fades with a 30-day half-life; the L2 penalty is now a
+  real prior (not divided away), so a model starts at 15 effective labels
+  (was 40 ratings) and its weights grow only with evidence. `confidence`
+  = n/(n+25) travels with the model, and the frontend blends the
+  prediction toward neutral by it (`qualityFactorForTask`).
+- Refit a few seconds after any session change: a router-level hook in
+  `routes/sessions.js` calls `scheduleRetrain` (debounced 4s,
+  `lib/modelTraining.js`), newest 2,000 sessions, a few ms. The cron
+  check is now a daily fallback (also catches old-version models). The
+  app refetches the models 8s after history changes.
+- Resetting Sessions (Settings → Reset) also deletes models, learned
+  weights, corrections and the events log.
+- **Rhythm shift** (`learning.js computeRhythmShift`): over active days
+  only (a break is not a shift), tries every before/after split of the
+  last 120 days (recent side 8-45 active days) for *when* (circular mean
+  of each day's focus centre) and *how much* (hours/day); reports the
+  clearer one if it's big (>= 1.5h moved or >= 35% volume) and clear
+  (Welch t >= 3). When found, the profile re-learns the peak window from
+  sessions since the shift (`computeProfile`), the weekly note leads with
+  it, and You shows it.
+
+**4. Corrections.** "That's not right" on You findings (peak hours,
+sweet spot, weekday hours, estimates, follow-through, rhythm shift,
+today's length) → `POST /learning/corrections {key, signature}`. The
+finding is hidden and stops steering what it steered (peak → Next up's
+peakFit, sweet spot / today's length → default session length, rhythm
+shift → no re-learning from it). Holds 60 days and only for that
+signature, so a *different* finding in the same spot shows again. Listed
+at the bottom of You with Undo (`DELETE /learning/corrections/:key`).
+
+**You page** gets a "What I'm picking up" section: rhythm shift, today's
+length, how Next up ranks for you (after 5 reactions), and the model's
+status (ratings + implicit sessions, confidence).
+
+**Frontend/backend mirror.** `frontend/src/learning.js` builds the same
+feature vectors as `backend/src/lib/qualityModel.js`;
+`frontend/test/learning.test.js` imports the backend file and fails on
+any drift (vectors, deep-work flag, versions, base weights).
+
+**Also fixed while testing.**
+- `TasksWidget.jsx` `relativeDay` used an undefined `d`: any task due
+  2+ days away (or 2+ days overdue) crashed the whole Today tab.
+- Why it wasn't caught: ESLint 8 given a folder only lints `.js`, so no
+  `.jsx` file was ever linted. `npm run lint` now passes `--ext .js,.jsx`;
+  `react/no-unescaped-entities` (style only) is off. 8 pre-existing
+  unused-import warnings remain.
+
+**Verified.** Backend: 111/111 against real Postgres 16 (9 new in
+`test/learning.test.js`), migration 011 up/down/up on a fresh DB.
+Frontend: 24/24 tests (17 new), lint, build. Ran the full app locally in
+Chrome with a seeded account (rhythm moved 9am → 2pm 25 days ago):
+Today, Next up, timer hint, You page and a correction + Undo all checked
+by screenshot.
+
+**Not verified.** Not on a real phone; not against production data, so
+the thresholds (15 effective labels, 0.3 send threshold, 30-day
+half-life, shift t >= 3) are reasoned and simulated, not tuned on real
+accounts. Worth a look after a few weeks: `learning_events` volume and
+`habit_nudges` skipped share.

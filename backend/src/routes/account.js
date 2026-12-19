@@ -223,6 +223,10 @@ accountRouter.get("/account/export", async (req, res) => {
       (await q(`SELECT created_at FROM push_subscriptions WHERE user_id = $1`)).length +
       (await q(`SELECT created_at FROM native_push_tokens WHERE user_id = $1`)).length,
     security_activity: await q(`SELECT event, ip, created_at FROM audit_log WHERE user_id = $1 ORDER BY created_at`),
+    // What the app learned about how you work, and what it learned it from.
+    learned_models: (await q(`SELECT model, completion_model, trained_at FROM quality_models WHERE user_id = $1`))[0] || null,
+    learned_preferences: (await q(`SELECT nextup, corrections, updated_at FROM user_models WHERE user_id = $1`))[0] || null,
+    learning_events: await q(`SELECT kind, payload, created_at FROM learning_events WHERE user_id = $1 ORDER BY created_at`),
   };
   res.setHeader("Content-Disposition", `attachment; filename="focusdial-account-${new Date().toISOString().slice(0, 10)}.json"`);
   res.json(data);

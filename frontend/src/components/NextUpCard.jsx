@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { startSession } from "../api.js";
+import { startSession, postLearningEvent } from "../api.js";
 import { useDeviceName } from "../hooks/useDeviceName.js";
 import { spring } from "../motion.js";
 import { PRIORITY_WEIGHTS } from "../priorityWeights.js";
@@ -35,9 +35,9 @@ const FACTOR_TEXT = {
   peakFit: (_t, peak) => (peak ? `It's your peak focus window (${hourLabel(peak.startHour)}–${hourLabel(peak.endHour)})` : "Good time for this kind of work"),
 };
 
-function whyList(entry, peak) {
+function whyList(entry, peak, weights = PRIORITY_WEIGHTS) {
   return Object.entries(entry.scores || {})
-    .map(([k, v]) => ({ k, v, w: (PRIORITY_WEIGHTS[k] || 0) * v, strong: v >= 0.6 }))
+    .map(([k, v]) => ({ k, v, w: (weights[k] || 0) * v, strong: v >= 0.6 }))
     .filter((f) => f.strong && FACTOR_TEXT[f.k])
     .sort((a, b) => b.w - a.w)
     .slice(0, 4)
@@ -71,6 +71,10 @@ export default function NextUpCard({
   onDismissSuggestion,
   onOpenDailyPlan,
   peakWindow = null,
+  // This person's learned factor weights (learning.js), and a callback
+  // with the updated learning state after a reaction is recorded.
+  weights = PRIORITY_WEIGHTS,
+  onReaction,
 }) {
   const [whyOpen, setWhyOpen] = useState(false);
   const [deviceName] = useDeviceName();
@@ -89,6 +93,23 @@ export default function NextUpCard({
   const then = order.slice(1, 1 + thenCount);
 
   if (!current && !suggestion && !insight) return null;
+
+  // Reactions teach the ranking what this person actually goes for
+  // (backend lib/nextupLearning.js). Fire-and-forget: a failed report
+  // must never get in the way of starting a session.
+  function report(event) {
+    postLearningEvent(event)
+      .then((state) => state && onReaction?.(state))
+      .catch(() => {});
+  }
+  function reportPick(entry) {
+    const others = order.filter((e) => e !== entry).slice(0, 4).map((e) => e.scores);
+    if (others.length > 0) report({ kind: "nextup_pick", chosen: entry.scores, others });
+  }
+  function skipCurrent() {
+    if (order[1]) report({ kind: "nextup_skip", skipped: current.scores, next: order[1].scores });
+    setSkip((n) => n + 1);
+  }
 
   async function start(key, tagId, taskId) {
     setError("");
@@ -131,7 +152,10 @@ export default function NextUpCard({
               <button
                 type="button"
                 className="fd-nextup__start"
-                onClick={() => start(`task-${current.task.id}`, current.task.tag_id, current.task.id)}
+                onClick={() => {
+                  reportPick(current);
+                  start(`task-${current.task.id}`, current.task.tag_id, current.task.id);
+                }}
                 disabled={startingKey != null || hasRunningSession}
                 title={hasRunningSession ? "A session is already running" : undefined}
               >
@@ -139,11 +163,11 @@ export default function NextUpCard({
                 {startingKey === `task-${current.task.id}` ? "Starting…" : "Start"}
               </button>
               {ranked.length > 1 && (
-                <button type="button" className="fd-nextup__skip" onClick={() => setSkip((n) => n + 1)}>
+                <button type="button" className="fd-nextup__skip" onClick={skipCurrent}>
                   Not this one
                 </button>
               )}
-              {whyList(current, peakWindow).length > 0 && (
+              {whyList(current, peakWindow, weights).length > 0 && (
                 <button type="button" className="fd-nextup__skip fd-nextup__why-toggle" onClick={() => setWhyOpen((v) => !v)} aria-expanded={whyOpen}>
                   {whyOpen ? "Hide why" : "Why this?"}
                 </button>
@@ -152,7 +176,7 @@ export default function NextUpCard({
             <AnimatePresence initial={false}>
               {whyOpen && (
                 <Collapse className="fd-nextup__why">
-                  {whyList(current, peakWindow).map((f) => (
+                  {whyList(current, peakWindow, weights).map((f) => (
                     <div key={f.key} className="fd-nextup__why-row">
                       <span className="fd-nextup__why-bar" aria-hidden="true">
                         <span style={{ width: `${Math.round(f.strength * 100)}%` }} />
@@ -197,7 +221,10 @@ export default function NextUpCard({
                 type="button"
                 className="fd-nextup__then-start"
                 aria-label={`Start ${entry.task.title}`}
-                onClick={() => start(`task-${entry.task.id}`, entry.task.tag_id, entry.task.id)}
+                onClick={() => {
+                  reportPick(entry);
+                  start(`task-${entry.task.id}`, entry.task.tag_id, entry.task.id);
+                }}
                 disabled={startingKey != null || hasRunningSession}
               >
                 <PlayGlyph />

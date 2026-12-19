@@ -32,6 +32,9 @@ import {
   listCompletedTasks,
   getSettings,
   getQualityModel,
+  getLearning,
+  correctFinding,
+  undoCorrection,
   updateSettings,
   setSlowRequestHandler,
   getTodayBusyBlocks,
@@ -41,7 +44,8 @@ import {
 import { computeSummary, computeMonthlyReview, computeBudgetProgress, computeDeadlineProgress, computeInsightOfTheDay, computeRiskDigest, computeWeeklyReview, computeDeadlineTrackRecord, computeGoalProjection, computeOpenSlots, computeAutomationTriggers, buildTagVocabulary } from "./analytics.js";
 import { computePriorityRanking, computeUnscheduledSuggestion } from "./priorityEngine.js";
 import { computeWeekCommitment } from "./capacity.js";
-import { computeProfile, computeWeekdayProfile, computePeakWindow } from "./profile.js";
+import { computeProfile, computeWeekdayProfile } from "./profile.js";
+import { effectiveWeights, isCorrected, signatureFor, suggestLengthToday, usableCompletionModel, usableQualityModel } from "./learning.js";
 import { setSuggestedLength } from "./sessionPrefs.js";
 import { useSuggestionDismissals } from "./hooks/useSuggestionDismissals.js";
 import { useDailyRitualSeen } from "./hooks/useDailyRitual.js";
@@ -263,6 +267,12 @@ export default function App({ user, onLogout, onUserUpdated }) {
   // predictedQualityScore already treats null as "no prediction, fall
   // back to the existing energy-fit heuristic alone."
   const [qualityModel, setQualityModel] = useState(null);
+  // P(you finish the length you planned), same source; drives "today
+  // looks like a 25-minute day" (learning.js suggestLengthToday).
+  const [completionModel, setCompletionModel] = useState(null);
+  // What the app learned from your reactions (backend routes/learning.js):
+  // { nextup: { theta, picks, skips }, corrections }. Null until loaded.
+  const [learning, setLearning] = useState(null);
   // Bumped whenever a session is started/stopped or manually added
   // elsewhere on the Today tab (Timer, Manual entry) -- SessionLog fetches
   // its own paginated data independently (see its own component), so
@@ -303,6 +313,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
           settingsData,
           busyData,
           qualityModelData,
+          learningData,
         ] = await Promise.all([
           listTags(),
           listTags(true),
@@ -324,6 +335,8 @@ export default function App({ user, onLogout, onUserUpdated }) {
           // fetch here degrades to "no prediction," never blocks the
           // rest of the screen from loading.
           getQualityModel().catch(() => ({ model: null })),
+          // Same: nothing learned yet just means default behaviour.
+          getLearning().catch(() => null),
         ]);
         setTags(tagData);
         setAllTags(allTagData);
@@ -336,7 +349,9 @@ export default function App({ user, onLogout, onUserUpdated }) {
         if (settingsData) setSettings({ ...DEFAULT_SETTINGS, ...settingsData });
         setTodayBusyBlocks(busyData?.blocks || []);
         setGoogleConnected(Boolean(busyData?.connected));
-        setQualityModel(qualityModelData?.model || null);
+        setQualityModel(usableQualityModel(qualityModelData?.model));
+        setCompletionModel(usableCompletionModel(qualityModelData?.completionModel));
+        if (learningData) setLearning(learningData);
         setError(null);
         setLoaded(true);
         return;
@@ -583,12 +598,6 @@ export default function App({ user, onLogout, onUserUpdated }) {
     [history, settings.skip_breaks, dayKey]
   );
   const weekdayHours = weekdayProfile?.hours || null;
-  // Your best two hours (profile.js), for Next up's ranking.
-  const peakWindow = useMemo(
-    () => computePeakWindow(history, new Date()),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [history, dayKey]
-  );
   const budgetsWithProgress = useMemo(
     () => computeBudgetProgress(budgets, liveSessions),
     [budgets, liveSessions]
@@ -644,33 +653,6 @@ export default function App({ user, onLogout, onUserUpdated }) {
       }),
     [summary, budgetsWithProgress, deadlinesWithProgress, userFirstName]
   );
-  // Priority engine (Features 1-6, priorityEngine.js). `allTags` rather
-  // than the active-only `tags` - a session logged under a tag that's
-  // since been archived should still count toward that tag's historical
-  // share in computeCategoryBalance and its typical-length in
-  // computeTagTypicalSeconds, the same reason SessionLog below already
-  // needs allTags rather than tags for displaying past sessions
-  // correctly. Recomputed on nowTick like goalProjection above, so the
-  // ranking's urgency/staleness/energy-fit factors (all time-dependent)
-  // don't quietly go stale while the tab just sits open.
-  const priorityRanking = useMemo(
-    () => computePriorityRanking(tasks, history, completedTasks, allTags, new Date(nowTick), qualityModel, peakWindow),
-    [tasks, history, completedTasks, allTags, nowTick, qualityModel, peakWindow]
-  );
-  const [suggestionDismissedAt, dismissSuggestion] = useSuggestionDismissals();
-  const suggestion = useMemo(
-    () =>
-      computeUnscheduledSuggestion({
-        categoryBalance: priorityRanking.categoryBalance,
-        typeHourStrength: priorityRanking.typeHourStrength,
-        tagTypicalSeconds: priorityRanking.tagTypicalSeconds,
-        hourlyTagSuggestions: summary.hourlyTagSuggestions,
-        topRankedScore: priorityRanking.ranked[0]?.score ?? null,
-        dismissedAt: suggestionDismissedAt,
-        now: new Date(nowTick),
-      }),
-    [priorityRanking, summary.hourlyTagSuggestions, suggestionDismissedAt, nowTick]
-  );
   const riskDigest = useMemo(
     () => computeRiskDigest({ budgetsProgress: budgetsWithProgress, deadlinesProgress: deadlinesWithProgress }),
     [budgetsWithProgress, deadlinesWithProgress]
@@ -697,6 +679,8 @@ export default function App({ user, onLogout, onUserUpdated }) {
     [deadlines, history]
   );
   const tenMin = (sec) => Math.floor(sec / 600) * 600;
+  // A rhythm shift the person said is wrong (You page) isn't re-learned from.
+  const ignoreShiftSignature = learning?.corrections?.rhythmShift?.signature ?? null;
   const weekSoFarBucket = tenMin(summary.weekSeconds);
   
   const todayBucket = tenMin(summary.todaySeconds);
@@ -715,14 +699,117 @@ export default function App({ user, onLogout, onUserUpdated }) {
         todaySeconds: todayBucket,
         allTimeSeconds: allTimeBucket,
         now: new Date(),
+        ignoreShiftSignature,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [history, completedTasks, doneDeadlines, allTags, settings.rest_day_of_week, settings.skip_breaks, weekSoFarBucket, todayBucket, allTimeBucket, dayKey]
-  );  // Every "Start" in the app uses your sweet spot as the default length
+    [history, completedTasks, doneDeadlines, allTags, settings.rest_day_of_week, settings.skip_breaks, weekSoFarBucket, todayBucket, allTimeBucket, dayKey, ignoreShiftSignature]
+  );
+
+  // ---- Adaptive learning (learning.js; HANDOVER "Adaptive learning") ----
+  // Corrections from the You page switch off what they correct: a peak
+  // window you said is wrong stops steering Next up, a sweet spot you said
+  // is wrong stops setting the default length.
+  const corrections = learning?.corrections || null;
+  const rankingPeak = useMemo(
+    () => (isCorrected(corrections, "peakWindow", signatureFor.peakWindow(profile.peakWindow)) ? null : profile.peakWindow),
+    [corrections, profile.peakWindow]
+  );
+  // Next up weights tuned by what you actually pick.
+  const rankingWeights = useMemo(() => effectiveWeights(learning?.nextup?.theta), [learning?.nextup?.theta]);
+  const sweetSpotTrusted = profile.sweetSpot && !isCorrected(corrections, "sweetSpot", signatureFor.sweetSpot(profile.sweetSpot));
+  // Today's length, from the completion model. Recomputed on the ten-
+  // minute live-total buckets so it follows the day without ticking.
+  const lengthToday = useMemo(() => {
+    const l = suggestLengthToday(completionModel, {
+      sessions: history,
+      now: new Date(),
+      sweetSpotMinutes: sweetSpotTrusted ? profile.sweetSpot.minutes : null,
+    });
+    return l && !isCorrected(corrections, "lengthToday", signatureFor.lengthToday(l)) ? l : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [completionModel, history, todayBucket, sweetSpotTrusted, corrections, dayKey]);
+
+  async function handleCorrect(key, signature) {
+    try {
+      setLearning(await correctFinding(key, signature));
+    } catch {
+      toast({ title: "Couldn't save that", body: "Try again in a moment.", tone: "danger" });
+    }
+  }
+  async function handleUndoCorrection(key) {
+    try {
+      setLearning(await undoCorrection(key));
+    } catch {
+      toast({ title: "Couldn't undo that", body: "Try again in a moment.", tone: "danger" });
+    }
+  }
+  // Everything learned, in one prop for the views that show or use it.
+  const learned = {
+    weights: rankingWeights,
+    nextup: learning?.nextup || null,
+    corrections,
+    lengthToday,
+    sweetSpot: sweetSpotTrusted ? profile.sweetSpot : null,
+    qualityModel,
+    completionModel,
+    peakWindow: rankingPeak,
+    onReaction: setLearning,
+    onCorrect: handleCorrect,
+    onUndoCorrection: handleUndoCorrection,
+  };
+
+  // Priority engine (Features 1-6, priorityEngine.js). `allTags` rather
+  // than the active-only `tags` - a session logged under a tag that's
+  // since been archived should still count toward that tag's historical
+  // share in computeCategoryBalance and its typical-length in
+  // computeTagTypicalSeconds, the same reason SessionLog below already
+  // needs allTags rather than tags for displaying past sessions
+  // correctly. Recomputed on nowTick like goalProjection above, so the
+  // ranking's urgency/staleness/energy-fit factors (all time-dependent)
+  // don't quietly go stale while the tab just sits open.
+  const priorityRanking = useMemo(
+    () => computePriorityRanking(tasks, history, completedTasks, allTags, new Date(nowTick), qualityModel, rankingPeak, rankingWeights),
+    [tasks, history, completedTasks, allTags, nowTick, qualityModel, rankingPeak, rankingWeights]
+  );
+  const [suggestionDismissedAt, dismissSuggestion] = useSuggestionDismissals();
+  const suggestion = useMemo(
+    () =>
+      computeUnscheduledSuggestion({
+        categoryBalance: priorityRanking.categoryBalance,
+        typeHourStrength: priorityRanking.typeHourStrength,
+        tagTypicalSeconds: priorityRanking.tagTypicalSeconds,
+        hourlyTagSuggestions: summary.hourlyTagSuggestions,
+        topRankedScore: priorityRanking.ranked[0]?.score ?? null,
+        dismissedAt: suggestionDismissedAt,
+        now: new Date(nowTick),
+      }),
+    [priorityRanking, summary.hourlyTagSuggestions, suggestionDismissedAt, nowTick]
+  );
+  // Every "Start" in the app uses your sweet spot as the default length
   // until you choose one (sessionPrefs.js).
+  // Since adaptive learning: today's learned length when there is one,
+  // else the sweet spot, unless you said that's wrong.
+  const defaultLength = lengthToday?.minutes ?? (sweetSpotTrusted ? profile.sweetSpot.minutes : null);
   useEffect(() => {
-    setSuggestedLength(profile.sweetSpot?.minutes ?? null);
-  }, [profile.sweetSpot?.minutes]);
+    setSuggestedLength(defaultLength);
+  }, [defaultLength]);
+
+  // The models refit a few seconds after sessions change (backend
+  // lib/modelTraining.js). Pick up the new fit shortly after, so what the
+  // app suggests follows what you just did without a reload.
+  const historyLen = history.length;
+  useEffect(() => {
+    if (!loaded) return undefined;
+    const t = setTimeout(() => {
+      getQualityModel()
+        .then((d) => {
+          setQualityModel(usableQualityModel(d?.model));
+          setCompletionModel(usableCompletionModel(d?.completionModel));
+        })
+        .catch(() => {});
+    }, 8000);
+    return () => clearTimeout(t);
+  }, [historyLen, loaded]);
 
 
   // In-app version of the same "streak at risk" check the backend cron
@@ -1398,6 +1485,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
                     runningSessionId={runningSession?.id ?? null}
                     runningSession={runningSession?.id != null ? runningSession : null}
                     profile={profile}
+                    learned={learned}
                     activeHoursStart={settings.active_hours_start ?? 9}
                     activeHoursEnd={settings.active_hours_end ?? 21}
                     onRunningChange={setRunningSession}
@@ -1423,6 +1511,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
                     tagEstimateStats={priorityRanking.tagEstimateStats}
                     allTags={allTags}
                     profile={profile}
+                    learned={learned}
                   />
                 )}
                 {activeTab === "deadlines" && (

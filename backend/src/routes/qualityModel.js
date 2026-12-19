@@ -1,25 +1,19 @@
 import { asyncRouter } from "../lib/asyncRouter.js";
 import { pool } from "../db.js";
+import { QUALITY_MODEL_VERSION, COMPLETION_MODEL_VERSION } from "../lib/qualityModel.js";
 
 export const qualityModelRouter = asyncRouter();
 
-// Read-only by design - the model is only ever written by
-// routes/cron.js's weekly retrain (see checkQualityModelTraining).
-// Returns null (not a 404) when nothing has trained yet - that's the
-// normal, expected state for a new account or one without enough
-// labeled sessions yet, not an error. priorityEngine.js's
-// predictedQualityScore already treats null the same way
-// qualityModel.js's own predictQuality does: no prediction, fall back
-// to the existing energy-fit heuristic alone.
+// Read-only: the models are written by lib/modelTraining.js (a few
+// seconds after sessions change, and by the cron fallback). Each model is
+// null (not a 404) until there's enough data, which is the normal state
+// for a new account. A model stored by an older version is also returned
+// as null rather than scored against the wrong features; the cron
+// fallback replaces it within a tick.
 qualityModelRouter.get("/quality-model", async (req, res) => {
-  try {
-    const { rows } = await pool.query(`SELECT model, trained_at FROM quality_models WHERE user_id = $1`, [
-      req.userId,
-    ]);
-    if (!rows.length) return res.json({ model: null, trainedAt: null });
-    res.json({ model: rows[0].model, trainedAt: rows[0].trained_at });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "failed to load quality model" });
-  }
+  const { rows } = await pool.query(`SELECT model, completion_model, trained_at FROM quality_models WHERE user_id = $1`, [req.userId]);
+  const row = rows[0];
+  const model = row?.model?.version === QUALITY_MODEL_VERSION ? row.model : null;
+  const completionModel = row?.completion_model?.version === COMPLETION_MODEL_VERSION ? row.completion_model : null;
+  res.json({ model, completionModel, trainedAt: row?.trained_at ?? null });
 });

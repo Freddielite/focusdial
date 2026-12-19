@@ -1638,3 +1638,69 @@ textarea:focus-visible {
   color: #e7e0d4;
   font: 600 13px/1 var(--font-body);
 }
+
+/* Adaptive learning: "That's not right" on You findings, the list of
+   corrected findings, and the learned-nudge line in Settings. */
+.fd-you__correct {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--parchment-dim);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.fd-you__correct:hover,
+.fd-you__correct:focus-visible {
+  color: var(--parchment);
+  border-color: color-mix(in srgb, var(--parchment) 40%, transparent);
+}
+
+.fd-you__corrected {
+  margin-top: 16px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--parchment-dim);
+}
+
+.fd-you__corrected p {
+  margin: 0 0 8px;
+}
+
+.fd-you__corrected ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fd-you__corrected li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--parchment);
+}
+
+.fd-you__corrected button {
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--orange);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.fd-set-card__learned {
+  display: block;
+  margin-top: 4px;
+}
