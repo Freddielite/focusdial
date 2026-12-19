@@ -23,6 +23,10 @@
 - **Focus room always fits the screen** and can't be scrolled: the dial
   shrinks to fit instead. The time-up card, the stats and Stop & save have
   equal spacing.
+- **Fixed: nothing in the app scrolled** after unlocking with a session
+  running.
+- **Wrap-up:** "Save & take a break" uses the accent colour (its text was
+  unreadable).
 - **Fixed: Unlock did nothing** when the lock was set to Immediately; the
   fingerprint prompt now appears as soon as you're back in the app.
 - **Fixed: the lock screen and focus room could be dragged up and down**

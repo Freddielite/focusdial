@@ -66,6 +66,7 @@ import {
   sharedToTaskTitle,
 } from "./native.js";
 import { postAppAction } from "./appActions.js";
+import { freezeScroll } from "./scrollLock.js";
 import {
   saveSnapshot,
   loadSnapshot,
@@ -194,17 +195,10 @@ function AppLockScreen({ onUnlocked, askSignal }) {
     ask();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [askSignal]);
-  // Nothing behind the lock screen scrolls while it's up.
-  useEffect(() => {
-    const html = document.documentElement;
-    const prev = [html.style.overflow, document.body.style.overflow];
-    html.style.overflow = "hidden";
-    document.body.style.overflow = "hidden";
-    return () => {
-      html.style.overflow = prev[0];
-      document.body.style.overflow = prev[1];
-    };
-  }, []);
+  // Nothing behind the lock screen scrolls while it's up (shared counter,
+  // scrollLock.js, so it can't leave scrolling off when the focus room is
+  // also open).
+  useEffect(() => freezeScroll(), []);
   return (
     <div className="fd-lock" role="dialog" aria-modal="true" aria-label="FocusDial is locked">
       <FocusMark />

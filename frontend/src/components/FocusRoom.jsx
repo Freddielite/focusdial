@@ -5,6 +5,7 @@ import { spring } from "../motion.js";
 import { formatDuration, formatHour } from "../format.js";
 import { SOUNDSCAPES } from "../focusAudio.js";
 import RollingClock from "./RollingClock.jsx";
+import { freezeScroll } from "../scrollLock.js";
 import Collapse from "./Collapse.jsx";
 
 // The full-screen "focus room" shown while a session runs, and the
@@ -194,11 +195,12 @@ export default function FocusRoom({
       else minimize();
     }
     window.addEventListener("keydown", onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    // Shared counter (scrollLock.js), not save-and-restore: restoring a
+    // saved value once left the whole app unable to scroll.
+    const release = freezeScroll();
     return () => {
       window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prev;
+      release();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, wrap, onMinimize, onBackToTimer]);
@@ -491,7 +493,7 @@ export default function FocusRoom({
                 {onDoneWithBreak && (
                   <button
                     type="button"
-                    className="fd-room__primary fd-room__primary--light"
+                    className="fd-room__primary"
                     onClick={() => onDoneWithBreak(breakMinutes)}
                     disabled={busy}
                   >
@@ -500,7 +502,7 @@ export default function FocusRoom({
                 )}
                 <button
                   type="button"
-                  className={onDoneWithBreak ? "fd-room__secondary" : "fd-room__primary fd-room__primary--light"}
+                  className={onDoneWithBreak ? "fd-room__secondary" : "fd-room__primary"}
                   onClick={onDone}
                   disabled={busy}
                 >

@@ -4524,4 +4524,15 @@ browser and installed-web-app versions.
   header spacing. The wrap-up screen and the edit panel can still scroll.
   Measured in Chrome at 412 x 928 (the owner's phone) down to 640: no
   scrolling, everything on screen, equal gaps, text inside the ring.
+- **Nothing in the app scrolled** (regression from the lock-screen fix).
+  The lock screen and the focus room each saved and restored
+  `body.style.overflow`; opening the app locked with a session running
+  (lock first, room opens underneath) made the room save "hidden" and
+  restore it on close, freezing every screen. Both now use one counted
+  freeze, `src/scrollLock.js` (`freezeScroll()` returns a release), tested
+  in `frontend/test/scroll-lock.test.js`. Anything else that needs to stop
+  page scrolling should use it too, never save-and-restore.
+- **Wrap-up buttons**: "Save & take a break" (and "Done") were the light
+  variant with accent-contrast text, unreadable on the purple accent; now
+  the accent `fd-room__primary` like Stop & save.
 
