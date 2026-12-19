@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { spring } from "../motion.js";
 
@@ -45,8 +45,39 @@ export const TABS = [
 // shared element whose left/width are measured from the active button
 // (offsetLeft/offsetWidth, which are relative to the nav and unaffected
 // by page scroll) and sprung into place.
+// Fields that bring up the on-screen keyboard.
+const TEXT_TYPES = /^(text|search|number|email|tel|url|password)$/;
+function opensKeyboard(el) {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el.tagName === "TEXTAREA" || el.isContentEditable) return true;
+  return el.tagName === "INPUT" && TEXT_TYPES.test(el.getAttribute("type") || "text");
+}
+
 export default function TabNav({ active, onChange }) {
   const navRef = useRef(null);
+  // The bar rides up on top of the keyboard and covers the field being
+  // typed into; slide it away while a text field has focus.
+  const [typing, setTyping] = useState(false);
+  useEffect(() => {
+    let t;
+    const onIn = (e) => {
+      clearTimeout(t);
+      if (opensKeyboard(e.target)) setTyping(true);
+    };
+    // Moving from one field to the next blurs then focuses: wait a beat so
+    // the bar doesn't flicker back in between.
+    const onOut = () => {
+      clearTimeout(t);
+      t = setTimeout(() => setTyping(opensKeyboard(document.activeElement)), 120);
+    };
+    document.addEventListener("focusin", onIn);
+    document.addEventListener("focusout", onOut);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("focusin", onIn);
+      document.removeEventListener("focusout", onOut);
+    };
+  }, []);
   const btnRefs = useRef({});
   const [indicator, setIndicator] = useState(null);
 
@@ -69,7 +100,7 @@ export default function TabNav({ active, onChange }) {
   }, [active]);
 
   return (
-    <nav className="fd-tabnav" aria-label="Sections" ref={navRef}>
+    <nav className={`fd-tabnav ${typing ? "fd-tabnav--away" : ""}`} aria-label="Sections" aria-hidden={typing || undefined} ref={navRef}>
       {indicator && (
         <motion.div
           className="fd-tabnav__indicator"

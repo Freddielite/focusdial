@@ -262,13 +262,36 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
-  padding: 0 4px;
+  padding: 0 10px;
   border-radius: 12px;
   background: var(--on-ink);
   color: var(--ink);
   font: 600 15px/1 var(--font-body);
+  font-variant-numeric: tabular-nums;
+  cursor: text;
+  transition: box-shadow 140ms ease-out;
+}
+
+/* One soft ring around the whole pill while typing - not a square box
+   around the digits (the global text-field focus ring, switched off for
+   this input just below). */
+.fd-length__custom:focus-within {
+  box-shadow: 0 0 0 2px var(--orange), 0 6px 18px -8px var(--orange);
+}
+
+.fd-length__custom > span {
+  opacity: 0.55;
+}
+
+.fd-length .fd-length__custom input,
+.fd-length .fd-length__custom input:focus,
+.fd-length .fd-length__custom input:focus-visible {
+  outline: none;
+  box-shadow: none;
+  border-radius: 0;
+  caret-color: var(--orange);
 }
 
 .fd-length__custom input {

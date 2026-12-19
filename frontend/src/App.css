@@ -6094,6 +6094,17 @@ body {
   user-select: none;
 }
 
+.fd-tabnav {
+  transition: transform 220ms ease-out, opacity 160ms ease-out;
+}
+
+/* A text field has focus (keyboard up): tuck the bar away below the screen. */
+.fd-tabnav--away {
+  transform: translate(-50%, calc(100% + 48px));
+  opacity: 0;
+  pointer-events: none;
+}
+
 .fd-tabnav__btn {
   touch-action: none;
   position: relative;
