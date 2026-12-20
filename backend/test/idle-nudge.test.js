@@ -1,6 +1,6 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { startServer, signUp, pool } from "./helpers.js";
+import { startServer, signUp, pool, middayZone, hourIn } from "./helpers.js";
 
 let srv;
 before(async () => (srv = await startServer()));
@@ -10,12 +10,15 @@ const tick = () =>
   fetch(`${srv.base}/api/cron/tick`, { headers: { "x-cron-secret": process.env.CRON_SECRET } }).then((r) => r.json());
 const resultFor = (r, userId) => (r.results || []).find((x) => x.userId === userId);
 
-// Active all day so the test doesn't depend on the clock, with a short
-// threshold; every other automation that could interfere is switched off.
+// Active all day, in a zone where it's about midday right now (see
+// middayZone: the idle clock starts when the active window opens, so UTC
+// midnight made these fail in the first 30 minutes of the UTC day), with a
+// short threshold; every other automation that could interfere is switched off.
+const TZ = middayZone();
 async function idleUser() {
   const { c, user } = await signUp(srv.base);
   const put = await c.put("/api/settings", {
-    timezone: "UTC",
+    timezone: TZ,
     automation_idle_nudge: true,
     idle_nudge_minutes: 30,
     active_hours_start: 0,
@@ -56,8 +59,8 @@ test("idle nudge stays quiet while a session is running, or below the threshold"
 test("idle nudge respects active hours and the off switch", async () => {
   const { c, user } = await idleUser();
   await logSession(c, 240);
-  const hourNow = new Date().getUTCHours();
-  // A one-hour window that doesn't contain the current UTC hour.
+  const hourNow = hourIn(TZ);
+  // A one-hour window that doesn't contain the current local hour.
   const start = (hourNow + 2) % 23;
   await c.put("/api/settings", { active_hours_start: start, active_hours_end: start + 1 });
   assert.equal(resultFor(await tick(), user.id).idleNudged, false, "outside active hours");

@@ -1,6 +1,6 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { startServer, signUp, client, pool } from "./helpers.js";
+import { startServer, signUp, client, pool, middayZone } from "./helpers.js";
 import { computePeakHours } from "../src/lib/habitModel.js";
 import { checkHabitNudge } from "../src/routes/cron.js";
 
@@ -222,7 +222,9 @@ test("GET /api/habit/peaks needs sign-in, reports what was learned, and honours 
 
 test("the generic idle nudge stays quiet right after a usual-time nudge", async () => {
   const { c, user } = await signUp(srv.base);
-  await c.put("/api/settings", { timezone: "UTC", automation_idle_nudge: true, idle_nudge_minutes: 30, active_hours_start: 0, active_hours_end: 24, automation_habit_nudge: false });
+  // A zone where it's about midday: the idle clock starts when the active
+  // window opens, so UTC midnight would make "2 hours idle" look like 20 minutes.
+  await c.put("/api/settings", { timezone: middayZone(), automation_idle_nudge: true, idle_nudge_minutes: 30, active_hours_start: 0, active_hours_end: 24, automation_habit_nudge: false });
   const ended = new Date(Date.now() - 120 * 60000);
   await pool.query(`INSERT INTO sessions (user_id, started_at, ended_at, source) VALUES ($1, $2, $3, 'manual')`, [user.id, new Date(ended.getTime() - 25 * 60000), ended]);
   await pool.query(`INSERT INTO habit_nudges (user_id, kind, local_date, local_hour, sent_at) VALUES ($1, 'start', current_date, 3, now() - interval '20 minutes')`, [user.id]);

@@ -38,6 +38,27 @@ export function resetLimits() {
 }
 
 let counter = 0;
+// A fixed-offset time zone in which it is about midday right now.
+//
+// The idle nudge starts its idle clock when the person's active window opens
+// (local midnight for a 0-24 window), so "my last session was 2 hours ago"
+// only counts as 2 idle hours once the window has been open that long. Tests
+// that rely on it must not run in the first minutes of a local day: with UTC
+// they failed on CI between 00:00 and 00:30 UTC. Etc/GMT-N is UTC+N (the
+// sign is reversed in the tz database), and N runs from -11 to +12 here.
+export function middayZone(now = new Date()) {
+  let offset = 12 - now.getUTCHours();
+  if (offset > 12) offset -= 24;
+  if (offset < -11) offset += 24;
+  return offset === 0 ? "UTC" : `Etc/GMT${offset > 0 ? "-" : "+"}${Math.abs(offset)}`;
+}
+
+// The hour of day (0-23) in a time zone.
+export function hourIn(timeZone, now = new Date()) {
+  const h = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", hourCycle: "h23", timeZone }).format(now);
+  return Number(h);
+}
+
 export function uniqueEmail(prefix = "user") {
   counter += 1;
   return `${prefix}+${Date.now()}${counter}@example.com`;

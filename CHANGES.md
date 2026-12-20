@@ -49,6 +49,13 @@
   cancelled when the session stops. Manifest: `SCHEDULE_EXACT_ALARM`
   (<= Android 12L) + `USE_EXACT_ALARM`; if this app is ever put on Google
   Play, drop `USE_EXACT_ALARM` (the alert then fires slightly late, not never).
+- **CI flake fixed (tests only):** `habit-nudge` and `idle-nudge` tests failed
+  when CI ran between 00:00 and 00:30 UTC. The idle nudge starts its idle
+  clock when the active window opens (local midnight), so "idle 2 hours"
+  counted as ~20 minutes, under the 30-minute threshold. The app logic is
+  right; the tests now use `middayZone()` (test/helpers.js), a fixed-offset
+  zone where it is about midday. Verified with the clock set to 23:50, 00:01
+  and 00:25 UTC. (The earlier habit-nudge flake was an unseeded random draw.)
 - **Already existed, not rebuilt:** estimate accuracy (EstimateAccuracyCard,
   the deadline planner's "usually takes X% longer" hint, per-tag multipliers).
 - **Not done yet:** +10 min / Pause / Start break buttons on the notification,
