@@ -75,6 +75,11 @@ export const IMPLICIT_LABEL_WEIGHT = 0.4;
 // Implicit labels from planned length: at least this share of the plan
 // counts as finished; below STOPPED_EARLY_FRACTION as stopped early. In
 // between says little either way and is left out.
+// A session the distraction card had to interrupt this many times (with no
+// rating to say otherwise) counts as a distracted one. Once is a slip; twice
+// is a pattern. Only ever evidence of a bad session: zero says nothing,
+// because the feature is opt-in and off for most sessions.
+export const PULLED_AWAY_BAD = 2;
 export const FINISHED_FRACTION = 0.9;
 export const STOPPED_EARLY_FRACTION = 0.6;
 
@@ -200,6 +205,9 @@ export function recencyWeight(startedAt, now) {
 export function qualityLabel(s) {
   if (s.quality === "focused") return { y: 1, w: 1, kind: "rating" };
   if (s.quality === "neutral" || s.quality === "distracted") return { y: 0, w: 1, kind: "rating" };
+  // Before the planned-length check: finishing the clock while being pulled
+  // away twice is still a distracted session.
+  if (s.pulled_away >= PULLED_AWAY_BAD) return { y: 0, w: IMPLICIT_LABEL_WEIGHT, kind: "pulled-away" };
   if (s.source === "timer" && s.planned_minutes > 0 && s.ended_at) {
     const ratio = minutesBetween(s.started_at, s.ended_at) / s.planned_minutes;
     if (ratio >= FINISHED_FRACTION) return { y: 1, w: IMPLICIT_LABEL_WEIGHT, kind: "finished" };

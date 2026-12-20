@@ -212,6 +212,23 @@ sessionsRouter.post("/sessions/:id/quality", async (req, res) => {
   res.json(rows[0]);
 });
 
+// One more "pulled away" for a session: the Android app's gentle distraction
+// card just brought the person back to work. A POST that adds one (rather
+// than a PATCH that sets a number) so two devices or a retry can't overwrite
+// each other, and so native code - which can't send PATCH - can call it.
+// Allowed on a session that has just ended too: the card can fire in the
+// seconds around Stop. Capped by the column's CHECK (1000).
+sessionsRouter.post("/sessions/:id/pulled-away", async (req, res) => {
+  const { rows } = await pool.query(
+    `UPDATE sessions SET pulled_away = LEAST(pulled_away + 1, 1000), updated_at = now()
+     WHERE id = $1 AND user_id = $2
+     RETURNING id, pulled_away`,
+    [req.params.id, req.userId]
+  );
+  if (rows.length === 0) return res.status(404).json({ error: "session not found" });
+  res.json(rows[0]);
+});
+
 // Manual backfill entry - a fully-formed session with both timestamps
 // already known, as opposed to the start/stop pair above which only
 // knows the end time once you call /stop.
@@ -284,7 +301,7 @@ sessionsRouter.post("/sessions", async (req, res) => {
 sessionsRouter.get("/sessions/history", async (req, res) => {
   try {
     const { rows } = await pool.query(
-      `SELECT s.id, s.tag_id, s.started_at, s.ended_at, s.source, s.quality, s.note, s.planned_minutes,
+      `SELECT s.id, s.tag_id, s.started_at, s.ended_at, s.source, s.quality, s.note, s.planned_minutes, s.pulled_away,
               t.name AS tag_name, t.color AS tag_color, tk.title AS task_title
        FROM sessions s LEFT JOIN tags t ON t.id = s.tag_id LEFT JOIN tasks tk ON tk.id = s.task_id
        WHERE s.user_id = $1 AND s.ended_at IS NOT NULL

@@ -393,6 +393,7 @@ export default function SessionLog({ sessionsVersion, tags, tasks, onSessionDele
                           <span className="fd-log-entry__meta">
                             {title !== tagName && <>{tagName} · </>}
                             {timeOf(start)} – {timeOf(end)}
+                            {s.pulled_away > 0 ? ` · pulled away ${s.pulled_away}×` : ""}
                             {s.task_title && s.note ? ` · ${s.note}` : ""}
                           </span>
                         </span>

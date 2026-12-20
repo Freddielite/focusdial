@@ -366,10 +366,42 @@ final class DistractionGuard {
             wm.addView(root, lp);
             overlay = root;
             overlayPackage = pkg;
+            reportPulledAway(s);
         } catch (Throwable t) {
             overlay = null; // couldn't draw it: carry on, try again on the next entry
             overlayPackage = null;
         }
+    }
+
+    /**
+     * Tells the backend this session just needed pulling back (POST
+     * /sessions/:id/pulled-away). The quality model reads two or more as a
+     * distracted session; the session list shows the count. Best effort, off
+     * the main thread, with a couple of retries because the free backend can
+     * be asleep; a count that never gets through is simply lost.
+     */
+    private static void reportPulledAway(final SessionNotifier.Session s) {
+        if (s.id == null || s.apiBase == null) return;
+        final String url = s.apiBase + "/sessions/" + s.id + "/pulled-away";
+        final String cookie = SessionApi.cookieFor(s.apiBase);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                for (int attempt = 0; attempt < 3; attempt++) {
+                    try {
+                        SessionApi.Response r = SessionApi.post(url, "{}", cookie);
+                        if (r.code < 500) return; // counted, or a refusal that retrying won't fix
+                    } catch (Throwable ignored) {
+                        // offline or waking up: try again shortly
+                    }
+                    try {
+                        Thread.sleep(4000);
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                }
+            }
+        }, "fd-pulled-away").start();
     }
 
     private static void hideOverlay(Context ctx) {

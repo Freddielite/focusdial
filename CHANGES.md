@@ -49,6 +49,17 @@
   cancelled when the session stops. Manifest: `SCHEDULE_EXACT_ALARM`
   (<= Android 12L) + `USE_EXACT_ALARM`; if this app is ever put on Google
   Play, drop `USE_EXACT_ALARM` (the alert then fires slightly late, not never).
+- **Pulled-away count feeds the quality model (needs a new APK + a backend
+  deploy; migration 012 runs on boot).** Each time the distraction card
+  fires, the app POSTs `/api/sessions/:id/pulled-away` (+1, owner only,
+  capped at 1000; `sessions.pulled_away`, default 0). It is evidence about how
+  a session went, not something known at its start, so it is not a model
+  feature: `qualityLabel` treats a session pulled away `PULLED_AWAY_BAD` (2)
+  or more times, with no rating, as an implicit "distracted" label (weight
+  `IMPLICIT_LABEL_WEIGHT`), checked before the finished-the-plan rule. Zero
+  says nothing (the feature is opt-in), so it never produces a "good" label.
+  The session list shows "pulled away 2x". Native: `DistractionGuard.reportPulledAway`
+  (best effort, 3 tries). Tests: `backend/test/pulled-away.test.js`.
 - **CI flake fixed (tests only):** `habit-nudge` and `idle-nudge` tests failed
   when CI ran between 00:00 and 00:30 UTC. The idle nudge starts its idle
   clock when the active window opens (local midnight), so "idle 2 hours"
