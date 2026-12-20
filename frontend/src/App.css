@@ -10351,3 +10351,45 @@ body::after {
   width: 22px;
   background: var(--orange);
 }
+
+/* ---------- Distraction blocking: app picker ---------- */
+.fd-apppick {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fd-apppick__search {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--ink-line);
+  background: var(--ink-2, transparent);
+  color: inherit;
+  font: inherit;
+}
+
+.fd-apppick__list {
+  display: flex;
+  flex-direction: column;
+  max-height: 46vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.fd-apppick__item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 48px;
+  padding: 4px 2px;
+  border-bottom: 1px solid var(--ink-line);
+  cursor: pointer;
+}
+
+.fd-apppick__item input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--orange);
+  flex-shrink: 0;
+}

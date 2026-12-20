@@ -39,6 +39,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(DynamicColorPlugin.class);
         registerPlugin(SessionNotificationPlugin.class);
         registerPlugin(FocusModePlugin.class);
+        registerPlugin(DistractionPlugin.class);
         registerPlugin(HomeWidgetPlugin.class);
         registerPlugin(ShareTargetPlugin.class);
         registerPlugin(AppLockPlugin.class);

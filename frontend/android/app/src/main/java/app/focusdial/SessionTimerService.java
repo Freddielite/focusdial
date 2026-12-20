@@ -57,6 +57,8 @@ public class SessionTimerService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        // Gentle distraction blocking watches only while this service lives.
+        DistractionGuard.start(getApplicationContext());
         handler.removeCallbacks(tick);
         if (Build.VERSION.SDK_INT >= 36 && s.plannedMinutes > 0) handler.postDelayed(tick, TICK_MS);
         // If Android ever kills it, bring it back from the saved session (a
@@ -67,6 +69,7 @@ public class SessionTimerService extends Service {
     @Override
     public void onDestroy() {
         handler.removeCallbacks(tick);
+        DistractionGuard.stop(getApplicationContext());
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
         super.onDestroy();
     }

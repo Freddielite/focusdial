@@ -15,6 +15,7 @@ import { useToast } from "./Toast.jsx";
 import { formatDuration, formatHour } from "../format.js";
 import { NOTIFICATION_LEVELS, presetFor, currentLevel } from "../notificationLevels.js";
 import FocusModeSetting from "./FocusModeSetting.jsx";
+import DistractionSetting from "./DistractionSetting.jsx";
 import PhoneSettings from "./PhoneSettings.jsx";
 import Collapse from "./Collapse.jsx";
 
@@ -923,11 +924,12 @@ export default function SettingsView({
         <SettingsSection
           id="focus"
           title="Focus sessions"
-          summary="Do Not Disturb while focusing"
+          summary="Do Not Disturb, distraction blocking"
           open={isOpen("focus")}
           onToggle={() => toggle("focus")}
         >
           <FocusModeSetting Row={Row} Toggle={Toggle} />
+          <DistractionSetting Row={Row} Toggle={Toggle} />
         </SettingsSection>
 
         {/* This phone: widget, Quick Settings tile, fingerprint lock. */}

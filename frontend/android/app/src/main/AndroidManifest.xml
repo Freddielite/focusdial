@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <application
         android:allowBackup="true"
@@ -134,6 +135,21 @@
     <!-- Android 16: lets the running-session notification be promoted to a
          Live Update (lock screen + status-bar chip). Granted automatically. -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <!-- Gentle distraction blocking (opt-in, Settings -> Focus sessions): Usage
+         Access tells FocusDial which app is in front during a session, and
+         "Display over other apps" lets it draw the "back to work" card. Both
+         are granted by the person on a system page; neither is used unless
+         they switch the feature on. No accessibility service. -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Lets the app picker list launchable apps (Android 11+ package visibility),
+         without the broad QUERY_ALL_PACKAGES permission. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
     <!-- The running-session timer (SessionTimerService). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- "Do Not Disturb while focusing" (FocusDnd). The person still has to

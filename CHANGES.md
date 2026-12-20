@@ -23,9 +23,20 @@
   zone); the budget ring's number overflowed; the custom length field had a
   square focus box; the bar covered the field while typing; a stuck scroll
   lock now heals itself.
-- **Not done yet:** distraction blocking, extra notification buttons + native
-  end-of-session alert, three more widgets, Play in-app updates, Assistant
-  voice start.
+- **Gentle distraction blocking (native, untested on a device; needs a new
+  APK).** Settings -> Focus sessions -> "Gentle distraction blocking": pick
+  apps; while a session runs, opening one shows a full-screen card ("You're
+  18 minutes into Deep Work", Back to work / Take 5 minutes). Take 5 minutes
+  snoozes it for five minutes, then it checks again if you're still in the
+  app. Uses Usage Access (`UsageStatsManager`) to see the app in front and
+  "Display over other apps" to draw the card; no accessibility service.
+  `DistractionGuard.java` (watcher + card, started/stopped by
+  `SessionTimerService` so nothing runs outside a session),
+  `DistractionPlugin.java` (Settings bridge), `DistractionSetting.jsx`
+  (toggle, permission steps, app picker). Next step, not built: record how
+  often someone is pulled away and feed it to the quality model.
+- **Not done yet:** extra notification buttons + native end-of-session alert,
+  three more widgets, Play in-app updates, Assistant voice start.
 
 
 ## Round 5: feels like an app (needs a new APK)

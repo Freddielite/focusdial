@@ -363,6 +363,92 @@ export async function setFocusModeEnabled(enabled) {
   return getFocusModeStatus();
 }
 
+// ---- Gentle distraction blocking (Settings -> Focus sessions) ----
+// android/.../DistractionPlugin.java + DistractionGuard.java. While a
+// session runs, picked apps trigger a "You're 18 minutes into..." card with
+// Back to work / Take 5 minutes. Needs Usage Access (to see the app in front)
+// and "Display over other apps" (to draw the card); both are granted on
+// Android system pages. Not available in a browser or in older APK builds.
+const Distraction = registerPlugin("Distraction");
+
+export function distractionSupport() {
+  if (!isNativeApp()) return "web";
+  try {
+    return Capacitor.isPluginAvailable("Distraction") ? "native" : "update";
+  } catch {
+    return "update";
+  }
+}
+
+const NO_DISTRACTION = { enabled: false, usageAccess: false, overlayAccess: false, packages: [] };
+
+// { support, enabled, usageAccess, overlayAccess, packages }
+export async function getDistractionStatus() {
+  const support = distractionSupport();
+  if (support !== "native") return { support, ...NO_DISTRACTION };
+  try {
+    const s = await Distraction.status();
+    return {
+      support,
+      enabled: !!s.enabled,
+      usageAccess: !!s.usageAccess,
+      overlayAccess: !!s.overlayAccess,
+      packages: Array.isArray(s.packages) ? s.packages : [],
+    };
+  } catch {
+    return { support: "update", ...NO_DISTRACTION };
+  }
+}
+
+export async function setDistractionEnabled(enabled) {
+  if (distractionSupport() === "native") {
+    try {
+      await Distraction.setEnabled({ enabled });
+    } catch {
+      // fall through to a fresh status read
+    }
+  }
+  return getDistractionStatus();
+}
+
+export async function setDistractionApps(packages) {
+  if (distractionSupport() === "native") {
+    try {
+      await Distraction.setPackages({ packages });
+    } catch {
+      // fall through to a fresh status read
+    }
+  }
+  return getDistractionStatus();
+}
+
+// [{ package, label }], A to Z.
+export async function listLaunchableApps() {
+  if (distractionSupport() !== "native") return [];
+  try {
+    const r = await Distraction.listApps();
+    return Array.isArray(r.apps) ? r.apps : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function openUsageAccessSettings() {
+  try {
+    await Distraction.openUsageSettings();
+  } catch {
+    // nothing sensible to do
+  }
+}
+
+export async function openOverlaySettings() {
+  try {
+    await Distraction.openOverlaySettings();
+  } catch {
+    // nothing sensible to do
+  }
+}
+
 // Do Not Disturb access is asked for right before the first session (the
 // moment it makes sense), not on install: offered once, and never when the
 // access is already granted.
