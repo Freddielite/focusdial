@@ -64,6 +64,11 @@
   "8 in 10". `components/FocusForecast.jsx` has the hook and the details
   panel; `components/TodayTimeline.jsx` draws the rest.
   `test/forecast.test.js`. Only draws what the existing model says.
+  The forecast has its own chart panel above the sessions lane (same hours,
+  one rounded panel): a curve with gradient fill, labelled Peak/Dip bands, a
+  dot on the best hour and a "now" line (`ForecastChart` in
+  `TodayTimeline.jsx`); the sessions strip underneath is back to its normal
+  look.
   Peak and dip are only searched in hours the person has history in
   (`MIN_HOUR_SESSIONS` = 3 session starts each), not in "active hours": the
   model can extrapolate to an hour nobody works, and that isn't a peak. A day

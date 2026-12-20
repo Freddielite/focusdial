@@ -84,6 +84,46 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
   const intervals = Math.min(4, span);
   const ticks = [...new Set(Array.from({ length: intervals + 1 }, (_, i) => startH + Math.round((span * i) / intervals)))];
 
+  const stripEl = (
+  <div
+    className="fd-today-line__strip"
+    style={{ "--hours": endH - startH }}
+    role="img"
+    aria-label={`${sorted.length} sessions today, ${formatDuration(total)} in total${fc.state === "ready" ? `. Forecast: peak ${windowLabel(fc.peak.start, fc.peak.end)}, dip ${windowLabel(fc.dip.start, fc.dip.end)}` : ""}`}
+  >
+    {blocks.map((blk) => {
+      const left = pct(blk.start);
+      const width = Math.max(0.9, pct(blk.end) - left);
+      const live = blk.parts.some((p) => p.id === runningId);
+      // One colour per block when every part shares a tag; otherwise
+      // each part keeps its own colour as a stripe inside the block.
+      const sameTag = blk.parts.every((p) => colorFor(p) === colorFor(blk.parts[0]));
+      const blkSpan = blk.end - blk.start || 1;
+      let background = colorFor(blk.parts[0]);
+      if (!sameTag) {
+        const stops = blk.parts.map((p, i) => {
+          const from = ((i === 0 ? blk.start : blk.joins[i - 1]) - blk.start) / blkSpan;
+          const to = ((i < blk.joins.length ? blk.joins[i] : blk.end) - blk.start) / blkSpan;
+          return `${colorFor(p)} ${(from * 100).toFixed(2)}% ${(to * 100).toFixed(2)}%`;
+        });
+        background = `linear-gradient(90deg, ${stops.join(", ")})`;
+      }
+      return (
+        <span
+          key={blk.parts[0].id ?? "running"}
+          className={`fd-today-line__block ${live ? "fd-today-line__block--live" : ""}`}
+          style={{ left: `${left}%`, width: `${width}%`, background }}
+        >
+          {blk.joins.map((j) => (
+            <span key={j} className="fd-today-line__join" style={{ left: `${((j - blk.start) / blkSpan) * 100}%` }} />
+          ))}
+        </span>
+      );
+    })}
+    {nowPct > 0 && nowPct < 100 && <span className="fd-today-line__now" style={{ left: `${nowPct}%` }} />}
+  </div>
+  );
+
   return (
     <section className="fd-card fd-today-line" aria-label="Today's sessions">
       <div className="fd-today-line__head">
@@ -104,50 +144,14 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
       {fc.state === "learning" && <p className="fd-today-line__hint">Still learning your best hours. Rate a few more sessions.</p>}
       {fc.state === "flat" && <p className="fd-today-line__hint">{flatMessage(fc)}</p>}
 
-      <div
-        className={`fd-today-line__strip ${fc.state === "ready" ? "fd-today-line__strip--forecast" : ""}`}
-        style={{ "--hours": endH - startH }}
-        role="img"
-        aria-label={`${sorted.length} sessions today, ${formatDuration(total)} in total${fc.state === "ready" ? `. Forecast: peak ${windowLabel(fc.peak.start, fc.peak.end)}, dip ${windowLabel(fc.dip.start, fc.dip.end)}` : ""}`}
-      >
-        {fc.state === "ready" && (
-          <>
-            <span className="fd-today-line__win fd-today-line__win--peak" style={{ left: `${((fc.peak.start - startH) / span) * 100}%`, width: `${((fc.peak.end - fc.peak.start) / span) * 100}%` }} />
-            <span className="fd-today-line__win fd-today-line__win--dip" style={{ left: `${((fc.dip.start - startH) / span) * 100}%`, width: `${((fc.dip.end - fc.dip.start) / span) * 100}%` }} />
-            <ForecastShape shape={fc.shape} startH={startH} span={span} />
-          </>
-        )}
-        {blocks.map((blk) => {
-          const left = pct(blk.start);
-          const width = Math.max(0.9, pct(blk.end) - left);
-          const live = blk.parts.some((p) => p.id === runningId);
-          // One colour per block when every part shares a tag; otherwise
-          // each part keeps its own colour as a stripe inside the block.
-          const sameTag = blk.parts.every((p) => colorFor(p) === colorFor(blk.parts[0]));
-          const blkSpan = blk.end - blk.start || 1;
-          let background = colorFor(blk.parts[0]);
-          if (!sameTag) {
-            const stops = blk.parts.map((p, i) => {
-              const from = ((i === 0 ? blk.start : blk.joins[i - 1]) - blk.start) / blkSpan;
-              const to = ((i < blk.joins.length ? blk.joins[i] : blk.end) - blk.start) / blkSpan;
-              return `${colorFor(p)} ${(from * 100).toFixed(2)}% ${(to * 100).toFixed(2)}%`;
-            });
-            background = `linear-gradient(90deg, ${stops.join(", ")})`;
-          }
-          return (
-            <span
-              key={blk.parts[0].id ?? "running"}
-              className={`fd-today-line__block ${live ? "fd-today-line__block--live" : ""}`}
-              style={{ left: `${left}%`, width: `${width}%`, background }}
-            >
-              {blk.joins.map((j) => (
-                <span key={j} className="fd-today-line__join" style={{ left: `${((j - blk.start) / blkSpan) * 100}%` }} />
-              ))}
-            </span>
-          );
-        })}
-        {nowPct > 0 && nowPct < 100 && <span className="fd-today-line__now" style={{ left: `${nowPct}%` }} />}
-      </div>
+      {fc.state === "ready" ? (
+        <div className="fd-today-line__graph">
+          <ForecastChart fc={fc} startH={startH} span={span} nowPct={nowPct} />
+          {stripEl}
+        </div>
+      ) : (
+        stripEl
+      )}
       <div className="fd-today-line__ticks" aria-hidden="true">
         {ticks.map((h) => (
           <span key={h} style={{ left: `${((h - startH) / span) * 100}%` }}>
@@ -200,23 +204,43 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
   );
 }
 
-// The model's best-hours curve, drawn soft behind the sessions. It's
-// stretched to the day's own lowest and highest hour (see forecast.js), so it
-// shows which hours beat which, not a probability.
-function ForecastShape({ shape, startH, span }) {
-  if (shape.length < 2) return null;
-  const pts = shape.map((p) => [((p.hour - startH) / span) * 100, 34 - p.v * 26]);
+// The forecast chart: the model's best-hours curve with the peak and dip as
+// labelled bands, a dot on the best hour, and "now". It sits above the
+// sessions lane and shares its hours, so a session lines up under the curve at
+// the hour it happened. The curve is stretched to the day's own lowest and
+// highest hour (see forecast.js): it shows which hours beat which, not a
+// probability.
+const CHART_TOP = 90; // y (of 100) of the day's lowest hour
+const CHART_RISE = 68; // how far up the best hour goes
+
+function ForecastChart({ fc, startH, span, nowPct }) {
+  const X = (h) => ((h - startH) / span) * 100;
+  const Y = (v) => CHART_TOP - v * CHART_RISE;
+  const pts = fc.shape.map((p) => [X(p.hour), Y(p.v)]);
   const line = smoothPath(pts);
+  const inPeak = fc.shape.filter((p) => p.hour >= fc.peak.start && p.hour <= fc.peak.end);
+  const best = inPeak.length ? inPeak.reduce((a, b) => (b.v > a.v ? b : a)) : null;
+  const band = (w) => ({ left: `${X(w.start)}%`, width: `${X(w.end) - X(w.start)}%` });
   return (
-    <svg className="fd-today-line__shape" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">
-      <defs>
-        <linearGradient id="fd-shape-fill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="var(--orange)" stopOpacity="0.38" />
-          <stop offset="1" stopColor="var(--orange)" stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <path d={`${line} L100 40 L0 40 Z`} fill="url(#fd-shape-fill)" />
-      <path d={line} fill="none" stroke="var(--orange)" strokeOpacity="0.75" strokeWidth="1.6" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-    </svg>
+    <div className="fd-fc-chart" aria-hidden="true">
+      <span className="fd-fc-band fd-fc-band--peak" style={band(fc.peak)}>
+        <em>Peak</em>
+      </span>
+      <span className="fd-fc-band fd-fc-band--dip" style={band(fc.dip)}>
+        <em>Dip</em>
+      </span>
+      <svg className="fd-fc-curve" viewBox="0 0 100 100" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="fd-fc-fill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="var(--orange)" stopOpacity="0.42" />
+            <stop offset="1" stopColor="var(--orange)" stopOpacity="0.02" />
+          </linearGradient>
+        </defs>
+        <path d={`${line} L100 100 L0 100 Z`} fill="url(#fd-fc-fill)" />
+        <path d={line} fill="none" stroke="var(--orange)" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+      </svg>
+      {best && <span className="fd-fc-dot" style={{ left: `${X(best.hour)}%`, top: `${Y(best.v)}%` }} />}
+      {nowPct > 0 && nowPct < 100 && <span className="fd-fc-now" style={{ left: `${nowPct}%` }} />}
+    </div>
   );
 }
