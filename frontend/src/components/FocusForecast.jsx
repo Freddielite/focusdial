@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { createReminder } from "../api.js";
-import { buildForecast, hourLabel, windowLabel, nextPeakStart } from "../forecast.js";
+import { buildForecast, hourLabel, windowLabel, nextPeakStart, peakAdvice, dipAdvice } from "../forecast.js";
 
 // The Focus Forecast lives inside the "Today so far" card (TodayTimeline):
 // the model's hour-by-hour curve is a soft shape behind the day's strip, with
@@ -66,16 +66,13 @@ export function ForecastDetails({ today, nextPeak, sessionCount, tags = [] }) {
         <strong>
           {windowLabel(today.peak.start, today.peak.end)} <span>Peak</span>
         </strong>
-        <p>
-          {topTag} tends to go best here.
-          {outOf10 >= 5 ? ` About ${outOf10} in 10 sessions starting in this window go well.` : ""}
-        </p>
+        <p>{peakAdvice(today.peak, { tagName: topTag, outOf10 })}</p>
       </div>
       <div className="fd-forecast__win fd-forecast__win--dip">
         <strong>
           {windowLabel(today.dip.start, today.dip.end)} <span>Dip</span>
         </strong>
-        <p>Keep it light: quick tasks, admin, or a walk.</p>
+        <p>{dipAdvice(today.dip, today.peak)}</p>
       </div>
 
       {nextPeak && remind.status !== "done" && (

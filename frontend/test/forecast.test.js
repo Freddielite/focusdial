@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildForecast, typicalSession, windowLabel, nextPeakStart, smoothPath, flatMessage, MIN_HOUR_SESSIONS, FORECAST_MIN_CONFIDENCE } from "../src/forecast.js";
+import { buildForecast, typicalSession, windowLabel, nextPeakStart, smoothPath, flatMessage, partOfDay, peakAdvice, dipAdvice, MIN_HOUR_SESSIONS, FORECAST_MIN_CONFIDENCE } from "../src/forecast.js";
 import { QUALITY_MODEL_VERSION, qualityVector } from "../src/learning.js";
 
 // A model that likes the early morning: a positive weight on sin(hour) and a
@@ -141,4 +141,37 @@ test("a flat day always says why", () => {
   assert.match(flatMessage(f), /No hour stands out yet: your best and worst hours differ by under 1 point\./);
   assert.equal(flatMessage({ reason: "few-hours" }), "Your sessions fall in too few hours to compare yet.");
   assert.match(flatMessage({ reason: "no-pattern", spread: 0.045 }), /by 5 points\./);
+});
+
+test("parts of the day", () => {
+  assert.equal(partOfDay(0), "night");
+  assert.equal(partOfDay(23), "night");
+  assert.equal(partOfDay(4), "night");
+  assert.equal(partOfDay(5), "early");
+  assert.equal(partOfDay(9), "morning");
+  assert.equal(partOfDay(12), "midday");
+  assert.equal(partOfDay(16), "afternoon");
+  assert.equal(partOfDay(19), "evening");
+  assert.equal(partOfDay(24), "night", "24 is midnight");
+});
+
+test("the advice fits the hour: no walk at 1 AM", () => {
+  const peak = { start: 10, end: 12 };
+  for (const start of [0, 1, 23, 3]) {
+    const text = dipAdvice({ start, end: start + 2 }, peak);
+    assert.doesNotMatch(text, /walk|break|admin|quick tasks/i, `a ${start}:00 dip gets night advice`);
+    assert.match(text, /rest/i);
+    assert.match(text, /10 AM to 12 PM/, "points at the real peak");
+  }
+  assert.match(dipAdvice({ start: 13, end: 15 }, peak), /break|quick tasks/i);
+  assert.match(dipAdvice({ start: 19, end: 21 }, peak), /planning tomorrow/i);
+  assert.match(dipAdvice({ start: 6, end: 8 }, peak), /Ease in/);
+});
+
+test("peak advice names the tag, quotes odds only when they are a majority, and flags late nights", () => {
+  const day = peakAdvice({ start: 10, end: 12 }, { tagName: "Dev Stuff", outOf10: 7 });
+  assert.equal(day, "Dev Stuff tends to go best here. About 7 in 10 sessions starting in this window go well.");
+  assert.doesNotMatch(peakAdvice({ start: 10, end: 12 }, { tagName: "Dev Stuff", outOf10: 4 }), /in 10/);
+  assert.match(peakAdvice({ start: 23, end: 25 }, { tagName: "Dev Stuff", outOf10: 6 }), /keep an eye on your sleep/);
+  assert.doesNotMatch(day, /sleep/);
 });

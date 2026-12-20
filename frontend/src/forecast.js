@@ -174,6 +174,47 @@ export function smoothPath(pts) {
   return d + ` L${f(last[0])} ${f(last[1])}`;
 }
 
+// Which part of the day a window starts in. Advice depends on it: "take a
+// walk" is fine at 1 PM and silly at 1 AM.
+export function partOfDay(startHour) {
+  const h = ((startHour % 24) + 24) % 24;
+  if (h >= 22 || h < 5) return "night";
+  if (h < 8) return "early";
+  if (h < 12) return "morning";
+  if (h < 15) return "midday";
+  if (h < 18) return "afternoon";
+  return "evening";
+}
+
+// What to say about the best window. `outOf10` is the cautious blended
+// probability times ten; it is only quoted when it's a real majority.
+export function peakAdvice(peak, { tagName, outOf10 }) {
+  const parts = [`${tagName} tends to go best here.`];
+  if (outOf10 >= 5) parts.push(`About ${outOf10} in 10 sessions starting in this window go well.`);
+  if (partOfDay(peak.start) === "night") parts.push("It's late, so keep an eye on your sleep.");
+  return parts.join(" ");
+}
+
+// What to say about the worst window: always pointing at the peak for the
+// hard work, and the rest matched to the time of day.
+export function dipAdvice(dip, peak) {
+  const save = `Save the hard work for ${windowLabel(peak.start, peak.end)}.`;
+  switch (partOfDay(dip.start)) {
+    case "night":
+      return `Sessions starting this late tend to go worse for you. If you can, rest. ${save}`;
+    case "early":
+      return `Early starts here tend to go worse for you. Ease in with something small. ${save}`;
+    case "morning":
+      return `Sessions here tend to go worse for you. Warm up with small tasks. ${save}`;
+    case "midday":
+      return `A common slump. Keep it light with quick tasks, or step away for a break. ${save}`;
+    case "afternoon":
+      return `Sessions here tend to go worse for you. Quick tasks and admin fit best. ${save}`;
+    default:
+      return `Winding down: good for planning tomorrow or light tasks. ${save}`;
+  }
+}
+
 // One honest line for a day with no peak to point at, so the card is never
 // silently empty.
 export function flatMessage(fc) {

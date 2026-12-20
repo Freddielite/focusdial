@@ -11,7 +11,8 @@ each of those has already cost a failed build.
 | What | Value |
 | --- | --- |
 | OS | Linux (bash), user `freddielite` |
-| Repo root | `/home/freddielite/Downloads/focus-tracker-fixed/focus-tracker` |
+| Repo root | `/home/freddielite/Projects/focus-tracker-fixed/focus-tracker` (moved from `~/Downloads` in Dec 2026) |
+| Where Claude's zips land | `~/Downloads` (the browser's download folder); they are merged into the repo from the terminal |
 | Frontend | `<repo>/frontend` (Vite + React) |
 | Backend | `<repo>/backend` (Express + Postgres) |
 | Android project | `<repo>/frontend/android` (Capacitor 8) |
@@ -62,28 +63,43 @@ cd <folder containing focus-tracker> && zip -qr focus-tracker-full.zip focus-tra
 Then give the owner these steps, as written here:
 
 **1. Download and check.** Click the zip's file card in the chat and save
-it, then confirm it's there (it should be the newest file):
+it (the browser puts it in `~/Downloads`), then confirm it's the newest
+file:
 ```bash
 ls -lt ~/Downloads | head -3
 ```
-If the browser saved it as `focus-tracker-full (1).zip`, delete the old
-one first (`rm ~/Downloads/focus-tracker-full.zip`) and rename the new
-one, or put the new name in quotes in step 2. Never use the older
+A name like `focus-tracker-full (1).zip` is fine: the script in step 2 always
+takes the newest `focus-tracker-full*.zip`. Never merge the older
 `~/Downloads/focus-tracker.zip`: that's an earlier upload, not Claude's.
 
-**2. Unzip and merge.** The `&&` means rsync only runs if the unzip
-worked. rsync without `--delete` adds and replaces files and never deletes
-any; the excludes keep `.git`, `node_modules` and the Firebase file safe:
+**2. Merge, from the terminal, in one command.** It finds the zip in
+`~/Downloads`, unzips it to a temporary folder, copies it over the repo in
+`~/Projects` with rsync (adds and replaces files, never deletes any, and
+never touches `.git`, `node_modules` or `google-services.json`), and shows
+what changed:
+```bash
+bash /home/freddielite/Projects/focus-tracker-fixed/focus-tracker/scripts/zip-merge.sh
+```
+The script stops with a message if there is no zip, if the zip isn't
+Claude's project zip, or (after asking) if the newest zip is over 90
+minutes old. It renames the zip it used to `merged-<date>-<name>.zip` so
+the same zip can't be merged twice (rename it back to redo a merge). It
+commits and pushes nothing.
+
+If `scripts/zip-merge.sh` isn't in the repo yet (the very first merge,
+before the script has arrived in a zip), do the same by hand:
 ```bash
 cd /tmp && rm -rf fd && mkdir fd && cd fd && unzip -q ~/Downloads/focus-tracker-full.zip && \
 rsync -av --exclude .git --exclude node_modules --exclude google-services.json \
-  /tmp/fd/focus-tracker/ /home/freddielite/Downloads/focus-tracker-fixed/focus-tracker/
+  /tmp/fd/focus-tracker/ /home/freddielite/Projects/focus-tracker-fixed/focus-tracker/
 ```
+and run the checks in step 3 yourself, then `rm -rf /tmp/fd`.
 
 **3. Check before committing.** Nothing is final until the commit, and git
-still has every previous version:
+still has every previous version. The script prints this check for you; by
+hand it is:
 ```bash
-cd /home/freddielite/Downloads/focus-tracker-fixed/focus-tracker
+cd /home/freddielite/Projects/focus-tracker-fixed/focus-tracker
 git status --short
 git diff --stat      # press q to leave
 ```
@@ -94,11 +110,6 @@ git diff --stat      # press q to leave
   owner edited it after uploading). Restore it with
   `git checkout -- <path>` and tell Claude.
 
-**4. Clean up** (after pushing):
-```bash
-rm -rf /tmp/fd
-```
-
 Claude: always list in your reply which files changed and which are new,
 so step 3 can be checked against it.
 
@@ -106,7 +117,7 @@ so step 3 can be checked against it.
 with the same layout:
 ```bash
 cd /tmp && rm -rf fd && mkdir fd && cd fd && unzip -q ~/Downloads/<zip-name>.zip
-cd /home/freddielite/Downloads/focus-tracker-fixed/focus-tracker
+cd /home/freddielite/Projects/focus-tracker-fixed/focus-tracker
 cp /tmp/fd/focus-tracker/<path/to/file> <path/to/>
 ```
 
@@ -115,7 +126,7 @@ Claude Code on this machine), skip this step.
 
 ### Push (always, after the check in step 3)
 ```bash
-cd /home/freddielite/Downloads/focus-tracker-fixed/focus-tracker
+cd /home/freddielite/Projects/focus-tracker-fixed/focus-tracker
 git add -A && git commit -m "<what changed>" && git push
 ```
 Vercel and Render deploy on their own. Wait until both show the deploy
@@ -127,7 +138,7 @@ export JAVA_HOME="/snap/android-studio/256/jbr"
 export ANDROID_HOME="$HOME/Android/Sdk"
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
 
-cd /home/freddielite/Downloads/focus-tracker-fixed/focus-tracker/frontend
+cd /home/freddielite/Projects/focus-tracker-fixed/focus-tracker/frontend
 npm install
 npm run build
 npx cap sync android
@@ -143,8 +154,8 @@ and run it again. Keep the phone plugged in with USB debugging on for the
 
 ### Local checks before handing over
 ```bash
-cd /home/freddielite/Downloads/focus-tracker-fixed/focus-tracker/frontend && npm run lint && npm run build
-cd /home/freddielite/Downloads/focus-tracker-fixed/focus-tracker/backend && npm test   # needs TEST_DATABASE_URL (real Postgres)
+cd /home/freddielite/Projects/focus-tracker-fixed/focus-tracker/frontend && npm run lint && npm run build
+cd /home/freddielite/Projects/focus-tracker-fixed/focus-tracker/backend && npm test   # needs TEST_DATABASE_URL (real Postgres)
 ```
 
 ## Push notifications (Firebase): already set up, Dec 2026
@@ -191,7 +202,7 @@ cd /home/freddielite/Downloads/focus-tracker-fixed/focus-tracker/backend && npm 
 1. One or two lines on what changed.
 2. `focus-tracker-full.zip`, plus the list of changed files and new files.
 3. Steps 1–3 from "Getting Claude's zip into the repo" (download check,
-   unzip + rsync, git check), filled in.
+   the `zip-merge.sh` command, the check of its output), filled in.
 4. The push command.
 5. The APK block **only** if the "Do I need a new APK?" rules say so, and
    say why.

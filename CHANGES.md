@@ -1,5 +1,15 @@
 # FocusDial upgrade: what changed
 
+## Project moved to ~/Projects; merge from the terminal
+
+- The repo now lives in `/home/freddielite/Projects/focus-tracker-fixed/focus-tracker`
+  (was `~/Downloads/...`); Claude's zips still download to `~/Downloads`.
+- New `scripts/zip-merge.sh`: one command merges the newest
+  `focus-tracker-full*.zip` from `~/Downloads` into the repo (rsync, never
+  deletes, leaves `.git`, `node_modules`, `google-services.json` alone), prints
+  `git status` for the check, and renames the used zip so it can't be merged
+  twice. It commits and pushes nothing. `CLAUDE.md` has the new paths and steps.
+
 ## Round 6: Live Update, first run, polish (needs a new APK for the native parts)
 
 - **Android 16 Live Update (native, untested on a device).** The running
@@ -69,6 +79,11 @@
   dot on the best hour and a "now" line (`ForecastChart` in
   `TodayTimeline.jsx`); the sessions strip underneath is back to its normal
   look.
+  The advice for each window depends on its time of day (`partOfDay`,
+  `peakAdvice`, `dipAdvice` in `forecast.js`): a dip at 12 AM says rest, one at
+  1 PM says keep it light or take a break, one at 7 PM says plan tomorrow;
+  every dip points at the person's own peak for the hard work, and a late-night
+  peak adds a nudge about sleep. No more "take a walk" at 2 AM.
   Peak and dip are only searched in hours the person has history in
   (`MIN_HOUR_SESSIONS` = 3 session starts each), not in "active hours": the
   model can extrapolate to an hour nobody works, and that isn't a peak. A day
