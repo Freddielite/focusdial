@@ -50,7 +50,12 @@ final class DistractionGuard {
     private static final String KEY_PACKAGES = "packages";
     private static final String KEY_SNOOZE_UNTIL = "snoozeUntil";
 
+    // How often to look at the foreground app. Slow while nothing is going
+    // on (battery), quick while a picked app is in front, and very quick while
+    // the card is up so it follows you out the moment you leave.
     private static final long POLL_MS = 1500L;
+    private static final long WATCH_MS = 500L;
+    private static final long FAST_MS = 150L;
     private static final long LOOKBACK_MS = 10_000L;
     private static final long SNOOZE_MS = 5L * 60L * 1000L;
 
@@ -61,6 +66,10 @@ final class DistractionGuard {
     /** Set by "Take 5 minutes": check again when the snooze ends. */
     private static boolean recheckAfterSnooze;
     private static View overlay;
+    /** The picked app the card is covering. */
+    private static String overlayPackage;
+    /** A picked app was in front at the last look. */
+    private static boolean inPickedApp;
 
     private DistractionGuard() {}
 
@@ -121,6 +130,7 @@ final class DistractionGuard {
         handler = new Handler(Looper.getMainLooper());
         lastForeground = null;
         recheckAfterSnooze = false;
+        inPickedApp = false;
         loop = new Runnable() {
             @Override
             public void run() {
@@ -129,7 +139,9 @@ final class DistractionGuard {
                 } catch (Throwable ignored) {
                     // never let a surprise stop the loop or crash the service
                 }
-                if (loop == this) handler.postDelayed(this, POLL_MS);
+                if (loop == this) {
+                    handler.postDelayed(this, overlay != null ? FAST_MS : (inPickedApp ? WATCH_MS : POLL_MS));
+                }
             }
         };
         handler.postDelayed(loop, POLL_MS);
@@ -151,25 +163,44 @@ final class DistractionGuard {
         loop = null;
         lastForeground = null;
         recheckAfterSnooze = false;
+        inPickedApp = false;
         hideOverlay(app);
     }
 
     private static void poll(Context ctx) {
-        if (!isEnabled(ctx) || !hasUsageAccess(ctx) || !hasOverlayAccess(ctx)) return;
-        Set<String> blocked = packages(ctx);
-        if (blocked.isEmpty()) return;
-
-        String fg = foregroundPackage(ctx);
-        if (fg == null) return;
-        boolean entered = !fg.equals(lastForeground);
-        lastForeground = fg;
-
-        if (overlay != null) {
-            // Left that app some other way (home, recents): the card is moot.
-            if (!blocked.contains(fg) && !fg.equals(ctx.getPackageName())) hideOverlay(ctx);
+        if (!isEnabled(ctx) || !hasUsageAccess(ctx) || !hasOverlayAccess(ctx)) {
+            inPickedApp = false;
             return;
         }
-        if (!blocked.contains(fg)) {
+        Set<String> blocked = packages(ctx);
+        if (blocked.isEmpty()) {
+            inPickedApp = false;
+            return;
+        }
+
+        Scan sc = scan(ctx, overlayPackage);
+        String fg = sc.latestForeground != null ? sc.latestForeground : lastForeground;
+        if (fg == null) return;
+
+        if (overlay != null) {
+            // Follow the person out: the picked app started closing (swipe
+            // home or to recents), or another app came to the front.
+            boolean closing = sc.targetBackgroundAt > sc.targetForegroundAt;
+            boolean other = !fg.equals(overlayPackage);
+            if (closing || other) {
+                hideOverlay(ctx);
+                // After a close with no new app yet, forget where we were so
+                // coming straight back to the same app counts as entering it.
+                lastForeground = closing && !other ? null : fg;
+                inPickedApp = blocked.contains(fg);
+            }
+            return;
+        }
+
+        boolean entered = !fg.equals(lastForeground);
+        lastForeground = fg;
+        inPickedApp = blocked.contains(fg);
+        if (!inPickedApp) {
             recheckAfterSnooze = false;
             return;
         }
@@ -179,25 +210,41 @@ final class DistractionGuard {
         SessionNotifier.Session s = SessionNotifier.load(ctx);
         if (s == null) return;
         recheckAfterSnooze = false;
-        showOverlay(ctx, s, labelOf(ctx, fg));
+        showOverlay(ctx, s, fg, labelOf(ctx, fg));
     }
 
-    /** The app most recently brought to the front, or the last one seen. */
+    /** What the last few seconds of usage events say. */
+    private static final class Scan {
+        String latestForeground;
+        long targetForegroundAt;
+        long targetBackgroundAt;
+    }
+
+    /**
+     * One pass over recent usage events: the app most recently brought to the
+     * front, and (for `target`) when it last came forward and last went away.
+     */
     @SuppressWarnings("deprecation")
-    private static String foregroundPackage(Context ctx) {
+    private static Scan scan(Context ctx, String target) {
+        Scan out = new Scan();
         UsageStatsManager usm = (UsageStatsManager) ctx.getSystemService(Context.USAGE_STATS_SERVICE);
-        if (usm == null) return lastForeground;
+        if (usm == null) return out;
         long now = System.currentTimeMillis();
         UsageEvents events = usm.queryEvents(now - LOOKBACK_MS, now);
-        String latest = null;
-        if (events != null) {
-            UsageEvents.Event e = new UsageEvents.Event();
-            while (events.hasNextEvent()) {
-                events.getNextEvent(e);
-                if (e.getEventType() == UsageEvents.Event.MOVE_TO_FOREGROUND) latest = e.getPackageName();
+        if (events == null) return out;
+        UsageEvents.Event e = new UsageEvents.Event();
+        while (events.hasNextEvent()) {
+            events.getNextEvent(e);
+            int type = e.getEventType();
+            String pkg = e.getPackageName();
+            if (type == UsageEvents.Event.MOVE_TO_FOREGROUND) {
+                out.latestForeground = pkg;
+                if (pkg != null && pkg.equals(target)) out.targetForegroundAt = e.getTimeStamp();
+            } else if (type == UsageEvents.Event.MOVE_TO_BACKGROUND) {
+                if (pkg != null && pkg.equals(target)) out.targetBackgroundAt = e.getTimeStamp();
             }
         }
-        return latest != null ? latest : lastForeground;
+        return out;
     }
 
     static String labelOf(Context ctx, String pkg) {
@@ -241,7 +288,7 @@ final class DistractionGuard {
         return b;
     }
 
-    private static void showOverlay(final Context ctx, SessionNotifier.Session s, String appLabel) {
+    private static void showOverlay(final Context ctx, SessionNotifier.Session s, String pkg, String appLabel) {
         try {
             WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
             if (wm == null) return;
@@ -318,14 +365,17 @@ final class DistractionGuard {
                 PixelFormat.TRANSLUCENT);
             wm.addView(root, lp);
             overlay = root;
+            overlayPackage = pkg;
         } catch (Throwable t) {
             overlay = null; // couldn't draw it: carry on, try again on the next entry
+            overlayPackage = null;
         }
     }
 
     private static void hideOverlay(Context ctx) {
         View v = overlay;
         overlay = null;
+        overlayPackage = null;
         if (v == null) return;
         try {
             WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);

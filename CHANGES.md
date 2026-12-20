@@ -35,6 +35,9 @@
   `DistractionPlugin.java` (Settings bridge), `DistractionSetting.jsx`
   (toggle, permission steps, app picker). Next step, not built: record how
   often someone is pulled away and feed it to the quality model.
+  The card follows you out: it checks every 150 ms while shown (500 ms while a
+  picked app is in front, 1.5 s otherwise) and hides as soon as the app
+  starts closing, not once the next app is up.
 - **Not done yet:** extra notification buttons + native end-of-session alert,
   three more widgets, Play in-app updates, Assistant voice start.
 
