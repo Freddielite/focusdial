@@ -72,10 +72,27 @@ export default function TabNav({ active, onChange }) {
     };
     document.addEventListener("focusin", onIn);
     document.addEventListener("focusout", onOut);
+    // A focused field that is removed from the page (a sheet closing, a list
+    // re-rendering) doesn't always send focusout, which used to leave the bar
+    // hidden and dead. While it's tucked away, keep checking what really has
+    // focus, and bring it back as soon as no text field does.
+    const watch = setInterval(() => {
+      if (!opensKeyboard(document.activeElement) || !document.hasFocus()) setTyping(false);
+    }, 250);
+    // Any tap outside a text field also settles it.
+    const onTap = (e) => {
+      if (!opensKeyboard(e.target)) {
+        clearTimeout(t);
+        t = setTimeout(() => setTyping(opensKeyboard(document.activeElement)), 120);
+      }
+    };
+    document.addEventListener("pointerdown", onTap, true);
     return () => {
       clearTimeout(t);
+      clearInterval(watch);
       document.removeEventListener("focusin", onIn);
       document.removeEventListener("focusout", onOut);
+      document.removeEventListener("pointerdown", onTap, true);
     };
   }, []);
   const btnRefs = useRef({});

@@ -31,6 +31,16 @@ export default function Sheet({ onClose, className = "", children, labelledBy, d
   // finishes.
   const isPresent = useIsPresent();
   useEffect(() => (isPresent ? freezeScroll() : undefined), [isPresent]);
+  // A sheet that is closing must never catch touches, and one whose exit
+  // animation never finishes (it can, after a delete/confirm on top of
+  // another sheet) must not stay on screen as an invisible layer that eats
+  // every tap: let touches through at once, and drop it if it lingers.
+  const [gone, setGone] = useState(false);
+  useEffect(() => {
+    if (isPresent) return undefined;
+    const t = setTimeout(() => setGone(true), 900);
+    return () => clearTimeout(t);
+  }, [isPresent]);
   // A sheet whose content overflows scrolls normally and can only be
   // dragged by its handle; a short sheet can be dragged from anywhere.
   const [scrollable, setScrollable] = useState(false);
@@ -71,6 +81,7 @@ export default function Sheet({ onClose, className = "", children, labelledBy, d
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2 }}
+      style={isPresent ? undefined : { pointerEvents: "none", display: gone ? "none" : undefined }}
     >
       <motion.div className="fd-sheet-backdrop" aria-hidden="true" style={{ opacity: backdropOpacity }} />
       <motion.div
