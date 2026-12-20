@@ -49,17 +49,21 @@
   cancelled when the session stops. Manifest: `SCHEDULE_EXACT_ALARM`
   (<= Android 12L) + `USE_EXACT_ALARM`; if this app is ever put on Google
   Play, drop `USE_EXACT_ALARM` (the alert then fires slightly late, not never).
-- **Focus Forecast (web only, no APK).** A card on Today (above "Today so far")
-  that asks the learned quality model for every hour of the day and draws the
-  curve, with the peak and the dip marked, today's sessions and "now" on it,
-  plain-English advice for each window, and a "Remind me at 9 AM tomorrow"
-  button (creates a reminder for the next upcoming peak). `src/forecast.js`
-  (pure logic + assumptions: median-length session, 2 h gap, minutes logged so
-  far today; blended toward neutral by model confidence; peak = best 2-hour
-  window inside active hours, dip = worst non-overlapping one; "flat" when
-  they differ by < 0.08; "learning" below confidence 0.25),
-  `components/FocusForecast.jsx`, `test/forecast.test.js`. Only draws what the
-  existing model says; nothing new is collected.
+- **Focus Forecast, inside "Today so far" (web only, no APK).** The model's
+  hour-by-hour guess is part of the Today card rather than a card of its
+  own: a soft shape behind the day's strip (stretched to the day's lowest
+  and highest hour), the peak and dip as tinted windows, one line under the
+  title ("Peak 9 to 11 AM · Dip 2 to 3 PM") and, on tap, the advice per
+  window plus "Remind me at 9 AM tomorrow" (a reminder for the next
+  upcoming peak). With nothing to say (model too young: a hint line; no hour
+  stands out: nothing) the card is just the strip. `src/forecast.js` (pure
+  logic): a median-length session, 2 h gap, minutes logged so far today; peak
+  = best 2-hour window inside active hours and dip = worst non-overlapping
+  one, **judged on the model's own probability (`raw`)**, flat below a 0.06
+  spread; the blended-by-confidence value (`p`) is only used for wording like
+  "8 in 10". `components/FocusForecast.jsx` has the hook and the details
+  panel; `components/TodayTimeline.jsx` draws the rest.
+  `test/forecast.test.js`. Only draws what the existing model says.
 - **Pulled-away count feeds the quality model (needs a new APK + a backend
   deploy; migration 012 runs on boot).** Each time the distraction card
   fires, the app POSTs `/api/sessions/:id/pulled-away` (+1, owner only,

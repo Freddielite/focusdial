@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildForecast, typicalSession, windowLabel, nextPeakStart, FORECAST_MIN_CONFIDENCE } from "../src/forecast.js";
+import { buildForecast, typicalSession, windowLabel, nextPeakStart, smoothPath, FORECAST_MIN_CONFIDENCE } from "../src/forecast.js";
 import { QUALITY_MODEL_VERSION, qualityVector } from "../src/learning.js";
 
 // A model that likes the early morning: a positive weight on sin(hour) and a
@@ -54,7 +54,29 @@ test("a model with no hour effect is 'flat': no peak or dip is claimed", () => {
   const f = buildForecast(m, { sessions: [session("a", 9, 45)], date: day, startHour: 6, endHour: 21, activeStart: 6, activeEnd: 21 });
   assert.equal(f.state, "flat");
   assert.equal(f.peak, null);
-  assert.ok(f.points.length > 0, "the curve is still drawn");
+  assert.deepEqual(f.shape, [], "nothing is drawn when no hour stands out");
+});
+
+test("a modest but real hour effect still counts, even from a model that isn't very sure", () => {
+  // Blended toward neutral by a low confidence, this spread would be tiny;
+  // the model's own hour effect is what's judged.
+  const m = morningModel(0.3);
+  m.weights[1] = 0.22;
+  m.weights[2] = -0.09;
+  const f = buildForecast(m, { sessions: [session("a", 9, 45)], date: day, startHour: 6, endHour: 21, activeStart: 6, activeEnd: 21 });
+  assert.equal(f.state, "ready");
+  const blendedSpread = Math.max(...f.points.map((p) => p.p)) - Math.min(...f.points.map((p) => p.p));
+  assert.ok(blendedSpread < 0.06, "what is displayed as a probability stays cautious");
+  assert.equal(f.shape.length, f.points.length);
+  assert.equal(Math.max(...f.shape.map((s) => s.v)), 1, "the drawn shape uses the full height");
+  assert.equal(Math.min(...f.shape.map((s) => s.v)), 0);
+});
+
+test("smoothPath makes a path through the points", () => {
+  const d = smoothPath([[0, 10], [10, 0], [20, 10]]);
+  assert.match(d, /^M0\.00 10\.00 L/);
+  assert.ok(d.includes("Q"));
+  assert.equal(smoothPath([[0, 0]]), "");
 });
 
 test("typical session: median length, task majority, busiest tag", () => {

@@ -10394,96 +10394,12 @@ body::after {
   flex-shrink: 0;
 }
 
-/* ---------- Focus forecast (Today) ---------- */
+/* ---------- Focus forecast details (inside Today so far) ---------- */
 .fd-forecast {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  margin-bottom: 18px;
-}
-
-.fd-forecast__kicker {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--orange);
-}
-
-.fd-forecast__title {
-  margin: 0;
-  font: 400 clamp(28px, 8vw, 36px) / 1.05 var(--font-display);
-}
-
-.fd-forecast__body {
-  margin: 0;
-  color: var(--on-ink-dim);
-  font-size: 15px;
-  line-height: 1.45;
-}
-
-.fd-forecast__chart {
-  width: 100%;
-  height: auto;
-  margin-top: 6px;
-  overflow: visible;
-}
-
-.fd-forecast__curve {
-  fill: none;
-  stroke: var(--orange);
-  stroke-width: 3;
-  stroke-linecap: round;
-}
-
-.fd-forecast__axis {
-  stroke: var(--ink-line);
-}
-
-.fd-forecast__peak {
-  fill: var(--orange);
-  fill-opacity: 0.14;
-  stroke: var(--orange);
-  stroke-opacity: 0.6;
-  stroke-dasharray: 4 3;
-}
-
-.fd-forecast__dip {
-  fill: #e8b04a;
-  fill-opacity: 0.12;
-}
-
-.fd-forecast__tag {
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.fd-forecast__tag--peak {
-  fill: var(--orange);
-}
-
-.fd-forecast__tag--dip {
-  fill: #e8b04a;
-}
-
-.fd-forecast__now {
-  stroke: currentColor;
-  stroke-width: 1.5;
-}
-
-.fd-forecast__now-dot {
-  fill: currentColor;
-}
-
-.fd-forecast__ticks text {
-  font-size: 11px;
-  fill: var(--on-ink-dim);
-}
-
-.fd-forecast__windows {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  padding: 2px 0 4px;
 }
 
 .fd-forecast__win {
@@ -10498,38 +10414,39 @@ body::after {
 
 .fd-forecast__win strong {
   font-size: 16px;
+  color: var(--parchment);
 }
 
 .fd-forecast__win strong span {
-  font-weight: 500;
-  color: var(--on-ink-dim);
   margin-left: 4px;
+  font-weight: 500;
+  color: var(--parchment-dim);
 }
 
 .fd-forecast__win p {
   margin: 2px 0 0;
-  color: var(--on-ink-dim);
+  color: var(--parchment-dim);
   font-size: 14px;
   line-height: 1.4;
 }
 
 .fd-forecast__cta {
   align-self: stretch;
-  margin-top: 4px;
+  margin-top: 2px;
 }
 
 .fd-forecast__note {
   margin: 0;
   font-size: 14px;
-  color: var(--on-ink-dim);
+  color: var(--parchment-dim);
 }
 
 .fd-forecast__note.is-error {
-  color: #ff8a7a;
+  color: #d9604f;
 }
 
 .fd-forecast__fine {
   margin: 0;
   font-size: 12px;
-  color: var(--on-ink-dim);
+  color: var(--parchment-dim);
 }

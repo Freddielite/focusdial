@@ -1,4 +1,9 @@
+import { useState } from "react";
+import { AnimatePresence } from "framer-motion";
 import { formatDuration } from "../format.js";
+import { smoothPath, windowLabel } from "../forecast.js";
+import Collapse from "./Collapse.jsx";
+import { useFocusForecast, ForecastDetails } from "./FocusForecast.jsx";
 
 // Today at a glance: a strip of the day with each session drawn where it
 // happened, and a short list of today's sessions. The full, searchable
@@ -7,6 +12,11 @@ import { formatDuration } from "../format.js";
 //
 // `sessions` is today's slice of liveSessions (App.jsx), so a running
 // session is included and grows live.
+//
+// The Focus Forecast is part of this card, not a card of its own: the
+// model's best-hours curve is a soft shape behind the strip, the peak and
+// dip are tinted windows on it, and one line under the title sums them up.
+// Tapping that line opens the advice and the "remind me" button.
 
 const MAX_ROWS = 5;
 
@@ -20,7 +30,8 @@ function hourText(h) {
   return d.toLocaleTimeString(undefined, { hour: "numeric" }).replace(":00", "");
 }
 
-export default function TodayTimeline({ sessions = [], tags = [], runningId = null, activeStart = 9, activeEnd = 21, onOpenLog }) {
+export default function TodayTimeline({ sessions = [], tags = [], runningId = null, activeStart = 9, activeEnd = 21, onOpenLog, model = null, history = [] }) {
+  const [forecastOpen, setForecastOpen] = useState(false);
   const colorFor = (s) => s.tag_color || tags.find((t) => t.id === s.tag_id)?.color || "var(--parchment-dim)";
   const nameFor = (s) => s.tag_name || tags.find((t) => t.id === s.tag_id)?.name || "Untagged";
   const sorted = [...sessions].sort((a, b) => new Date(a.started_at) - new Date(b.started_at));
@@ -35,6 +46,8 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
     startH = Math.min(startH, a.getHours());
     endH = Math.max(endH, Math.min(24, b.getHours() + (b.getMinutes() > 0 ? 1 : 0)));
   }
+  const forecast = useFocusForecast({ model, history, sessions: sorted, activeStart, activeEnd, startH, endH });
+  const fc = forecast.today;
   const dayStart = new Date();
   dayStart.setHours(startH, 0, 0, 0);
   const spanMs = (endH - startH) * 3600000;
@@ -80,7 +93,29 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
         <span className="fd-today-line__total">{sorted.length ? formatDuration(total) : "Nothing yet"}</span>
       </div>
 
-      <div className="fd-today-line__strip" style={{ "--hours": endH - startH }} role="img" aria-label={`${sorted.length} sessions today, ${formatDuration(total)} in total`}>
+      {fc.state === "ready" && (
+        <button type="button" className="fd-today-line__forecast" aria-expanded={forecastOpen} onClick={() => setForecastOpen((o) => !o)}>
+          <span>
+            <b>Peak</b> {windowLabel(fc.peak.start, fc.peak.end)} <i aria-hidden="true">·</i> <b className="is-dip">Dip</b> {windowLabel(fc.dip.start, fc.dip.end)}
+          </span>
+          <span className="fd-today-line__chev" aria-hidden="true">{forecastOpen ? "▴" : "▾"}</span>
+        </button>
+      )}
+      {fc.state === "learning" && <p className="fd-today-line__hint">Still learning your best hours. Rate a few more sessions.</p>}
+
+      <div
+        className={`fd-today-line__strip ${fc.state === "ready" ? "fd-today-line__strip--forecast" : ""}`}
+        style={{ "--hours": endH - startH }}
+        role="img"
+        aria-label={`${sorted.length} sessions today, ${formatDuration(total)} in total${fc.state === "ready" ? `. Forecast: peak ${windowLabel(fc.peak.start, fc.peak.end)}, dip ${windowLabel(fc.dip.start, fc.dip.end)}` : ""}`}
+      >
+        {fc.state === "ready" && (
+          <>
+            <span className="fd-today-line__win fd-today-line__win--peak" style={{ left: `${((fc.peak.start - startH) / span) * 100}%`, width: `${((fc.peak.end - fc.peak.start) / span) * 100}%` }} />
+            <span className="fd-today-line__win fd-today-line__win--dip" style={{ left: `${((fc.dip.start - startH) / span) * 100}%`, width: `${((fc.dip.end - fc.dip.start) / span) * 100}%` }} />
+            <ForecastShape shape={fc.shape} startH={startH} span={span} />
+          </>
+        )}
         {blocks.map((blk) => {
           const left = pct(blk.start);
           const width = Math.max(0.9, pct(blk.end) - left);
@@ -120,6 +155,14 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
         ))}
       </div>
 
+      <AnimatePresence initial={false}>
+        {fc.state === "ready" && forecastOpen && (
+          <Collapse key="forecast">
+            <ForecastDetails today={fc} nextPeak={forecast.nextPeak} sessionCount={forecast.sessionCount} tags={tags} />
+          </Collapse>
+        )}
+      </AnimatePresence>
+
       {rows.length > 0 ? (
         <ul className="fd-today-line__list">
           {rows.map((s) => {
@@ -153,5 +196,26 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
         </button>
       )}
     </section>
+  );
+}
+
+// The model's best-hours curve, drawn soft behind the sessions. It's
+// stretched to the day's own lowest and highest hour (see forecast.js), so it
+// shows which hours beat which, not a probability.
+function ForecastShape({ shape, startH, span }) {
+  if (shape.length < 2) return null;
+  const pts = shape.map((p) => [((p.hour - startH) / span) * 100, 34 - p.v * 26]);
+  const line = smoothPath(pts);
+  return (
+    <svg className="fd-today-line__shape" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="fd-shape-fill" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="var(--orange)" stopOpacity="0.38" />
+          <stop offset="1" stopColor="var(--orange)" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <path d={`${line} L100 40 L0 40 Z`} fill="url(#fd-shape-fill)" />
+      <path d={line} fill="none" stroke="var(--orange)" strokeOpacity="0.75" strokeWidth="1.6" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+    </svg>
   );
 }

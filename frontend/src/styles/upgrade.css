@@ -1773,3 +1773,81 @@ textarea:focus-visible {
   font-weight: 600;
   color: var(--parchment-dim);
 }
+
+/* ---------- Focus forecast inside Today so far ---------- */
+.fd-today-line__forecast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  margin: -4px 0 0;
+  padding: 6px 0;
+  background: none;
+  border: 0;
+  color: var(--parchment-dim);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fd-today-line__forecast b {
+  font-weight: 600;
+  color: var(--orange);
+}
+
+.fd-today-line__forecast b.is-dip {
+  color: #c98f2c;
+}
+
+.fd-today-line__forecast i {
+  font-style: normal;
+  margin: 0 4px;
+}
+
+.fd-today-line__chev {
+  flex-shrink: 0;
+  font-size: 12px;
+}
+
+.fd-today-line__hint {
+  margin: -4px 0 0;
+  font-size: 13px;
+  color: var(--parchment-dim);
+}
+
+.fd-today-line__strip--forecast {
+  height: 48px;
+}
+
+.fd-today-line__strip--forecast .fd-today-line__block {
+  top: auto;
+  bottom: 6px;
+  height: 14px;
+}
+
+.fd-today-line__shape {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.fd-today-line__win {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  border-radius: 8px;
+  pointer-events: none;
+}
+
+.fd-today-line__win--peak {
+  background: color-mix(in srgb, var(--orange) 14%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--orange) 65%, transparent);
+}
+
+.fd-today-line__win--dip {
+  background: color-mix(in srgb, #e8b04a 16%, transparent);
+}

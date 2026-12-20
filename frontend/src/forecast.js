@@ -10,9 +10,13 @@
 //   a task if most of their sessions have one, on the tag they use most.
 // - It starts after a short break (ASSUMED_GAP_HOURS), with the minutes
 //   they've actually logged so far today (none, for a day that hasn't started).
-// - The prediction is blended toward neutral by the model's confidence, the
-//   same way Next up does it, so an early model draws a gentle curve and a
-//   well-fed one a decisive one.
+// - Each hour has the model's own probability (`raw`) and a version blended
+//   toward neutral by the model's confidence (`p`, the way Next up does it).
+//   The peak and dip are judged on `raw`: shrinking an hour effect for
+//   display must not hide a real one. Claims like "8 in 10 go well" use the
+//   cautious blended `p`. The curve that gets drawn is `shape`: the raw
+//   values stretched to the day's own lowest and highest hour, since it
+//   shows which hours are better than which, not an absolute probability.
 
 import { qualityVector, predict, usableQualityModel, buildTagMedians, isDeepWork } from "./learning.js";
 import { NEUTRAL_FACTOR_SCORE } from "./priorityWeights.js";
@@ -23,8 +27,10 @@ export const FORECAST_MIN_CONFIDENCE = 0.25;
 export const ASSUMED_GAP_HOURS = 2;
 // A peak/dip is a window of this many hour-starts (shown as that many hours).
 export const WINDOW_HOURS = 2;
-// If the best and worst windows differ by less than this, the day is "flat".
-export const MIN_SPREAD = 0.08;
+// If the best and worst windows differ by less than this (in the model's own
+// probability of a good session, i.e. percentage points / 100), the day is
+// "flat": no hour is worth calling out.
+export const MIN_SPREAD = 0.06;
 const TYPICAL_RECENT = 60;
 
 function median(nums) {
@@ -85,7 +91,7 @@ function minutesLoggedBefore(sessions, date, hour) {
  * @param opts.endHour    last hour on the curve (1-24)
  * @param opts.activeStart/activeEnd  the person's active hours: the peak and
  *        dip are only looked for inside them
- * @returns {state, points, peak, dip, confidence, typical}
+ * @returns {state, points, shape, peak, dip, confidence, typical}
  *   state "learning": model missing or too young. "flat": no real difference
  *   between hours. "ready": peak (and usually dip) found.
  */
@@ -94,7 +100,7 @@ export function buildForecast(model, { sessions = [], date = new Date(), startHo
   const confidence = m ? Math.max(0, Math.min(1, m.confidence ?? 0)) : 0;
   const typical = typicalSession(sessions);
   if (!m || confidence < FORECAST_MIN_CONFIDENCE) {
-    return { state: "learning", points: [], peak: null, dip: null, confidence, typical };
+    return { state: "learning", points: [], shape: [], peak: null, dip: null, confidence, typical };
   }
   const tagMedians = buildTagMedians(sessions);
   const deepWork = isDeepWork(typical.tagId, tagMedians);
@@ -111,8 +117,8 @@ export function buildForecast(model, { sessions = [], date = new Date(), startHo
         deepWork,
       })
     );
-    if (p == null) return { state: "learning", points: [], peak: null, dip: null, confidence, typical };
-    points.push({ hour, p: NEUTRAL_FACTOR_SCORE + confidence * (p - NEUTRAL_FACTOR_SCORE) });
+    if (p == null) return { state: "learning", points: [], shape: [], peak: null, dip: null, confidence, typical };
+    points.push({ hour, raw: p, p: NEUTRAL_FACTOR_SCORE + confidence * (p - NEUTRAL_FACTOR_SCORE) });
   }
 
   // Windows of WINDOW_HOURS session starts, inside the active hours.
@@ -121,14 +127,41 @@ export function buildForecast(model, { sessions = [], date = new Date(), startHo
     const slice = points.slice(i, i + WINDOW_HOURS);
     const start = slice[0].hour;
     if (start < activeStart || start + WINDOW_HOURS > activeEnd) continue;
-    windows.push({ start, end: start + WINDOW_HOURS, p: slice.reduce((a, b) => a + b.p, 0) / WINDOW_HOURS });
+    windows.push({
+      start,
+      end: start + WINDOW_HOURS,
+      raw: slice.reduce((a, b) => a + b.raw, 0) / WINDOW_HOURS,
+      p: slice.reduce((a, b) => a + b.p, 0) / WINDOW_HOURS,
+    });
   }
-  if (windows.length === 0) return { state: "flat", points, peak: null, dip: null, confidence, typical };
-  const peak = windows.reduce((a, b) => (b.p > a.p ? b : a));
+  const flat = { state: "flat", points, shape: [], peak: null, dip: null, confidence, typical };
+  if (windows.length === 0) return flat;
+  const peak = windows.reduce((a, b) => (b.raw > a.raw ? b : a));
   const rest = windows.filter((w) => w.end <= peak.start || w.start >= peak.end);
-  const dip = rest.length ? rest.reduce((a, b) => (b.p < a.p ? b : a)) : null;
-  if (!dip || peak.p - dip.p < MIN_SPREAD) return { state: "flat", points, peak: null, dip: null, confidence, typical };
-  return { state: "ready", points, peak, dip, confidence, typical };
+  const dip = rest.length ? rest.reduce((a, b) => (b.raw < a.raw ? b : a)) : null;
+  if (!dip || peak.raw - dip.raw < MIN_SPREAD) return flat;
+
+  const lo = Math.min(...points.map((pt) => pt.raw));
+  const hi = Math.max(...points.map((pt) => pt.raw));
+  const shape = points.map((pt) => ({ hour: pt.hour, v: hi > lo ? (pt.raw - lo) / (hi - lo) : 0.5 }));
+  return { state: "ready", points, shape, peak, dip, confidence, typical };
+}
+
+// A smooth SVG path through points [[x, y], ...] (quadratic segments through
+// the midpoints, so it never overshoots).
+export function smoothPath(pts) {
+  if (pts.length < 2) return "";
+  const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const f = (n) => n.toFixed(2);
+  let d = `M${f(pts[0][0])} ${f(pts[0][1])}`;
+  const first = mid(pts[0], pts[1]);
+  d += ` L${f(first[0])} ${f(first[1])}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const m = mid(pts[i], pts[i + 1]);
+    d += ` Q${f(pts[i][0])} ${f(pts[i][1])} ${f(m[0])} ${f(m[1])}`;
+  }
+  const last = pts[pts.length - 1];
+  return d + ` L${f(last[0])} ${f(last[1])}`;
 }
 
 // "9 to 11 AM", "11 AM to 1 PM", "9 PM to 12 AM": hours are 0-24.

@@ -8,7 +8,6 @@ import SessionLog from "./SessionLog.jsx";
 import TasksWidget from "./TasksWidget.jsx";
 import NextUpCard from "./NextUpCard.jsx";
 import TodayTimeline from "./TodayTimeline.jsx";
-import FocusForecast from "./FocusForecast.jsx";
 import Sheet from "./Sheet.jsx";
 
 // Today answers three questions, in order: how am I doing (hero), what
@@ -138,17 +137,9 @@ export default function TodayView({
         </div>
       </div>
 
-      <FocusForecast
+      <TodayTimeline
         model={learned?.qualityModel || null}
         history={history}
-        todaySessions={todaySessions}
-        tags={allTags}
-        activeStart={activeHoursStart}
-        activeEnd={activeHoursEnd}
-        runningSessionId={runningSessionId}
-      />
-
-      <TodayTimeline
         sessions={todaySessions}
         tags={allTags}
         runningId={runningSessionId}
