@@ -107,9 +107,24 @@ public class MainActivity extends BridgeActivity {
         ShareTargetPlugin.handle(intent);
     }
 
+    // True while the app is on screen. SessionEndReceiver checks it so the
+    // native "time's up" alert doesn't double the in-app chime.
+    private static volatile boolean inForeground;
+
+    static boolean isInForeground() {
+        return inForeground;
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        inForeground = false;
+    }
+
     @Override
     public void onResume() {
         super.onResume();
+        inForeground = true;
         // Keeps the widget's "Today" line on the right day after midnight.
         FocusWidget.refresh(this);
     }

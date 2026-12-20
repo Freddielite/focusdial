@@ -9,6 +9,8 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.drawable.Icon;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
 import android.os.Build;
 import android.os.SystemClock;
 import android.service.notification.StatusBarNotification;
@@ -47,6 +49,11 @@ final class SessionNotifier {
     private static final String OLD_CHANNEL_ID = "focus_session";
     static final int RUNNING_ID = 4201;
     static final int RATING_ID = 4202;
+    static final int TIMEUP_ID = 4203;
+    // "Time's up" gets its own loud channel: the session channel above is
+    // silent on purpose. It uses the alarm audio usage so it still sounds
+    // while Do Not Disturb (which a focus session can switch on) is on.
+    static final String END_CHANNEL_ID = "focus_session_end";
 
     private static final String PREFS = "focusdial_session";
 
@@ -137,6 +144,41 @@ final class SessionNotifier {
         ch.enableLights(false);
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
+    }
+
+    static void ensureEndChannel(Context ctx) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+        if (nm == null || nm.getNotificationChannel(END_CHANNEL_ID) != null) return;
+        NotificationChannel ch = new NotificationChannel(END_CHANNEL_ID, "Session finished", NotificationManager.IMPORTANCE_HIGH);
+        ch.setDescription("A sound and a banner when a session reaches its planned length");
+        AudioAttributes attrs = new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build();
+        ch.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION), attrs);
+        ch.enableVibration(true);
+        ch.setVibrationPattern(new long[] {0, 250, 150, 250});
+        ch.setShowBadge(false);
+        nm.createNotificationChannel(ch);
+    }
+
+    /** The planned length is up (fired by SessionEndReceiver with the app closed). */
+    static void showTimeUp(Context ctx, Session s) {
+        ensureEndChannel(ctx);
+        String tag = s.tagName != null && !s.tagName.isEmpty() ? " · " + s.tagName : "";
+        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, END_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_focusdial)
+            .setColor(ContextCompat.getColor(ctx, R.color.notification_accent))
+            .setContentTitle(formatDuration(s.plannedMinutes * 60L) + " done" + tag)
+            .setContentText("Take a break, or keep going if you're in the zone.")
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setTimeoutAfter(10 * 60 * 1000L)
+            .setContentIntent(openApp(ctx))
+            .addAction(0, "Stop session", action(ctx, SessionActionReceiver.ACTION_STOP, s.id, null, s.apiBase));
+        notify(ctx, TIMEUP_ID, b);
     }
 
     static boolean canNotify(Context ctx) {
@@ -339,6 +381,8 @@ final class SessionNotifier {
      * the foreground; if Android refuses, falls back to a plain notification.
      */
     static void startTimer(Context ctx, Session s) {
+        // Wake the phone at the planned end, app open or not.
+        SessionEndAlarm.schedule(ctx, s);
         try {
             ContextCompat.startForegroundService(ctx, new Intent(ctx, SessionTimerService.class));
         } catch (Exception e) {
@@ -361,6 +405,8 @@ final class SessionNotifier {
             // not running
         }
         NotificationManagerCompat.from(ctx).cancel(RUNNING_ID);
+        NotificationManagerCompat.from(ctx).cancel(TIMEUP_ID);
+        SessionEndAlarm.cancel(ctx);
         // The session is over however it ended (in the app, or Stop on the
         // notification with the app closed): give notifications back.
         FocusDnd.restore(ctx);

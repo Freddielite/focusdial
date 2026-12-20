@@ -97,6 +97,12 @@
             android:name=".SessionActionReceiver"
             android:exported="false" />
 
+        <!-- The planned-end alarm (SessionEndAlarm): the "time's up" alert
+             with the app closed. -->
+        <receiver
+            android:name=".SessionEndReceiver"
+            android:exported="false" />
+
         <!-- Holds the running-session timer as a foreground notification so it
              stays near the top of the shade (SessionTimerService). -->
         <service
@@ -135,6 +141,15 @@
     <!-- Android 16: lets the running-session notification be promoted to a
          Live Update (lock screen + status-bar chip). Granted automatically. -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <!-- Wake at a session's planned end for the "time's up" alert, to the
+         second (SessionEndAlarm). SCHEDULE_EXACT_ALARM covers Android 12 and
+         13 (granted at install for apps like this); USE_EXACT_ALARM covers 13+
+         without a prompt. Only used while a session with a planned length
+         is running. If this app is ever published on Google Play, USE_EXACT_ALARM
+         is limited to alarm/clock apps: drop it there and the alert still
+         fires, just not to the second. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <!-- Gentle distraction blocking (opt-in, Settings -> Focus sessions): Usage
          Access tells FocusDial which app is in front during a session, and
          "Display over other apps" lets it draw the "back to work" card. Both

@@ -38,8 +38,22 @@
   The card follows you out: it checks every 150 ms while shown (500 ms while a
   picked app is in front, 1.5 s otherwise) and hides as soon as the app
   starts closing, not once the next app is up.
-- **Not done yet:** extra notification buttons + native end-of-session alert,
-  three more widgets, Play in-app updates, Assistant voice start.
+- **Native "time's up" alert (needs a new APK; untested on a device).** The
+  in-app chime runs on WebView timers, which Android pauses with the app in
+  the background. `SessionEndAlarm` now arms an exact alarm (AlarmManager,
+  `setExactAndAllowWhileIdle`) for startedAt + planned minutes when a
+  session starts; `SessionEndReceiver` posts "50m done - Take a break, or keep
+  going" with a Stop button on its own channel (`focus_session_end`, alarm
+  audio usage so it still sounds under the Do Not Disturb a session can turn
+  on). Skipped when the app is on screen (`MainActivity.isInForeground`), and
+  cancelled when the session stops. Manifest: `SCHEDULE_EXACT_ALARM`
+  (<= Android 12L) + `USE_EXACT_ALARM`; if this app is ever put on Google
+  Play, drop `USE_EXACT_ALARM` (the alert then fires slightly late, not never).
+- **Already existed, not rebuilt:** estimate accuracy (EstimateAccuracyCard,
+  the deadline planner's "usually takes X% longer" hint, per-tag multipliers).
+- **Not done yet:** +10 min / Pause / Start break buttons on the notification,
+  break countdown as its own notification, soundscapes through a native audio
+  service, three more widgets, Play in-app updates, Assistant voice start.
 
 
 ## Round 5: feels like an app (needs a new APK)
