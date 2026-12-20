@@ -49,6 +49,17 @@
   cancelled when the session stops. Manifest: `SCHEDULE_EXACT_ALARM`
   (<= Android 12L) + `USE_EXACT_ALARM`; if this app is ever put on Google
   Play, drop `USE_EXACT_ALARM` (the alert then fires slightly late, not never).
+- **Focus Forecast (web only, no APK).** A card on Today (above "Today so far")
+  that asks the learned quality model for every hour of the day and draws the
+  curve, with the peak and the dip marked, today's sessions and "now" on it,
+  plain-English advice for each window, and a "Remind me at 9 AM tomorrow"
+  button (creates a reminder for the next upcoming peak). `src/forecast.js`
+  (pure logic + assumptions: median-length session, 2 h gap, minutes logged so
+  far today; blended toward neutral by model confidence; peak = best 2-hour
+  window inside active hours, dip = worst non-overlapping one; "flat" when
+  they differ by < 0.08; "learning" below confidence 0.25),
+  `components/FocusForecast.jsx`, `test/forecast.test.js`. Only draws what the
+  existing model says; nothing new is collected.
 - **Pulled-away count feeds the quality model (needs a new APK + a backend
   deploy; migration 012 runs on boot).** Each time the distraction card
   fires, the app POSTs `/api/sessions/:id/pulled-away` (+1, owner only,

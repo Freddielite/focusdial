@@ -1781,6 +1781,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
                     suggestion={suggestion}
                     hasRunningSession={!!runningSession}
                     todaySessions={todaySessions}
+                    history={history}
                     runningSessionId={runningSession?.id ?? null}
                     runningSession={runningSession?.id != null ? runningSession : null}
                     profile={profile}
