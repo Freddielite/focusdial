@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import { formatDuration } from "../format.js";
-import { smoothPath, windowLabel } from "../forecast.js";
+import { smoothPath, windowLabel, flatMessage } from "../forecast.js";
 import Collapse from "./Collapse.jsx";
 import { useFocusForecast, ForecastDetails } from "./FocusForecast.jsx";
 
@@ -46,7 +46,7 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
     startH = Math.min(startH, a.getHours());
     endH = Math.max(endH, Math.min(24, b.getHours() + (b.getMinutes() > 0 ? 1 : 0)));
   }
-  const forecast = useFocusForecast({ model, history, sessions: sorted, activeStart, activeEnd, startH, endH });
+  const forecast = useFocusForecast({ model, history, sessions: sorted, startH, endH });
   const fc = forecast.today;
   const dayStart = new Date();
   dayStart.setHours(startH, 0, 0, 0);
@@ -102,6 +102,7 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
         </button>
       )}
       {fc.state === "learning" && <p className="fd-today-line__hint">Still learning your best hours. Rate a few more sessions.</p>}
+      {fc.state === "flat" && <p className="fd-today-line__hint">{flatMessage(fc)}</p>}
 
       <div
         className={`fd-today-line__strip ${fc.state === "ready" ? "fd-today-line__strip--forecast" : ""}`}

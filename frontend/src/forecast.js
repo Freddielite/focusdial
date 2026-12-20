@@ -27,6 +27,10 @@ export const FORECAST_MIN_CONFIDENCE = 0.25;
 export const ASSUMED_GAP_HOURS = 2;
 // A peak/dip is a window of this many hour-starts (shown as that many hours).
 export const WINDOW_HOURS = 2;
+// A window is only compared if the person has really started sessions in each
+// of its hours (this many, ever): the model can extrapolate to an hour they
+// never work, but that guess isn't worth calling a "peak".
+export const MIN_HOUR_SESSIONS = 3;
 // If the best and worst windows differ by less than this (in the model's own
 // probability of a good session, i.e. percentage points / 100), the day is
 // "flat": no hour is worth calling out.
@@ -89,13 +93,13 @@ function minutesLoggedBefore(sessions, date, hour) {
  * @param opts.date       the day to forecast (default today)
  * @param opts.startHour  first hour on the curve (0-23)
  * @param opts.endHour    last hour on the curve (1-24)
- * @param opts.activeStart/activeEnd  the person's active hours: the peak and
- *        dip are only looked for inside them
+ * (The peak and dip are only looked for in hours the person has history in,
+ *  MIN_HOUR_SESSIONS or more session starts each, not in their "active hours".)
  * @returns {state, points, shape, peak, dip, confidence, typical}
  *   state "learning": model missing or too young. "flat": no real difference
  *   between hours. "ready": peak (and usually dip) found.
  */
-export function buildForecast(model, { sessions = [], date = new Date(), startHour = 9, endHour = 21, activeStart = 9, activeEnd = 21 } = {}) {
+export function buildForecast(model, { sessions = [], date = new Date(), startHour = 9, endHour = 21 } = {}) {
   const m = usableQualityModel(model);
   const confidence = m ? Math.max(0, Math.min(1, m.confidence ?? 0)) : 0;
   const typical = typicalSession(sessions);
@@ -121,12 +125,16 @@ export function buildForecast(model, { sessions = [], date = new Date(), startHo
     points.push({ hour, raw: p, p: NEUTRAL_FACTOR_SCORE + confidence * (p - NEUTRAL_FACTOR_SCORE) });
   }
 
-  // Windows of WINDOW_HOURS session starts, inside the active hours.
+  // How many sessions have started in each hour of the day, ever.
+  const startsAt = new Array(24).fill(0);
+  for (const s of sessions) startsAt[new Date(s.started_at).getHours()]++;
+
+  // Windows of WINDOW_HOURS session starts, in hours the person really works.
   const windows = [];
   for (let i = 0; i + WINDOW_HOURS - 1 < points.length; i++) {
     const slice = points.slice(i, i + WINDOW_HOURS);
     const start = slice[0].hour;
-    if (start < activeStart || start + WINDOW_HOURS > activeEnd) continue;
+    if (slice.some((pt) => startsAt[pt.hour % 24] < MIN_HOUR_SESSIONS)) continue;
     windows.push({
       start,
       end: start + WINDOW_HOURS,
@@ -134,12 +142,14 @@ export function buildForecast(model, { sessions = [], date = new Date(), startHo
       p: slice.reduce((a, b) => a + b.p, 0) / WINDOW_HOURS,
     });
   }
-  const flat = { state: "flat", points, shape: [], peak: null, dip: null, confidence, typical };
+  const flat = { state: "flat", reason: "few-hours", spread: null, points, shape: [], peak: null, dip: null, confidence, typical };
   if (windows.length === 0) return flat;
   const peak = windows.reduce((a, b) => (b.raw > a.raw ? b : a));
   const rest = windows.filter((w) => w.end <= peak.start || w.start >= peak.end);
   const dip = rest.length ? rest.reduce((a, b) => (b.raw < a.raw ? b : a)) : null;
-  if (!dip || peak.raw - dip.raw < MIN_SPREAD) return flat;
+  if (!dip) return flat;
+  const spread = peak.raw - dip.raw;
+  if (spread < MIN_SPREAD) return { ...flat, reason: "no-pattern", spread };
 
   const lo = Math.min(...points.map((pt) => pt.raw));
   const hi = Math.max(...points.map((pt) => pt.raw));
@@ -162,6 +172,14 @@ export function smoothPath(pts) {
   }
   const last = pts[pts.length - 1];
   return d + ` L${f(last[0])} ${f(last[1])}`;
+}
+
+// One honest line for a day with no peak to point at, so the card is never
+// silently empty.
+export function flatMessage(fc) {
+  if (fc.reason === "few-hours") return "Your sessions fall in too few hours to compare yet.";
+  const pts = Math.round((fc.spread ?? 0) * 100);
+  return `No hour stands out yet: your best and worst hours differ by ${pts < 1 ? "under 1 point" : pts === 1 ? "1 point" : `${pts} points`}.`;
 }
 
 // "9 to 11 AM", "11 AM to 1 PM", "9 PM to 12 AM": hours are 0-24.

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildForecast, typicalSession, windowLabel, nextPeakStart, smoothPath, FORECAST_MIN_CONFIDENCE } from "../src/forecast.js";
+import { buildForecast, typicalSession, windowLabel, nextPeakStart, smoothPath, flatMessage, MIN_HOUR_SESSIONS, FORECAST_MIN_CONFIDENCE } from "../src/forecast.js";
 import { QUALITY_MODEL_VERSION, qualityVector } from "../src/learning.js";
 
 // A model that likes the early morning: a positive weight on sin(hour) and a
@@ -23,6 +23,14 @@ function session(id, startH, mins, extra = {}) {
   return { id, started_at: a.toISOString(), ended_at: new Date(a.getTime() + mins * 60000).toISOString(), tag_id: "t1", task_id: null, ...extra };
 }
 
+// History with sessions in every hour from 6 to 21 (MIN_HOUR_SESSIONS each),
+// the way a person who works across the day has.
+function wideHistory() {
+  const out = [];
+  for (let h = 6; h <= 21; h++) for (let k = 0; k < MIN_HOUR_SESSIONS; k++) out.push(session(`w${h}-${k}`, h, 40));
+  return out;
+}
+
 test("no model, or a young one, means 'learning' with no curve", () => {
   assert.equal(buildForecast(null, { date: day }).state, "learning");
   assert.equal(buildForecast(morningModel(FORECAST_MIN_CONFIDENCE - 0.1), { date: day }).state, "learning");
@@ -30,7 +38,7 @@ test("no model, or a young one, means 'learning' with no curve", () => {
 });
 
 test("a morning-loving model puts the peak in the morning and the dip in the evening", () => {
-  const f = buildForecast(morningModel(), { sessions: [session("a", 9, 45)], date: day, startHour: 6, endHour: 21, activeStart: 6, activeEnd: 21 });
+  const f = buildForecast(morningModel(), { sessions: wideHistory(), date: day, startHour: 6, endHour: 21 });
   assert.equal(f.state, "ready");
   assert.equal(f.points.length, 16);
   assert.ok(f.peak.start >= 6 && f.peak.start <= 9, `peak at ${f.peak.start}`);
@@ -41,7 +49,7 @@ test("a morning-loving model puts the peak in the morning and the dip in the eve
 });
 
 test("confidence shrinks the curve toward neutral", () => {
-  const opts = { sessions: [session("a", 9, 45)], date: day, startHour: 6, endHour: 21, activeStart: 6, activeEnd: 21 };
+  const opts = { sessions: wideHistory(), date: day, startHour: 6, endHour: 21 };
   const sure = buildForecast(morningModel(0.9), opts);
   const unsure = buildForecast(morningModel(0.3), opts);
   const spread = (f) => Math.max(...f.points.map((p) => p.p)) - Math.min(...f.points.map((p) => p.p));
@@ -51,7 +59,7 @@ test("confidence shrinks the curve toward neutral", () => {
 test("a model with no hour effect is 'flat': no peak or dip is claimed", () => {
   const m = morningModel();
   m.weights = m.weights.map(() => 0);
-  const f = buildForecast(m, { sessions: [session("a", 9, 45)], date: day, startHour: 6, endHour: 21, activeStart: 6, activeEnd: 21 });
+  const f = buildForecast(m, { sessions: wideHistory(), date: day, startHour: 6, endHour: 21 });
   assert.equal(f.state, "flat");
   assert.equal(f.peak, null);
   assert.deepEqual(f.shape, [], "nothing is drawn when no hour stands out");
@@ -63,7 +71,7 @@ test("a modest but real hour effect still counts, even from a model that isn't v
   const m = morningModel(0.3);
   m.weights[1] = 0.22;
   m.weights[2] = -0.09;
-  const f = buildForecast(m, { sessions: [session("a", 9, 45)], date: day, startHour: 6, endHour: 21, activeStart: 6, activeEnd: 21 });
+  const f = buildForecast(m, { sessions: wideHistory(), date: day, startHour: 6, endHour: 21 });
   assert.equal(f.state, "ready");
   const blendedSpread = Math.max(...f.points.map((p) => p.p)) - Math.min(...f.points.map((p) => p.p));
   assert.ok(blendedSpread < 0.06, "what is displayed as a probability stays cautious");
@@ -107,4 +115,30 @@ test("the reminder goes to today's peak if it is still ahead, else tomorrow's", 
   const tooClose = nextPeakStart(new Date(2026, 11, 21, 9, 50), forToday, forTomorrow);
   assert.equal(tooClose.day, "tomorrow", "less than 15 minutes ahead doesn't count");
   assert.equal(nextPeakStart(new Date(), { peak: null }, { peak: null }), null);
+});
+
+test("a peak is only called in hours the person actually works", () => {
+  // Real history from 9 to 12 only: the model likes 7 AM, but nobody works then.
+  const hist = [];
+  for (let h = 9; h <= 12; h++) for (let k = 0; k < MIN_HOUR_SESSIONS; k++) hist.push(session(`h${h}-${k}`, h, 40));
+  const f = buildForecast(morningModel(), { sessions: hist, date: day, startHour: 6, endHour: 21 });
+  if (f.state === "ready") {
+    for (const w of [f.peak, f.dip]) assert.ok(w.start >= 9 && w.end <= 13, `window ${w.start}-${w.end} is inside the hours with history`);
+  } else {
+    assert.equal(f.reason, "few-hours");
+  }
+  const none = buildForecast(morningModel(), { sessions: [session("only", 10, 40)], date: day, startHour: 6, endHour: 21 });
+  assert.equal(none.state, "flat");
+  assert.equal(none.reason, "few-hours");
+});
+
+test("a flat day always says why", () => {
+  const m = morningModel();
+  m.weights = m.weights.map(() => 0);
+  const f = buildForecast(m, { sessions: wideHistory(), date: day, startHour: 6, endHour: 21 });
+  assert.equal(f.state, "flat");
+  assert.equal(f.reason, "no-pattern");
+  assert.match(flatMessage(f), /No hour stands out yet: your best and worst hours differ by under 1 point\./);
+  assert.equal(flatMessage({ reason: "few-hours" }), "Your sessions fall in too few hours to compare yet.");
+  assert.match(flatMessage({ reason: "no-pattern", spread: 0.045 }), /by 5 points\./);
 });

@@ -9,7 +9,7 @@ import { buildForecast, hourLabel, windowLabel, nextPeakStart } from "../forecas
 // window + the reminder button) that opens when the person taps the summary
 // line. Logic and its assumptions: forecast.js.
 
-export function useFocusForecast({ model, history = [], sessions = [], activeStart = 9, activeEnd = 21, startH, endH }) {
+export function useFocusForecast({ model, history = [], sessions = [], startH, endH }) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 60000);
@@ -24,12 +24,12 @@ export function useFocusForecast({ model, history = [], sessions = [], activeSta
 
   const day = now.getDate();
   const forecast = useMemo(() => {
-    const opts = { sessions: all, startHour: startH, endHour: endH, activeStart, activeEnd };
+    const opts = { sessions: all, startHour: startH, endHour: endH };
     const tomorrow = new Date(now);
     tomorrow.setDate(tomorrow.getDate() + 1);
     const today = buildForecast(model, { ...opts, date: now });
     return { today, tomorrow: buildForecast(model, { ...opts, date: tomorrow }) };
-  }, [model, all, startH, endH, activeStart, activeEnd, day]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [model, all, startH, endH, day]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const nextPeak = useMemo(() => nextPeakStart(now, forecast.today, forecast.tomorrow), [now, forecast]);
   return { today: forecast.today, nextPeak, sessionCount: all.filter((s) => s.ended_at).length };

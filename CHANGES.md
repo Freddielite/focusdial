@@ -64,6 +64,12 @@
   "8 in 10". `components/FocusForecast.jsx` has the hook and the details
   panel; `components/TodayTimeline.jsx` draws the rest.
   `test/forecast.test.js`. Only draws what the existing model says.
+  Peak and dip are only searched in hours the person has history in
+  (`MIN_HOUR_SESSIONS` = 3 session starts each), not in "active hours": the
+  model can extrapolate to an hour nobody works, and that isn't a peak. A day
+  with no peak says why in one muted line ("No hour stands out yet: your best
+  and worst hours differ by N points" / "too few hours to compare yet"), so the
+  card is never silently empty.
 - **Pulled-away count feeds the quality model (needs a new APK + a backend
   deploy; migration 012 runs on boot).** Each time the distraction card
   fires, the app POSTs `/api/sessions/:id/pulled-away` (+1, owner only,
