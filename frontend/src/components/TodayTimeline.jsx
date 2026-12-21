@@ -155,6 +155,7 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
         <button type="button" className="fd-today-line__forecast" aria-expanded={forecastOpen} onClick={() => setForecastOpen((o) => !o)}>
           <span>
             <b>Peak</b> {windowLabel(fc.peak.start, fc.peak.end)} <i aria-hidden="true">·</i> <b className="is-dip">Dip</b> {windowLabel(fc.dip.start, fc.dip.end)}
+            {fc.strength === "slight" && <em className="fd-today-line__weak"> (slight)</em>}
           </span>
           <span className="fd-today-line__chev" aria-hidden="true">{forecastOpen ? "▴" : "▾"}</span>
         </button>

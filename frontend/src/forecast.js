@@ -34,7 +34,14 @@ export const MIN_HOUR_SESSIONS = 3;
 // If the best and worst windows differ by less than this (in the model's own
 // probability of a good session, i.e. percentage points / 100), the day is
 // "flat": no hour is worth calling out.
-export const MIN_SPREAD = 0.06;
+export const MIN_SPREAD = 0.02;
+// How strong the difference between the best and worst window is, for
+// wording: a "slight" one is still shown, but called slight and drawn gently.
+export const CLEAR_SPREAD = 0.06;
+export const STRONG_SPREAD = 0.1;
+// The curve is stretched to the day's own range only when that range is at
+// least this big; a smaller range is drawn proportionally flatter.
+const FULL_HEIGHT_RANGE = 0.15;
 const TYPICAL_RECENT = 60;
 
 function median(nums) {
@@ -153,8 +160,12 @@ export function buildForecast(model, { sessions = [], date = new Date(), startHo
 
   const lo = Math.min(...points.map((pt) => pt.raw));
   const hi = Math.max(...points.map((pt) => pt.raw));
-  const shape = points.map((pt) => ({ hour: pt.hour, v: hi > lo ? (pt.raw - lo) / (hi - lo) : 0.5 }));
-  return { state: "ready", points, shape, peak, dip, confidence, typical };
+  // Stretch to the day's own range, but never to full height for a small
+  // range: a 4-point difference must not look like a 20-point one.
+  const amp = Math.max(0.3, Math.min(1, (hi - lo) / FULL_HEIGHT_RANGE));
+  const shape = points.map((pt) => ({ hour: pt.hour, v: hi > lo ? 0.5 + ((pt.raw - lo) / (hi - lo) - 0.5) * amp : 0.5 }));
+  const strength = spread >= STRONG_SPREAD ? "strong" : spread >= CLEAR_SPREAD ? "clear" : "slight";
+  return { state: "ready", strength, spread, points, shape, peak, dip, confidence, typical };
 }
 
 // A smooth SVG path through points [[x, y], ...] (quadratic segments through

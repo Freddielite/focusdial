@@ -60,8 +60,15 @@ export function ForecastDetails({ today, nextPeak, sessionCount, tags = [] }) {
     }
   }
 
+  const points = Math.max(1, Math.round(today.spread * 100));
   return (
     <div className="fd-forecast">
+      {today.strength === "slight" && (
+        <p className="fd-forecast__note">
+          Your hours differ only a little (about {points} {points === 1 ? "point" : "points"} between best and worst), so treat this as a gentle guide,
+          not a rule. It sharpens as you rate more sessions.
+        </p>
+      )}
       <div className="fd-forecast__win fd-forecast__win--peak">
         <strong>
           {windowLabel(today.peak.start, today.peak.end)} <span>Peak</span>

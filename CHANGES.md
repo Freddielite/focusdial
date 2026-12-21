@@ -1,5 +1,16 @@
 # FocusDial upgrade: what changed
 
+## Focus Forecast shows small differences too (web only)
+
+- A real but small gap between the best and worst window (2 to 6 points of
+  good-session probability) is now shown, labelled "(slight)", with a note in
+  the details ("your hours differ only a little, about N points ... a gentle
+  guide, not a rule"). Strength: slight (>= 2), clear (>= 6), strong (>= 10).
+  Under 2 points is still "no hour stands out yet". The curve is stretched to
+  the day's range only when that range is >= 15 points; a smaller range is
+  drawn proportionally flatter, so a 4-point gap doesn't look like a 20-point
+  one. (`forecast.js`: `strength`, `spread`, `MIN_SPREAD` 0.06 -> 0.02.)
+
 ## Game Plan: today's schedule, with notifications (web + backend, no APK)
 
 - **What it does.** "Build my plan" on Today turns what the app knows into

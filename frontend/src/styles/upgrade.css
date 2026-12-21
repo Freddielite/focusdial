@@ -2085,3 +2085,9 @@ textarea:focus-visible {
   line-height: 1;
   cursor: pointer;
 }
+
+.fd-today-line__weak {
+  font-style: normal;
+  font-size: 12px;
+  opacity: 0.8;
+}
