@@ -111,6 +111,11 @@ Restore drill log:
   a `requestId` (also returned to the client) and the user id. Add a
   Render log drain or an error tracker (Sentry has a free tier) and alert
   on new error types.
+- **Game Plan notifications** ("Up next at 10:00" and "Time to focus") are sent
+  by the cron tick, so they arrive at most one tick late: with a 5-minute
+  schedule, within 5 minutes of the block start; a 15-minute schedule can miss
+  the 10-minute heads-up. Use 5 minutes or less in cron-job.org. A start
+  notification is never sent more than 20 minutes late.
 - **Cron:** cron-job.org → notify on failure. A tick returns
   `results[]` per user - look for `error` entries.
 - **Cost:** set spend alerts in Render, Supabase, Vercel, Google Cloud

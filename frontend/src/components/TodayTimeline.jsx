@@ -30,7 +30,7 @@ function hourText(h) {
   return d.toLocaleTimeString(undefined, { hour: "numeric" }).replace(":00", "");
 }
 
-export default function TodayTimeline({ sessions = [], tags = [], runningId = null, activeStart = 9, activeEnd = 21, onOpenLog, model = null, history = [] }) {
+export default function TodayTimeline({ sessions = [], tags = [], runningId = null, activeStart = 9, activeEnd = 21, onOpenLog, model = null, history = [], plan = [] }) {
   const [forecastOpen, setForecastOpen] = useState(false);
   const colorFor = (s) => s.tag_color || tags.find((t) => t.id === s.tag_id)?.color || "var(--parchment-dim)";
   const nameFor = (s) => s.tag_name || tags.find((t) => t.id === s.tag_id)?.name || "Untagged";
@@ -84,6 +84,23 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
   const intervals = Math.min(4, span);
   const ticks = [...new Set(Array.from({ length: intervals + 1 }, (_, i) => startH + Math.round((span * i) / intervals)))];
 
+  const planned = plan.map((b) => {
+    const a = new Date(b.start);
+    const e = new Date(b.end);
+    const ha = Math.max(a.getHours() + a.getMinutes() / 60, startH);
+    const hb = Math.min(e.getHours() + e.getMinutes() / 60, endH);
+    if (hb <= ha) return null;
+    return (
+      <span
+        key={b.id}
+        className={`fd-today-line__planned fd-today-line__planned--${b.kind}`}
+        style={{ left: `${((ha - startH) / span) * 100}%`, width: `${((hb - ha) / span) * 100}%` }}
+        title={`Planned: ${b.title}`}
+        aria-hidden="true"
+      />
+    );
+  });
+
   const stripEl = (
   <div
     className="fd-today-line__strip"
@@ -91,6 +108,7 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
     role="img"
     aria-label={`${sorted.length} sessions today, ${formatDuration(total)} in total${fc.state === "ready" ? `. Forecast: peak ${windowLabel(fc.peak.start, fc.peak.end)}, dip ${windowLabel(fc.dip.start, fc.dip.end)}` : ""}`}
   >
+    {planned}
     {blocks.map((blk) => {
       const left = pct(blk.start);
       const width = Math.max(0.9, pct(blk.end) - left);

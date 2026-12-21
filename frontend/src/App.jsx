@@ -1782,6 +1782,10 @@ export default function App({ user, onLogout, onUserUpdated }) {
                     hasRunningSession={!!runningSession}
                     todaySessions={todaySessions}
                     history={history}
+                    budgetsProgress={budgetsWithProgress}
+                    deadlinesProgress={deadlinesWithProgress}
+                    busyBlocks={todayBusyBlocks}
+                    todaySeconds={summary.todaySeconds}
                     runningSessionId={runningSession?.id ?? null}
                     runningSession={runningSession?.id != null ? runningSession : null}
                     profile={profile}

@@ -14,6 +14,7 @@ import { authRouter } from "./routes/auth.js";
 import { accountRouter } from "./routes/account.js";
 import { tagsRouter } from "./routes/tags.js";
 import { sessionsRouter } from "./routes/sessions.js";
+import { plansRouter } from "./routes/plans.js";
 import { budgetsRouter } from "./routes/budgets.js";
 import { deadlinesRouter } from "./routes/deadlines.js";
 import { pushRouter } from "./routes/push.js";
@@ -149,6 +150,7 @@ export function createApp() {
     accountRouter,
     tagsRouter,
     sessionsRouter,
+    plansRouter,
     budgetsRouter,
     deadlinesRouter,
     pushRouter,

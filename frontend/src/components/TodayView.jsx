@@ -8,6 +8,7 @@ import SessionLog from "./SessionLog.jsx";
 import TasksWidget from "./TasksWidget.jsx";
 import NextUpCard from "./NextUpCard.jsx";
 import TodayTimeline from "./TodayTimeline.jsx";
+import { GamePlanCard, useGamePlan, isoDay } from "./GamePlan.jsx";
 import Sheet from "./Sheet.jsx";
 
 // Today answers three questions, in order: how am I doing (hero), what
@@ -38,6 +39,10 @@ export default function TodayView({
   hasRunningSession,
   todaySessions = [],
   history = [],
+  budgetsProgress = [],
+  deadlinesProgress = [],
+  busyBlocks = [],
+  todaySeconds = 0,
   runningSessionId = null,
   runningSession = null,
   profile = null,
@@ -64,6 +69,16 @@ export default function TodayView({
     const run = () => takeAppAction("log") && setBackfillOpen(true);
     run();
     return onAppActionPosted((type) => type === "log" && run());
+  }, []);
+  // The Game Plan: today's saved plan, and the notification tap (?plan=1)
+  // that opens it.
+  const gamePlan = useGamePlan(isoDay(new Date()));
+  const [planFromLink, setPlanFromLink] = useState(() => new URLSearchParams(window.location.search).get("plan") === "1");
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has("plan")) return;
+    params.delete("plan");
+    window.history.replaceState({}, "", `${window.location.pathname}${params.toString() ? `?${params}` : ""}`);
   }, []);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -137,7 +152,28 @@ export default function TodayView({
         </div>
       </div>
 
+      <GamePlanCard
+        gamePlan={gamePlan}
+        todaySessions={todaySessions}
+        startOpen={planFromLink}
+        onStartOpenHandled={() => setPlanFromLink(false)}
+        builderProps={{
+          model: learned?.qualityModel || null,
+          history,
+          todaySessions,
+          budgetsProgress,
+          deadlinesProgress,
+          busyBlocks,
+          priorityRanking,
+          dailyGoalSeconds,
+          todaySeconds,
+          activeStart: activeHoursStart,
+          activeEnd: activeHoursEnd,
+        }}
+      />
+
       <TodayTimeline
+        plan={gamePlan.plan?.blocks || []}
         model={learned?.qualityModel || null}
         history={history}
         sessions={todaySessions}

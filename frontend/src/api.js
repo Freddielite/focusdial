@@ -328,6 +328,12 @@ export const registerNativePushToken = (token) =>
 export const unregisterNativePushToken = (token) =>
   apiFetch("/push/native/unregister", { method: "POST", body: JSON.stringify({ token }) });
 
+// Game Plan (routes/plans.js). `date` is the local day, "YYYY-MM-DD".
+export const getPlan = (date) => apiFetch(`/plans/${date}`);
+export const savePlan = (date, blocks, locked) =>
+  apiFetch(`/plans/${date}`, { method: "PUT", body: JSON.stringify({ blocks, locked }) });
+export const deletePlan = (date) => apiFetch(`/plans/${date}`, { method: "DELETE" });
+
 export const listReminders = () => apiFetch("/reminders");
 export const createReminder = (payload) =>
   apiFetch("/reminders", { method: "POST", body: JSON.stringify(payload) });

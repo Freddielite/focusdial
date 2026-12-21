@@ -1,5 +1,32 @@
 # FocusDial upgrade: what changed
 
+## Game Plan: today's schedule, with notifications (web + backend, no APK)
+
+- **What it does.** "Build my plan" on Today turns what the app knows into
+  ordered focus blocks: WHAT (budgets/deadlines that are behind, top of Next
+  up), HOW LONG (corrected estimates, the person's usual session length, a
+  realistic day: the daily goal or ~115% of their average day, less what's done),
+  WHEN (the Focus Forecast: hard work in the peak, light work in the dip, and
+  free time around Google Calendar events). Planned blocks also show as
+  dashed outlines on the Today strip; each row shows Done / Now / Next / Missed.
+- **Notifications with the app closed.** "Lock and notify me" saves the plan
+  as locked. The cron tick (`checkPlanBlocks` in `routes/cron.js`) then sends a
+  push 10 minutes before each block ("Up next at 10:00") and one when it starts
+  ("Time to focus"), through the existing web/FCM push. Exactly once per block
+  (claim in `day_plan_notified` before sending), a start is never sent more than
+  20 minutes late, and it's skipped when a session is already running. Tapping
+  it opens Today with the plan (`/?tab=today&plan=1`). Gated by the same
+  switch as reminders (`automation_reminders`). How punctual it is depends on
+  how often the cron job calls `/api/cron/tick` (see OPERATIONS.md).
+- **Where.** `frontend/src/gamePlan.js` (pure scheduler + tests),
+  `components/GamePlan.jsx` (card, sheet, hook), `backend/src/routes/plans.js`
+  (`GET/PUT/DELETE /api/plans/:date`), migration `013_day_plans.js` (runs on
+  boot), data reset category `plans`. Tests: `frontend/test/gamePlan.test.js`,
+  `backend/test/game-plan.test.js`.
+- **Not built:** rolling unfinished blocks to tomorrow (tomorrow's plan is
+  simply built fresh from budgets/deadlines/tasks), per-block snooze, and
+  notification buttons.
+
 ## Project moved to ~/Projects; merge from the terminal
 
 - The repo now lives in `/home/freddielite/Projects/focus-tracker-fixed/focus-tracker`

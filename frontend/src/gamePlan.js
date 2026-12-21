@@ -1,0 +1,341 @@
+// Game Plan: turns what the app already knows into an ordered schedule for
+// today.
+//   WHAT  - budgets and deadlines that are behind, and the top of Next up
+//   HOW LONG - corrected estimates ("usually takes X% longer"), the sweet-spot
+//              session length, and a realistic amount for the day
+//   WHEN  - the Focus Forecast (best hours for hard work, the dip for light
+//           work) and the free time around Google Calendar events
+// Pure functions: no fetching, no React. UI: components/GamePlan.jsx. The
+// server stores a locked plan and notifies at each block (backend
+// routes/plans.js + routes/cron.js).
+//
+// Rules, in one place:
+// - Hard work first: every "deep" chunk is placed before any "light" one, in
+//   priority order, each in the best free spot by the forecast (ties go to
+//   the earlier time). Light work then goes in the dip if it fits, else the
+//   earliest free spot.
+// - A piece of work is split into blocks of about the person's usual session
+//   length (at most MAX_CHUNKS_PER_ITEM of them), never under MIN_BLOCK_MINUTES.
+// - Blocks never overlap calendar events (with a small buffer) or each other
+//   (with a break between), and stay inside active hours and after "now".
+// - The total is capped at a realistic day, less what's already been done.
+
+export const MIN_BLOCK_MINUTES = 20;
+export const MAX_BLOCK_MINUTES = 90;
+export const BREAK_MINUTES = 10;
+export const BUSY_BUFFER_MINUTES = 5;
+export const STEP_MINUTES = 5;
+export const MAX_BLOCKS = 8;
+export const MAX_CHUNKS_PER_ITEM = 3;
+export const DEFAULT_CAP_MINUTES = 240;
+export const MAX_CAP_MINUTES = 480;
+const SMALLEST_ITEM_MINUTES = 15;
+
+const MIN = 60000;
+const round5 = (n) => Math.round(n / STEP_MINUTES) * STEP_MINUTES;
+const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+
+// "2026-12-21" in the person's local time (not localDayKey from analytics.js,
+// which is not zero-padded and is only for comparing).
+export function isoDay(date) {
+  const p = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`;
+}
+
+const WEEKDAY = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+function dueText(due, now) {
+  const d = new Date(due);
+  if (Number.isNaN(d.getTime())) return null;
+  const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+  if (days < 0) return "Overdue";
+  if (days === 0) return "Due today";
+  if (days === 1) return "Due tomorrow";
+  return `Due ${WEEKDAY[d.getDay()]}`;
+}
+
+/**
+ * What there is to plan, most important first.
+ * Each item: { key, title, taskId, tagId, minutes, deep, priority, reason }.
+ *
+ * @param ranked        priorityRanking.ranked: [{ task, score, reason }]
+ * @param budgetsProgress  computeBudgetProgress output
+ * @param deadlinesProgress  computeDeadlineProgress output
+ * @param estimateHint  (tagId, minutes) => corrected minutes or null
+ *                      (priorityEngine.estimateHintMinutes bound to the stats)
+ * @param tagMinutes    Map tagId -> typical session minutes
+ * @param isDeepTag     (tagId) => boolean
+ */
+export function collectPlanItems({ ranked = [], budgetsProgress = [], deadlinesProgress = [], estimateHint = () => null, tagMinutes = new Map(), isDeepTag = () => false, now = new Date(), blockMinutes = 50 }) {
+  const cap = MAX_CHUNKS_PER_ITEM * blockMinutes;
+  const byTag = new Map(); // budget / deadline items, one per tag
+  const keep = (item) => {
+    const prev = item.tagId ? byTag.get(item.tagId) : null;
+    if (!prev) {
+      if (item.tagId) byTag.set(item.tagId, item);
+      return item;
+    }
+    // A budget and a deadline asking for the same tag are the same hours.
+    prev.minutes = Math.max(prev.minutes, item.minutes);
+    if (item.priority > prev.priority) {
+      prev.priority = item.priority;
+      prev.reason = item.reason;
+      prev.title = item.title;
+    }
+    return null;
+  };
+
+  const items = [];
+  const todayIdx = (now.getDay() + 6) % 7; // Monday = 0, like dayTotals
+  for (const b of budgetsProgress) {
+    if (!(b.remainingSeconds > 0) || !(b.secondsPerDayNeeded > 0)) continue;
+    const doneToday = (b.dayTotals?.[todayIdx] || 0) / 60;
+    const minutes = round5(Math.min(cap, b.secondsPerDayNeeded / 60 - doneToday));
+    if (minutes < MIN_BLOCK_MINUTES) continue;
+    const weekFraction = clamp(1 - (b.hoursLeftInWeek ?? 0) / 168, 0, 1);
+    const behind = (b.pct ?? 0) + 0.05 < weekFraction;
+    const it = keep({
+      key: `budget:${b.id ?? b.name}`,
+      title: b.name,
+      taskId: null,
+      tagId: b.tags?.[0]?.id ?? null,
+      minutes,
+      deep: true,
+      priority: behind ? 0.95 : 0.8,
+      reason: behind ? `Behind on your ${b.name} budget` : `Part of your ${b.name} budget`,
+    });
+    if (it) items.push(it);
+  }
+  for (const d of deadlinesProgress) {
+    if (!["overdue", "behind", "tight"].includes(d.status)) continue;
+    const minutes = round5(Math.min(cap, (d.hoursPerDayNeeded || 0) * 60));
+    if (minutes < MIN_BLOCK_MINUTES) continue;
+    const it = keep({
+      key: `deadline:${d.id ?? d.title}`,
+      title: d.title,
+      taskId: null,
+      tagId: d.tag_id ?? null,
+      minutes,
+      deep: true,
+      priority: d.status === "overdue" ? 1 : d.status === "behind" ? 0.9 : 0.7,
+      reason: dueText(d.dueAt || d.due_date, now) || "Deadline",
+    });
+    if (it) items.push(it);
+  }
+
+  // Specific tasks from Next up. Their time counts toward a budget/deadline
+  // on the same tag, so the plan doesn't ask for that tag twice.
+  ranked.slice(0, 5).forEach((entry, i) => {
+    const t = entry.task;
+    if (!t) return;
+    const entered = t.estimate_minutes > 0 ? t.estimate_minutes : null;
+    const base = entered ? estimateHint(t.tag_id, entered) ?? entered : tagMinutes.get(t.tag_id) || blockMinutes;
+    const minutes = round5(clamp(base, SMALLEST_ITEM_MINUTES, cap));
+    const tagItem = t.tag_id ? byTag.get(t.tag_id) : null;
+    if (tagItem) {
+      tagItem.minutes = Math.max(0, tagItem.minutes - minutes);
+      if (tagItem.minutes < MIN_BLOCK_MINUTES) {
+        const at = items.indexOf(tagItem);
+        if (at >= 0) items.splice(at, 1);
+      }
+    }
+    const due = t.due_date ? dueText(t.due_date, now) : null;
+    items.push({
+      key: `task:${t.id}`,
+      title: t.title,
+      taskId: t.id,
+      tagId: t.tag_id ?? null,
+      minutes,
+      deep: isDeepTag(t.tag_id) || minutes >= 40,
+      priority: 0.85 - i * 0.05,
+      reason: due && due !== "Overdue" ? due : i === 0 ? "Top of your Next up" : "In your Next up",
+    });
+  });
+
+  return items.sort((a, b) => b.priority - a.priority);
+}
+
+// ---- free time -------------------------------------------------------
+
+// Free [start, end) intervals (ms) inside [from, to], after removing busy
+// blocks padded by BUSY_BUFFER_MINUTES.
+export function freeIntervals(from, to, busy = []) {
+  const pad = BUSY_BUFFER_MINUTES * MIN;
+  const cuts = busy
+    .map((b) => [new Date(b.start).getTime() - pad, new Date(b.end).getTime() + pad])
+    .filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b) && b > from && a < to)
+    .sort((x, y) => x[0] - y[0]);
+  const out = [];
+  let cursor = from;
+  for (const [a, b] of cuts) {
+    if (a > cursor) out.push([cursor, Math.min(a, to)]);
+    cursor = Math.max(cursor, b);
+  }
+  if (cursor < to) out.push([cursor, to]);
+  return out.filter(([a, b]) => b > a);
+}
+
+// The forecast's score for a moment: linear between hour points, constant
+// when there is no usable forecast.
+function scoreAt(forecast, ms) {
+  if (!forecast || forecast.state !== "ready" || !forecast.points?.length) return 0.5;
+  const d = new Date(ms);
+  const h = d.getHours() + d.getMinutes() / 60;
+  const pts = forecast.points;
+  if (h <= pts[0].hour) return pts[0].raw;
+  if (h >= pts[pts.length - 1].hour) return pts[pts.length - 1].raw;
+  for (let i = 0; i < pts.length - 1; i++) {
+    if (h >= pts[i].hour && h <= pts[i + 1].hour) {
+      const f = (h - pts[i].hour) / (pts[i + 1].hour - pts[i].hour);
+      return pts[i].raw + f * (pts[i + 1].raw - pts[i].raw);
+    }
+  }
+  return 0.5;
+}
+
+// The average score across a whole block (five samples), so a block that sits
+// fully inside the peak beats one that only touches it.
+function blockScore(forecast, start, end) {
+  let sum = 0;
+  for (let i = 0; i < 5; i++) sum += scoreAt(forecast, start + ((end - start) * i) / 4);
+  return sum / 5;
+}
+
+const hoursToMs = (day, h) => {
+  const d = new Date(day);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime() + h * 3600000;
+};
+
+/**
+ * Build today's plan.
+ * @returns {{ blocks, unplaced, plannedMinutes, capMinutes, reason }}
+ *   reason: null, "goal-met" (nothing left to do today), "no-time" (no free
+ *   time left in active hours), or "nothing-to-plan".
+ */
+export function buildGamePlan({ now = new Date(), items = [], forecast = null, busyBlocks = [], activeStart = 9, activeEnd = 21, doneTodayMinutes = 0, capMinutes = DEFAULT_CAP_MINUTES, blockMinutes = 50 }) {
+  const cap = clamp(Math.round(capMinutes), 0, MAX_CAP_MINUTES);
+  const empty = (reason) => ({ blocks: [], unplaced: [], plannedMinutes: 0, capMinutes: cap, reason });
+  let remaining = Math.round(cap - doneTodayMinutes);
+  if (remaining < MIN_BLOCK_MINUTES) return empty("goal-met");
+  if (items.length === 0) return empty("nothing-to-plan");
+
+  const dayStart = hoursToMs(now, activeStart);
+  const dayEnd = hoursToMs(now, Math.min(activeEnd, 24));
+  const earliest = Math.max(dayStart, Math.ceil((now.getTime() + 5 * MIN) / (STEP_MINUTES * MIN)) * STEP_MINUTES * MIN);
+  const free = freeIntervals(earliest, dayEnd, busyBlocks);
+  if (free.reduce((n, [a, b]) => n + (b - a) / MIN, 0) < MIN_BLOCK_MINUTES) return empty("no-time");
+
+  // Work -> chunks of about a usual session.
+  const chunks = [];
+  for (const item of items) {
+    const n = clamp(Math.round(item.minutes / blockMinutes), 1, MAX_CHUNKS_PER_ITEM);
+    const size = clamp(round5(item.minutes / n), MIN_BLOCK_MINUTES, MAX_BLOCK_MINUTES);
+    for (let i = 0; i < n; i++) chunks.push({ item, minutes: size });
+  }
+  // Hard work claims the best hours first; light work takes what's left.
+  const order = [...chunks.filter((c) => c.item.deep), ...chunks.filter((c) => !c.item.deep)];
+
+  const placed = []; // { start, end, chunk }
+  const unplaced = [];
+  const breakMs = BREAK_MINUTES * MIN;
+  const fits = (start, end) =>
+    free.some(([a, b]) => start >= a && end <= b) && placed.every((p) => end + breakMs <= p.start || start >= p.end + breakMs);
+  const peak = forecast?.state === "ready" ? forecast.peak : null;
+  const dip = forecast?.state === "ready" ? forecast.dip : null;
+  const hourOf = (ms) => new Date(ms).getHours() + new Date(ms).getMinutes() / 60;
+
+  for (const chunk of order) {
+    if (placed.length >= MAX_BLOCKS || remaining < MIN_BLOCK_MINUTES) {
+      unplaced.push(chunk);
+      continue;
+    }
+    const len = Math.min(chunk.minutes, remaining);
+    if (len < MIN_BLOCK_MINUTES) {
+      unplaced.push(chunk);
+      continue;
+    }
+    const lenMs = len * MIN;
+    let best = null;
+    for (const [a, b] of free) {
+      for (let t = Math.ceil(a / (STEP_MINUTES * MIN)) * STEP_MINUTES * MIN; t + lenMs <= b; t += STEP_MINUTES * MIN) {
+        if (!fits(t, t + lenMs)) continue;
+        let score;
+        if (chunk.item.deep) score = blockScore(forecast, t, t + lenMs);
+        else {
+          // Light work: the dip first, then simply the earliest.
+          const inDip = dip && hourOf(t) >= dip.start && hourOf(t + lenMs) <= dip.end;
+          score = inDip ? 1 : 0;
+        }
+        // Higher score wins; the earlier start wins a tie (the loop runs
+        // forward in time, so only a strictly better score replaces it).
+        if (!best || score > best.score + 1e-9) best = { t, score };
+        else if (!chunk.item.deep && best.score === 0 && score === 0) continue;
+      }
+    }
+    if (!best) {
+      unplaced.push(chunk);
+      continue;
+    }
+    placed.push({ start: best.t, end: best.t + lenMs, chunk });
+    remaining -= len;
+  }
+
+  placed.sort((x, y) => x.start - y.start);
+  const blocks = placed.map((p, i) => {
+    const mid = hourOf(p.start + (p.end - p.start) / 2);
+    let reason = p.chunk.item.reason;
+    if (peak && mid >= peak.start && mid <= peak.end) reason += ", in your peak window";
+    else if (dip && !p.chunk.item.deep && mid >= dip.start && mid <= dip.end) reason += ", light work for your dip";
+    return {
+      id: `b${i + 1}`,
+      start: new Date(p.start).toISOString(),
+      end: new Date(p.end).toISOString(),
+      minutes: Math.round((p.end - p.start) / MIN),
+      title: p.chunk.item.title,
+      kind: p.chunk.item.deep ? "deep" : "light",
+      task_id: p.chunk.item.taskId,
+      tag_id: p.chunk.item.tagId,
+      reason,
+    };
+  });
+  return {
+    blocks,
+    unplaced: unplaced.map((c) => ({ title: c.item.title, minutes: c.minutes })),
+    plannedMinutes: blocks.reduce((n, b) => n + b.minutes, 0),
+    capMinutes: cap,
+    reason: blocks.length ? null : "no-time",
+  };
+}
+
+// ---- how the day went -------------------------------------------------
+
+/**
+ * "done", "now", "next" (still ahead) or "missed" for a block.
+ * A block is done when about 60% of its length was logged in or just around it.
+ */
+export function blockStatus(block, sessions, now = new Date()) {
+  const start = new Date(block.start).getTime();
+  const end = new Date(block.end).getTime();
+  const from = start - 10 * MIN;
+  const to = end + 15 * MIN;
+  let minutes = 0;
+  for (const s of sessions) {
+    const a = new Date(s.started_at).getTime();
+    const b = new Date(s.ended_at || now).getTime();
+    const overlap = Math.min(b, to) - Math.max(a, from);
+    if (overlap > 0) minutes += overlap / MIN;
+  }
+  if (minutes >= 0.6 * block.minutes) return "done";
+  const t = now.getTime();
+  if (t >= start && t < end) return "now";
+  if (t < start) return "next";
+  return "missed";
+}
+
+// "3 of 4 blocks done" and the minutes behind it.
+export function planSummary(blocks, sessions, now = new Date()) {
+  const statuses = blocks.map((b) => blockStatus(b, sessions, now));
+  const done = statuses.filter((s) => s === "done").length;
+  return { done, total: blocks.length, missed: statuses.filter((s) => s === "missed").length, statuses };
+}

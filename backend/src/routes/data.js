@@ -29,6 +29,7 @@ const CATEGORY_SQL = {
   budgets: `DELETE FROM budgets WHERE user_id = $1`,
   deadlines: `DELETE FROM deadlines WHERE user_id = $1`,
   reminders: `DELETE FROM reminders WHERE user_id = $1`,
+  plans: `DELETE FROM day_plans WHERE user_id = $1`,
   tasks: `DELETE FROM tasks WHERE user_id = $1`,
   // "preferences" doesn't drop the settings row - it resets the
   // notification/automation toggles back to their defaults (all on) and

@@ -91,6 +91,80 @@ async function checkDueReminders(userId, displayName, tz) {
   return fired;
 }
 
+// --- Game Plan notifications ------------------------------------------
+// A locked plan (routes/plans.js) notifies at each focus block, with the app
+// closed: a heads-up PLAN_SOON_MINUTES before ("soon") and one when it
+// starts ("start"). Each (plan, block, kind) is claimed by inserting into
+// day_plan_notified BEFORE sending, so overlapping ticks can't send twice,
+// and a block is never notified late: a "start" is only sent within
+// PLAN_START_GRACE_MINUTES of the start (a cron outage doesn't release a
+// burst of stale notifications), a "soon" only while the block is still ahead.
+// The start notification is skipped (but still claimed) when the person is
+// already focusing: a session running, or one started since just before the block.
+const PLAN_SOON_MINUTES = 10;
+const PLAN_START_GRACE_MINUTES = 20;
+
+function clockText(date, tz) {
+  const local = shiftToLocal(date, tz);
+  const h = local.getUTCHours();
+  const m = local.getUTCMinutes();
+  return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h >= 12 ? "PM" : "AM"}`;
+}
+
+export async function checkPlanBlocks(userId, displayName, tz, now = new Date()) {
+  const todayKey = localDateISO(shiftToLocal(now, tz));
+  const yesterdayKeyLocal = localDateISO(shiftToLocal(new Date(now.getTime() - 24 * 3600000), tz));
+  const { rows: plans } = await pool.query(
+    `SELECT id, blocks FROM day_plans
+     WHERE user_id = $1 AND locked_at IS NOT NULL AND plan_date IN ($2::date, $3::date)`,
+    [userId, todayKey, yesterdayKeyLocal]
+  );
+  if (plans.length === 0) return 0;
+
+  let sent = 0;
+  for (const plan of plans) {
+    for (const block of plan.blocks || []) {
+      const startMs = new Date(block.start).getTime();
+      const untilStart = (startMs - now.getTime()) / 60000;
+      let kind = null;
+      if (untilStart > 0 && untilStart <= PLAN_SOON_MINUTES) kind = "soon";
+      else if (untilStart <= 0 && untilStart > -PLAN_START_GRACE_MINUTES) kind = "start";
+      if (!kind) continue;
+
+      const { rowCount } = await pool.query(
+        `INSERT INTO day_plan_notified (plan_id, block_id, kind) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+        [plan.id, block.id, kind]
+      );
+      if (rowCount === 0) continue; // another tick already took it
+
+      if (kind === "start") {
+        // Already on it? Then "time to focus" is just noise.
+        const { rows: busy } = await pool.query(
+          `SELECT 1 FROM sessions WHERE user_id = $1 AND (ended_at IS NULL OR started_at >= $2) LIMIT 1`,
+          [userId, new Date(startMs - 10 * 60000).toISOString()]
+        );
+        if (busy.length > 0) continue;
+      }
+
+      const when = clockText(new Date(block.start), tz);
+      const why = block.reason ? ` ${block.reason}.` : "";
+      await sendPushToUser(userId, {
+        title: kind === "soon" ? `Up next at ${when}` : "Time to focus",
+        body: greet(
+          displayName,
+          kind === "soon"
+            ? `${block.title} (${block.minutes} min). Wrap up what you're on.`
+            : `${block.title} - ${block.minutes} min, ${when} to ${clockText(new Date(block.end), tz)}.${why}`
+        ),
+        tag: `plan-${plan.id}-${block.id}-${kind}`,
+        url: "/?tab=today&plan=1",
+      });
+      sent += 1;
+    }
+  }
+  return sent;
+}
+
 // Duplicates a slimmed-down version of the frontend's deadline pace
 // calculation (see frontend/src/analytics.js:computeDeadlineProgress) - // intentionally, not accidentally. The frontend uses the browser's real
 // local timezone; this uses the fixed offset from settings instead (see
@@ -893,6 +967,11 @@ async function runTick(res) {
         const remindersFired = settings.automation_reminders
           ? await checkDueReminders(userId, settings.display_name, tz)
           : 0;
+        // Game Plan block notifications (a plan only notifies once locked;
+        // this switch is the same one as for reminders).
+        const planNotified = settings.automation_reminders
+          ? await checkPlanBlocks(userId, settings.display_name, tz)
+          : 0;
         const paceChanges = settings.automation_deadline_pace
           ? await checkDeadlinePaceChanges(userId, tz, settings.display_name, settings.skip_breaks !== false, settings.rest_day_of_week ?? null)
           : 0;
@@ -923,6 +1002,7 @@ async function runTick(res) {
         perUser.push({
           userId,
           remindersFired,
+          planNotified,
           paceChanges,
           streakNudged,
           runawayNudged,
