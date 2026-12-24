@@ -60,6 +60,23 @@ function present(row) {
 // Date keys come back from pg as Date objects; format them without a time
 // zone shift (the column is a plain DATE).
 
+// The plans between two dates (inclusive), newest first: what the app reads
+// to learn how much of a plan the person really follows through on.
+const MAX_RANGE_DAYS = 62;
+plansRouter.get("/plans", async (req, res) => {
+  const { from, to } = req.query;
+  if (!isValidDate(from) || !isValidDate(to)) return res.status(400).json({ error: "from and to must be YYYY-MM-DD" });
+  const days = (new Date(`${to}T00:00:00Z`) - new Date(`${from}T00:00:00Z`)) / 86400000;
+  if (!(days >= 0) || days > MAX_RANGE_DAYS) return res.status(400).json({ error: `from must not be after to, and at most ${MAX_RANGE_DAYS} days apart` });
+  const { rows } = await pool.query(
+    `SELECT id, to_char(plan_date, 'YYYY-MM-DD') AS plan_date, blocks, locked_at
+     FROM day_plans WHERE user_id = $1 AND plan_date BETWEEN $2::date AND $3::date
+     ORDER BY plan_date DESC`,
+    [req.userId, from, to]
+  );
+  res.json({ plans: rows.map(present) });
+});
+
 plansRouter.get("/plans/:date", async (req, res) => {
   if (!isValidDate(req.params.date)) return res.status(400).json({ error: "date must be YYYY-MM-DD" });
   const { rows } = await pool.query(

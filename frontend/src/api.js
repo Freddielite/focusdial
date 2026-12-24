@@ -333,6 +333,7 @@ export const getPlan = (date) => apiFetch(`/plans/${date}`);
 export const savePlan = (date, blocks, locked) =>
   apiFetch(`/plans/${date}`, { method: "PUT", body: JSON.stringify({ blocks, locked }) });
 export const deletePlan = (date) => apiFetch(`/plans/${date}`, { method: "DELETE" });
+export const getPlans = (from, to) => apiFetch(`/plans?from=${from}&to=${to}`);
 
 export const listReminders = () => apiFetch("/reminders");
 export const createReminder = (payload) =>

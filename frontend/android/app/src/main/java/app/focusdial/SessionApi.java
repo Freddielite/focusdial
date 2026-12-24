@@ -58,6 +58,25 @@ final class SessionApi {
         }
     }
 
+    /** A plain GET with the app's login cookie (used to ask the server what is running). */
+    static Response get(String url, String cookie) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setRequestMethod("GET");
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setRequestProperty("Accept", "application/json");
+            if (cookie != null) c.setRequestProperty("Cookie", cookie);
+            Response r = new Response();
+            r.code = c.getResponseCode();
+            InputStream in = r.code < 400 ? c.getInputStream() : c.getErrorStream();
+            r.body = in == null ? "" : readAll(in);
+            return r;
+        } finally {
+            c.disconnect();
+        }
+    }
+
     static Response post(String url, String json, String cookie) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         try {

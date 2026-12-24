@@ -52,6 +52,25 @@ test("a plan can be saved, read back, replaced and cleared", async () => {
   assert.equal((await c.get(`/api/plans/${date}`)).body.plan, null);
 });
 
+test("plans over a date range come back newest first, only mine", async () => {
+  const { c } = await newUser();
+  const other = await newUser();
+  const day = (offset) => dayKey(new Date(Date.now() - offset * 86400000));
+  for (const [offset, locked] of [[3, true], [1, false], [2, true]]) {
+    await c.put(`/api/plans/${day(offset)}`, { blocks: [block(`x${offset}`, Date.now() - offset * 86400000 + 3600000)], locked });
+  }
+  await other.c.put(`/api/plans/${day(1)}`, { blocks: [block("o", inMin(60))], locked: true });
+  const res = await c.get(`/api/plans?from=${day(5)}&to=${day(0)}`);
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.plans.map((p) => p.date), [day(1), day(2), day(3)]);
+  assert.equal(res.body.plans[0].locked_at, null);
+  assert.ok(res.body.plans[1].locked_at);
+  assert.equal((await c.get(`/api/plans?from=${day(0)}&to=${day(0)}`)).body.plans.length, 0);
+  assert.equal((await c.get(`/api/plans?from=${day(0)}&to=${day(5)}`)).status, 400, "from after to");
+  assert.equal((await c.get(`/api/plans?from=2020-01-01&to=2026-12-01`)).status, 400, "too wide");
+  assert.equal((await c.get("/api/plans")).status, 400);
+});
+
 test("bad plans are refused", async () => {
   const { c } = await newUser();
   const date = dayKey();

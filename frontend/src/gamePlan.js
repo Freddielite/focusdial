@@ -28,12 +28,36 @@ export const STEP_MINUTES = 5;
 export const MAX_BLOCKS = 8;
 export const MAX_CHUNKS_PER_ITEM = 3;
 export const DEFAULT_CAP_MINUTES = 240;
+// How full the day should be: scales the realistic-day cap.
+export const INTENSITY = { light: 0.7, balanced: 1, full: 1.3 };
+// Past blocks needed before the plan starts adapting to follow-through.
+export const MIN_BLOCKS_TO_LEARN = 8;
 export const MAX_CAP_MINUTES = 480;
 const SMALLEST_ITEM_MINUTES = 15;
 
 const MIN = 60000;
 const round5 = (n) => Math.round(n / STEP_MINUTES) * STEP_MINUTES;
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+
+/**
+ * Block length for planning: the length the person's focus holds best at
+ * over the whole day (their sweet spot), else the model's pick for right now,
+ * else what their longer sessions usually run, else 50.
+ *
+ * Not "today's" pick first: that one is about THIS hour ("short sessions land
+ * best right now"), so at 5 AM it says 25 and a plan built on it chops every
+ * piece of work into 25-minute blocks. And not the median of all sessions:
+ * someone who often starts and stops has a median of a few minutes.
+ */
+export function planBlockMinutes({ sweetSpot = null, lengthToday = null, sessions = [] }) {
+  const long = sessions
+    .filter((s) => s.ended_at)
+    .map((s) => (new Date(s.ended_at) - new Date(s.started_at)) / 60000)
+    .filter((m) => m >= 20)
+    .sort((a, b) => a - b);
+  const median = long.length >= 5 ? long[Math.floor(long.length / 2)] : null;
+  return clamp(Math.round(sweetSpot?.minutes ?? lengthToday?.minutes ?? median ?? 50), 25, 90);
+}
 
 // "2026-12-21" in the person's local time (not localDayKey from analytics.js,
 // which is not zero-padded and is only for comparing).
@@ -213,8 +237,8 @@ const hoursToMs = (day, h) => {
  *   reason: null, "goal-met" (nothing left to do today), "no-time" (no free
  *   time left in active hours), or "nothing-to-plan".
  */
-export function buildGamePlan({ now = new Date(), items = [], forecast = null, busyBlocks = [], activeStart = 9, activeEnd = 21, doneTodayMinutes = 0, capMinutes = DEFAULT_CAP_MINUTES, blockMinutes = 50 }) {
-  const cap = clamp(Math.round(capMinutes), 0, MAX_CAP_MINUTES);
+export function buildGamePlan({ now = new Date(), items = [], forecast = null, busyBlocks = [], activeStart = 9, activeEnd = 21, doneTodayMinutes = 0, capMinutes = DEFAULT_CAP_MINUTES, capFactor = 1, hourBonus = null, blockMinutes = 50 }) {
+  const cap = clamp(Math.round(capMinutes * capFactor), 0, MAX_CAP_MINUTES);
   const empty = (reason) => ({ blocks: [], unplaced: [], plannedMinutes: 0, capMinutes: cap, reason });
   let remaining = Math.round(cap - doneTodayMinutes);
   if (remaining < MIN_BLOCK_MINUTES) return empty("goal-met");
@@ -231,7 +255,7 @@ export function buildGamePlan({ now = new Date(), items = [], forecast = null, b
   for (const item of items) {
     const n = clamp(Math.round(item.minutes / blockMinutes), 1, MAX_CHUNKS_PER_ITEM);
     const size = clamp(round5(item.minutes / n), MIN_BLOCK_MINUTES, MAX_BLOCK_MINUTES);
-    for (let i = 0; i < n; i++) chunks.push({ item, minutes: size });
+    for (let i = 0; i < n; i++) chunks.push({ item, minutes: size, parts: n });
   }
   // Hard work claims the best hours first; light work takes what's left.
   const order = [...chunks.filter((c) => c.item.deep), ...chunks.filter((c) => !c.item.deep)];
@@ -261,7 +285,8 @@ export function buildGamePlan({ now = new Date(), items = [], forecast = null, b
       for (let t = Math.ceil(a / (STEP_MINUTES * MIN)) * STEP_MINUTES * MIN; t + lenMs <= b; t += STEP_MINUTES * MIN) {
         if (!fits(t, t + lenMs)) continue;
         let score;
-        if (chunk.item.deep) score = blockScore(forecast, t, t + lenMs);
+        // Hours the person has actually followed through in get a small nudge.
+        if (chunk.item.deep) score = blockScore(forecast, t, t + lenMs) + (hourBonus ? hourBonus(hourOf(t + lenMs / 2)) : 0);
         else {
           // Light work: the dip first, then simply the earliest.
           const inDip = dip && hourOf(t) >= dip.start && hourOf(t + lenMs) <= dip.end;
@@ -282,9 +307,17 @@ export function buildGamePlan({ now = new Date(), items = [], forecast = null, b
   }
 
   placed.sort((x, y) => x.start - y.start);
+  // "part 1 of 2" counted in time order, not in the order they were placed.
+  const seen = new Map();
+  for (const p of placed) {
+    const k = p.chunk.item.key;
+    seen.set(k, (seen.get(k) || 0) + 1);
+    p.part = seen.get(k);
+  }
   const blocks = placed.map((p, i) => {
     const mid = hourOf(p.start + (p.end - p.start) / 2);
     let reason = p.chunk.item.reason;
+    if (p.chunk.parts > 1) reason += `, part ${p.part} of ${p.chunk.parts}`;
     if (peak && mid >= peak.start && mid <= peak.end) reason += ", in your peak window";
     else if (dip && !p.chunk.item.deep && mid >= dip.start && mid <= dip.end) reason += ", light work for your dip";
     return {
@@ -331,6 +364,80 @@ export function blockStatus(block, sessions, now = new Date()) {
   if (t >= start && t < end) return "now";
   if (t < start) return "next";
   return "missed";
+}
+
+// ---- learning from how past plans went --------------------------------
+
+/**
+ * How well the person followed their past plans. Only locked plans count
+ * (the ones they committed to), and only blocks that are over.
+ * @param pastPlans  [{ date, blocks, locked_at }] from GET /plans
+ * @returns {{ total, done, rate, byHour, weekByHour }} (rate null with no blocks)
+ *   byHour/weekByHour: Map of start hour -> { done, total }
+ */
+export function followThrough(pastPlans, sessions, now = new Date()) {
+  const byHour = new Map();
+  const weekByHour = new Map();
+  let total = 0;
+  let done = 0;
+  const weekAgo = now.getTime() - 7 * 86400000;
+  const bump = (map, hour, ok) => {
+    const e = map.get(hour) || { done: 0, total: 0 };
+    e.total += 1;
+    if (ok) e.done += 1;
+    map.set(hour, e);
+  };
+  for (const plan of pastPlans) {
+    if (!plan.locked_at) continue;
+    for (const b of plan.blocks || []) {
+      if (new Date(b.end) > now) continue;
+      const ok = blockStatus(b, sessions, now) === "done";
+      const hour = new Date(b.start).getHours();
+      total += 1;
+      if (ok) done += 1;
+      bump(byHour, hour, ok);
+      if (new Date(b.start).getTime() >= weekAgo) bump(weekByHour, hour, ok);
+    }
+  }
+  return { total, done, rate: total ? done / total : null, byHour, weekByHour };
+}
+
+// The day's size follows how much they really finish: a person who completes
+// nearly everything is asked for a little more, one who finishes under half, less.
+export function capFactorFor(stats) {
+  if (!stats || stats.total < MIN_BLOCKS_TO_LEARN) return 1;
+  if (stats.rate >= 0.85) return 1.1;
+  if (stats.rate >= 0.6) return 1;
+  if (stats.rate >= 0.4) return 0.85;
+  return 0.7;
+}
+
+// A small score bonus for hours they tend to follow through in (and a
+// penalty for hours they tend to skip); bounded so the forecast still leads.
+export function hourBonusFor(stats) {
+  if (!stats || stats.total < MIN_BLOCKS_TO_LEARN) return null;
+  return (hour) => {
+    const e = stats.byHour.get(Math.floor(hour));
+    if (!e || e.total < 3) return 0;
+    return clamp((e.done / e.total - stats.rate) * 0.15, -0.05, 0.05);
+  };
+}
+
+const hourName = (h) => `${h % 12 || 12} ${h >= 12 ? "PM" : "AM"}`;
+
+// One sentence about what the plans have shown, or null.
+export function planInsight(stats) {
+  if (!stats || stats.total < MIN_BLOCKS_TO_LEARN) return null;
+  let worst = null;
+  for (const [hour, e] of stats.weekByHour) {
+    const missed = e.total - e.done;
+    if (missed >= 2 && e.done / e.total <= 0.34 && (!worst || missed > worst.missed)) worst = { hour, missed };
+  }
+  if (worst) return `You've missed the ${hourName(worst.hour)} block ${worst.missed} times this week. Try an earlier slot.`;
+  const pct = Math.round(stats.rate * 100);
+  if (stats.rate >= 0.85) return `You finished ${pct}% of your planned blocks lately, so today's plan asks for a little more.`;
+  if (stats.rate < 0.6) return `You finished ${pct}% of your planned blocks lately, so today's plan is lighter.`;
+  return null;
 }
 
 // "3 of 4 blocks done" and the minutes behind it.

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildGamePlan, collectPlanItems, freeIntervals, blockStatus, planSummary, isoDay, MIN_BLOCK_MINUTES, BREAK_MINUTES } from "../src/gamePlan.js";
+import { buildGamePlan, collectPlanItems, freeIntervals, blockStatus, planSummary, isoDay, followThrough, planBlockMinutes, capFactorFor, hourBonusFor, planInsight, INTENSITY, MIN_BLOCKS_TO_LEARN, MIN_BLOCK_MINUTES, BREAK_MINUTES } from "../src/gamePlan.js";
 
 const at = (h, m = 0) => new Date(2026, 11, 21, h, m, 0); // Monday 21 Dec 2026, local
 const pts = (fn) => Array.from({ length: 13 }, (_, i) => ({ hour: 9 + i, raw: fn(9 + i), p: fn(9 + i) }));
@@ -117,4 +117,85 @@ test("block status: done, now, next, missed; and the summary", () => {
 
 test("isoDay is a zero-padded local date", () => {
   assert.equal(isoDay(new Date(2026, 0, 5, 23, 59)), "2026-01-05");
+});
+
+// ---- adapting to how past plans went ----
+const day = (d, h, m = 0) => new Date(2026, 11, d, h, m, 0);
+const blockOn = (d, h, minutes = 60) => ({ id: `d${d}h${h}`, start: day(d, h).toISOString(), end: day(d, h, minutes).toISOString(), minutes });
+const sess = (d, h, minutes) => ({ started_at: day(d, h).toISOString(), ended_at: day(d, h, minutes).toISOString() });
+const NOW = day(22, 20);
+
+test("follow-through counts only locked plans and blocks that are over", () => {
+  const plans = [
+    { locked_at: "x", blocks: [blockOn(20, 10), blockOn(20, 14)] },
+    { locked_at: null, blocks: [blockOn(21, 10)] },
+    { locked_at: "x", blocks: [{ ...blockOn(22, 21), end: day(22, 22).toISOString() }] },
+  ];
+  const stats = followThrough(plans, [sess(20, 10, 55)], NOW);
+  assert.equal(stats.total, 2, "the unlocked plan and the unfinished block are ignored");
+  assert.equal(stats.done, 1);
+  assert.equal(stats.rate, 0.5);
+});
+
+test("the day grows for someone who finishes plans and shrinks for someone who doesn't, once there's enough to go on", () => {
+  assert.equal(capFactorFor(null), 1);
+  assert.equal(capFactorFor({ total: MIN_BLOCKS_TO_LEARN - 1, rate: 1 }), 1, "too little history to adapt");
+  assert.equal(capFactorFor({ total: 20, rate: 0.9 }), 1.1);
+  assert.equal(capFactorFor({ total: 20, rate: 0.7 }), 1);
+  assert.equal(capFactorFor({ total: 20, rate: 0.5 }), 0.85);
+  assert.equal(capFactorFor({ total: 20, rate: 0.2 }), 0.7);
+  const items = [deep("A", 150), deep("B", 150), deep("C", 150)];
+  const normal = buildGamePlan({ ...base, items, capMinutes: 200 });
+  const lighter = buildGamePlan({ ...base, items, capMinutes: 200, capFactor: 0.7 });
+  assert.ok(lighter.plannedMinutes < normal.plannedMinutes, `${lighter.plannedMinutes} < ${normal.plannedMinutes}`);
+  assert.equal(INTENSITY.balanced, 1);
+  assert.ok(INTENSITY.light < 1 && INTENSITY.full > 1);
+});
+
+test("hours they follow through in get a small, bounded nudge", () => {
+  const byHour = new Map([[10, { done: 5, total: 5 }], [14, { done: 0, total: 5 }], [16, { done: 1, total: 2 }]]);
+  const bonus = hourBonusFor({ total: 12, rate: 0.5, byHour });
+  assert.ok(bonus(10) > 0 && bonus(10) <= 0.05);
+  assert.ok(bonus(14) < 0 && bonus(14) >= -0.05);
+  assert.equal(bonus(16), 0, "two blocks isn't enough to say");
+  assert.equal(bonus(3), 0);
+  assert.equal(hourBonusFor({ total: 3, rate: 1, byHour }), null);
+  // And it can move a block: two equal hours, one the person follows through in.
+  const flat = { state: "ready", points: pts(() => 0.6), peak: { start: 9, end: 11 }, dip: { start: 19, end: 21 } };
+  const nudged = buildGamePlan({ ...base, forecast: flat, items: [deep("Dev", 50)], hourBonus: (h) => (h >= 15 && h < 16 ? 0.05 : 0) });
+  assert.ok(hourOf(nudged.blocks[0].start) >= 14.5 && hourOf(nudged.blocks[0].start) <= 15.5, nudged.blocks[0].start);
+});
+
+test("the insight names a missed hour, or says why the day is bigger or smaller", () => {
+  const week = new Map([[14, { done: 0, total: 3 }], [10, { done: 3, total: 3 }]]);
+  assert.match(planInsight({ total: 20, rate: 0.5, weekByHour: week }), /missed the 2 PM block 3 times this week/);
+  assert.match(planInsight({ total: 20, rate: 0.9, weekByHour: new Map() }), /90%.*a little more/);
+  assert.match(planInsight({ total: 20, rate: 0.4, weekByHour: new Map() }), /40%.*lighter/);
+  assert.equal(planInsight({ total: 20, rate: 0.7, weekByHour: new Map() }), null);
+  assert.equal(planInsight({ total: 2, rate: 0, weekByHour: week }), null, "not enough history");
+});
+
+test("work split into parts says which part, in time order", () => {
+  const plan = buildGamePlan({ ...base, items: [deep("Dev work", 100)], blockMinutes: 50 });
+  const parts = plan.blocks.map((b) => b.reason);
+  assert.equal(plan.blocks.length, 2);
+  assert.match(parts[0], /part 1 of 2/);
+  assert.match(parts[1], /part 2 of 2/);
+});
+
+test("short sessions in history don't shrink the blocks", () => {
+  const plan = buildGamePlan({ ...base, items: [deep("Dev work", 75)], blockMinutes: 50 });
+  assert.ok(plan.blocks.every((b) => b.minutes >= 35), plan.blocks.map((b) => b.minutes).join());
+  assert.ok(plan.blocks.length <= 2);
+});
+
+test("block length comes from the all-day sweet spot, not 'right now' or tiny sessions", () => {
+  const long = (m) => ({ started_at: at(9).toISOString(), ended_at: at(9, m).toISOString() });
+  assert.equal(planBlockMinutes({ sweetSpot: { minutes: 45 }, lengthToday: { minutes: 25 }, sessions: [] }), 45, "the 25 for this hour is ignored");
+  assert.equal(planBlockMinutes({ sweetSpot: null, lengthToday: { minutes: 25 }, sessions: [] }), 25, "used only when there is no sweet spot");
+  const many = [...Array.from({ length: 30 }, () => long(5)), ...Array.from({ length: 6 }, () => long(60))];
+  assert.equal(planBlockMinutes({ sessions: many }), 60, "short stop-start sessions don't count");
+  assert.equal(planBlockMinutes({ sessions: [] }), 50);
+  assert.equal(planBlockMinutes({ sweetSpot: { minutes: 200 } }), 90, "clamped");
+  assert.equal(planBlockMinutes({ sweetSpot: { minutes: 5 } }), 25);
 });

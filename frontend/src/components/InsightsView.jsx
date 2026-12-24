@@ -143,7 +143,7 @@ export default function InsightsView({
         />
       </div>
 
-      <HourDial hourly={summary.hourly} bestHour={summary.bestHour} />
+      <HourDial hourly={summary.hourly} bestHour={summary.bestHour} history={history} tags={allTags} streakDays={summary.streakDays} userName={userName} />
       <CalendarHeatmap daily={summary.daily} streakDays={summary.streakDays} history={history} />
       <TagBreakdown byTag={summary.byTag} mostSustainedTag={summary.mostSustainedTag} />
 

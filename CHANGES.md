@@ -1,5 +1,37 @@
 # FocusDial upgrade: what changed
 
+## Game Plan round 2, week card, notification that clears itself (needs a new APK)
+
+- **Notification no longer outlives its session.** Native: while a session runs,
+  `SessionTimerService` now asks the server every 30 s (`GET /sessions/running`,
+  first check after 15 s) and, if that session is no longer running (ended on
+  another device, or a stop that never reached the phone), clears the
+  notification, the timer service and Do Not Disturb. Before, this only happened
+  when the app was next opened. Offline or signed out: it does nothing, since not
+  knowing is no reason to drop a timer. (`SessionApi.get`,
+  `SessionTimerService.verifyStillRunning`.)
+- **Game Plan sheet.** "Rebuild" gave the same plan every time (same inputs), so
+  it looked dead; the sheet now has "How full should today be?" (Lighter /
+  Balanced / Fuller) which rebuilds at once, and the buttons are one clear stack:
+  Lock and notify me, Save without notifications, Close. Blocks are sized from
+  the all-day sweet spot (`planBlockMinutes`), not "right now" (that gave three
+  25-minute "Dev work" blocks at 5 AM); split work says "part 1 of 2".
+- **Start from the plan.** The current (or next, within 45 min) block gets a
+  Start button that begins a session on its task/tag for its length.
+- **The plan learns.** `GET /api/plans?from=&to=` returns past plans;
+  `followThrough` measures how many locked blocks were really done. Under 8
+  blocks of history nothing changes; after that the day grows (x1.1 at 85%+) or
+  shrinks (x0.85 / x0.7 below 60% / 40%), hours the person follows through in get
+  a small bounded nudge, and one line says why ("You've missed the 2 PM block 3
+  times this week. Try an earlier slot." / "...today's plan is lighter."). A
+  finished day says "Day over: 3 of 4 blocks done".
+- **Share my week.** The existing "Your best hours" dial gets a button that draws
+  the last seven days (dial, peak hour, total, sessions, longest, top tag,
+  streak) as a 1080x1350 picture and opens the phone's share sheet, or shows it
+  to save. `src/weekCard.js`. (The dial itself already existed, so no second
+  dial was added.)
+
+
 ## Focus Forecast shows small differences too (web only)
 
 - A real but small gap between the best and worst window (2 to 6 points of

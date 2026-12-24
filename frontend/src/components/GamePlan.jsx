@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import Sheet from "./Sheet.jsx";
 import { useFocusForecast } from "./FocusForecast.jsx";
-import { getPlan, savePlan, deletePlan } from "../api.js";
+import { getPlan, savePlan, deletePlan, getPlans } from "../api.js";
+import { startSession } from "../offline.js";
+import { useDeviceName } from "../hooks/useDeviceName.js";
 import { getPushStatus, enablePush } from "../push.js";
 import { classifyTagType, estimateHintMinutes } from "../priorityEngine.js";
 import { computeAvgDailyFocusSeconds } from "../analytics.js";
-import { buildGamePlan, collectPlanItems, planSummary, isoDay, DEFAULT_CAP_MINUTES } from "../gamePlan.js";
+import { buildGamePlan, collectPlanItems, planSummary, isoDay, followThrough, capFactorFor, hourBonusFor, planInsight, planBlockMinutes, INTENSITY, DEFAULT_CAP_MINUTES } from "../gamePlan.js";
 
 // Game Plan: today's focus blocks. gamePlan.js decides what goes where; the
 // server (routes/plans.js) stores a locked plan and notifies at each block
@@ -41,39 +43,69 @@ export function useGamePlan(dayKey) {
   return { plan, save, clear };
 }
 
+// The last four weeks of plans, read once a day: how much of them the person
+// really did shapes today's plan (gamePlan.js followThrough).
+function usePlanHistory(dayKey) {
+  const [past, setPast] = useState([]);
+  useEffect(() => {
+    let alive = true;
+    const day = new Date();
+    const from = new Date(day.getFullYear(), day.getMonth(), day.getDate() - 28);
+    const to = new Date(day.getFullYear(), day.getMonth(), day.getDate() - 1);
+    getPlans(isoDay(from), isoDay(to))
+      .then((r) => alive && setPast(r.plans || []))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [dayKey]);
+  return past;
+}
+
 // Everything the planner needs, gathered from what Today already has.
-function usePlanBuilder({ model, history, todaySessions, budgetsProgress, deadlinesProgress, busyBlocks, priorityRanking, dailyGoalSeconds, todaySeconds, activeStart, activeEnd }) {
+function usePlanBuilder({ model, history, todaySessions, budgetsProgress, deadlinesProgress, busyBlocks, priorityRanking, dailyGoalSeconds, todaySeconds, activeStart, activeEnd, lengthToday, sweetSpot, pastPlans }) {
   const forecast = useFocusForecast({ model, history, sessions: todaySessions, startH: activeStart, endH: Math.max(activeEnd, activeStart + 6) });
-  return useCallback(() => {
-    const now = new Date();
-    const typical = forecast.today.typical.minutes;
-    const blockMinutes = Math.min(90, Math.max(25, typical || 45));
-    const tagTypical = priorityRanking?.tagTypicalSeconds || new Map();
-    const tagMinutes = new Map([...tagTypical].map(([id, v]) => [id, Math.round((v.medianSeconds || 0) / 60)]));
-    const avgDaily = computeAvgDailyFocusSeconds([...history, ...todaySessions.filter((s) => s.ended_at)], now);
-    const capMinutes = dailyGoalSeconds > 0 ? dailyGoalSeconds / 60 : avgDaily > 0 ? (avgDaily / 60) * 1.15 : DEFAULT_CAP_MINUTES;
-    const items = collectPlanItems({
-      ranked: priorityRanking?.ranked || [],
-      budgetsProgress,
-      deadlinesProgress,
-      estimateHint: (tagId, minutes) => (priorityRanking?.tagEstimateStats ? estimateHintMinutes(tagId, minutes, priorityRanking.tagEstimateStats) : null),
-      tagMinutes,
-      isDeepTag: (tagId) => classifyTagType(tagId, tagTypical) === "deep-work",
-      now,
-      blockMinutes,
-    });
-    return buildGamePlan({
-      now,
-      items,
-      forecast: forecast.today,
-      busyBlocks,
-      activeStart,
-      activeEnd,
-      doneTodayMinutes: (todaySeconds || 0) / 60,
-      capMinutes: Math.max(90, capMinutes),
-      blockMinutes,
-    });
-  }, [forecast.today, history, todaySessions, budgetsProgress, deadlinesProgress, busyBlocks, priorityRanking, dailyGoalSeconds, todaySeconds, activeStart, activeEnd]);
+  const allSessions = useMemo(() => [...history, ...todaySessions.filter((s) => s.ended_at)], [history, todaySessions]);
+  const stats = useMemo(() => followThrough(pastPlans, allSessions, new Date()), [pastPlans, allSessions]);
+  const build = useCallback(
+    (intensity = "balanced") => {
+      const now = new Date();
+      const blockMinutes = planBlockMinutes({ sweetSpot, lengthToday, sessions: allSessions });
+      const tagTypical = priorityRanking?.tagTypicalSeconds || new Map();
+      const tagMinutes = new Map([...tagTypical].map(([id, v]) => [id, Math.round((v.medianSeconds || 0) / 60)]));
+      const avgDaily = computeAvgDailyFocusSeconds(allSessions, now);
+      const capMinutes = dailyGoalSeconds > 0 ? dailyGoalSeconds / 60 : avgDaily > 0 ? (avgDaily / 60) * 1.15 : DEFAULT_CAP_MINUTES;
+      const items = collectPlanItems({
+        ranked: priorityRanking?.ranked || [],
+        budgetsProgress,
+        deadlinesProgress,
+        estimateHint: (tagId, minutes) => (priorityRanking?.tagEstimateStats ? estimateHintMinutes(tagId, minutes, priorityRanking.tagEstimateStats) : null),
+        tagMinutes,
+        isDeepTag: (tagId) => classifyTagType(tagId, tagTypical) === "deep-work",
+        now,
+        blockMinutes,
+      });
+      return {
+        ...buildGamePlan({
+          now,
+          items,
+          forecast: forecast.today,
+          busyBlocks,
+          activeStart,
+          activeEnd,
+          doneTodayMinutes: (todaySeconds || 0) / 60,
+          capMinutes: Math.max(90, capMinutes),
+          capFactor: capFactorFor(stats) * (INTENSITY[intensity] ?? 1),
+          hourBonus: hourBonusFor(stats),
+          blockMinutes,
+        }),
+        intensity,
+        builtAt: now.getTime(),
+      };
+    },
+    [forecast.today, allSessions, budgetsProgress, deadlinesProgress, busyBlocks, priorityRanking, dailyGoalSeconds, todaySeconds, activeStart, activeEnd, lengthToday, sweetSpot, stats]
+  );
+  return { build, stats };
 }
 
 const EMPTY_TEXT = {
@@ -88,17 +120,38 @@ function statusLabel(s) {
 
 // ---- the card ---------------------------------------------------------
 
-export function GamePlanCard({ gamePlan, builderProps, todaySessions, startOpen = false, onStartOpenHandled }) {
+export function GamePlanCard({ gamePlan, builderProps, todaySessions, hasRunningSession = false, onSessionStarted, startOpen = false, onStartOpenHandled }) {
   const { plan, save, clear } = gamePlan;
-  const build = usePlanBuilder(builderProps);
+  const pastPlans = usePlanHistory(isoDay(new Date()));
+  const { build, stats } = usePlanBuilder({ ...builderProps, pastPlans });
+  const insight = planInsight(stats);
+  const [deviceName] = useDeviceName();
   const [draft, setDraft] = useState(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
 
-  const openBuilder = useCallback(() => {
+  const openBuilder = useCallback(
+    (intensity = "balanced") => {
+      setNotice("");
+      setDraft(build(intensity));
+    },
+    [build]
+  );
+
+  // Start the session for a planned block, for the length it was planned.
+  async function startBlock(b) {
+    setBusy(true);
     setNotice("");
-    setDraft(build());
-  }, [build]);
+    try {
+      await startSession(b.tag_id || null, null, b.task_id || null, deviceName, b.minutes);
+      window.dispatchEvent(new Event("fd-session-started-elsewhere"));
+      onSessionStarted?.();
+    } catch (err) {
+      setNotice(err?.message || "Couldn't start the session.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   // A notification tap (?plan=1) opens the plan.
   useEffect(() => {
@@ -168,7 +221,8 @@ export function GamePlanCard({ gamePlan, builderProps, todaySessions, startOpen 
           <p className="fd-gp__body">
             Fit today's work into your best hours, around your calendar, and get a notification when each block starts, even with the app closed.
           </p>
-          <button type="button" className="fd-btn fd-btn--start fd-gp__cta" onClick={openBuilder}>
+          {insight && <p className="fd-gp__insight">{insight}</p>}
+          <button type="button" className="fd-btn fd-btn--start fd-gp__cta" onClick={() => openBuilder()}>
             Build my plan
           </button>
         </>
@@ -190,10 +244,22 @@ export function GamePlanCard({ gamePlan, builderProps, todaySessions, startOpen 
                     {b.reason ? ` · ${b.reason}` : ""}
                   </small>
                 </span>
-                <span className="fd-gp__status">{statusLabel(summary.statuses[i])}</span>
+                {(summary.statuses[i] === "now" || i === summary.statuses.indexOf("next")) && !hasRunningSession && new Date(b.start) - now < 45 * 60000 ? (
+                  <button type="button" className="fd-btn fd-gp__start" disabled={busy} onClick={() => startBlock(b)}>
+                    Start
+                  </button>
+                ) : (
+                  <span className="fd-gp__status">{statusLabel(summary.statuses[i])}</span>
+                )}
               </li>
             ))}
           </ul>
+          {summary.total > 0 && summary.statuses.every((st) => st === "done" || st === "missed") && (
+            <p className="fd-gp__fine">
+              Day over: {summary.done} of {summary.total} blocks done{summary.missed ? `, ${summary.missed} missed` : ""}.
+            </p>
+          )}
+          {insight && <p className="fd-gp__insight">{insight}</p>}
           <p className="fd-gp__fine">
             {plan.locked_at
               ? "Locked: you'll get a heads-up 10 minutes before each block and a notification when it starts."
@@ -205,7 +271,7 @@ export function GamePlanCard({ gamePlan, builderProps, todaySessions, startOpen 
                 Lock and notify me
               </button>
             )}
-            <button type="button" className="fd-link-btn" onClick={openBuilder}>
+            <button type="button" className="fd-link-btn" onClick={() => openBuilder()}>
               Rebuild
             </button>
             <button type="button" className="fd-link-btn" disabled={busy} onClick={() => clear().catch(() => setNotice("Couldn't clear the plan."))}>
@@ -221,7 +287,7 @@ export function GamePlanCard({ gamePlan, builderProps, todaySessions, startOpen 
       )}
 
       <AnimatePresence>
-        {draft && <GamePlanSheet draft={draft} setDraft={setDraft} busy={busy} onClose={() => setDraft(null)} onLock={lock} onSave={saveOnly} onRebuild={openBuilder} />}
+        {draft && <GamePlanSheet draft={draft} setDraft={setDraft} busy={busy} insight={insight} onClose={() => setDraft(null)} onLock={lock} onSave={saveOnly} onRebuild={openBuilder} />}
       </AnimatePresence>
     </section>
   );
@@ -229,11 +295,29 @@ export function GamePlanCard({ gamePlan, builderProps, todaySessions, startOpen 
 
 // ---- the sheet where a plan is reviewed and locked ---------------------
 
-function GamePlanSheet({ draft, setDraft, busy, onClose, onLock, onSave, onRebuild }) {
+const LEVELS = [
+  ["light", "Lighter"],
+  ["balanced", "Balanced"],
+  ["full", "Fuller"],
+];
+
+function GamePlanSheet({ draft, setDraft, busy, insight, onClose, onLock, onSave, onRebuild }) {
   const blocks = draft.blocks;
   return (
     <Sheet onClose={onClose} className="fd-gp-sheet" labelledBy="fd-gp-title">
       <h2 id="fd-gp-title" className="fd-welcome__title">Your Game Plan</h2>
+
+      <div className="fd-gp__level" role="group" aria-label="How full should today be?">
+        <span className="fd-gp__level-label">How full should today be?</span>
+        <div className="fd-gp__level-row">
+          {LEVELS.map(([key, label]) => (
+            <button key={key} type="button" className={`fd-gp__level-btn ${draft.intensity === key ? "is-on" : ""}`} aria-pressed={draft.intensity === key} onClick={() => onRebuild(key)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {blocks.length === 0 ? (
         <p className="fd-welcome__body">{EMPTY_TEXT[draft.reason] || EMPTY_TEXT["no-time"]}</p>
       ) : (
@@ -241,6 +325,7 @@ function GamePlanSheet({ draft, setDraft, busy, onClose, onLock, onSave, onRebui
           <p className="fd-welcome__body">
             Hard work goes in your best hours, light work where your focus dips, and nothing overlaps your calendar. {draft.plannedMinutes} minutes planned.
           </p>
+          {insight && <p className="fd-gp__insight">{insight}</p>}
           <ul className="fd-gp__list">
             {blocks.map((b) => (
               <li key={b.id} className="fd-gp__row">
@@ -269,24 +354,22 @@ function GamePlanSheet({ draft, setDraft, busy, onClose, onLock, onSave, onRebui
           {draft.unplaced.length > 0 && (
             <p className="fd-gp__fine">Didn't fit today: {draft.unplaced.map((u) => `${u.title} (${u.minutes} min)`).join(", ")}.</p>
           )}
-          <div className="fd-welcome__actions">
+        </>
+      )}
+
+      <div className="fd-gp__actions-stack">
+        {blocks.length > 0 && (
+          <>
             <button type="button" className="fd-btn fd-btn--start" disabled={busy} onClick={() => onLock(blocks)}>
               {busy ? "Saving..." : "Lock and notify me"}
             </button>
-          </div>
-          <p className="fd-gp__fine">Locking sets a notification 10 minutes before each block and when it starts, with the app closed.</p>
-        </>
-      )}
-      <div className="fd-gp__sheetlinks">
-        <button type="button" className="fd-link-btn" onClick={onRebuild}>
-          Rebuild
-        </button>
-        {blocks.length > 0 && (
-          <button type="button" className="fd-link-btn" disabled={busy} onClick={() => onSave(blocks)}>
-            Save without notifications
-          </button>
+            <p className="fd-gp__fine">Locking sets a notification 10 minutes before each block and when it starts, with the app closed.</p>
+            <button type="button" className="fd-btn fd-gp__secondary" disabled={busy} onClick={() => onSave(blocks)}>
+              Save without notifications
+            </button>
+          </>
         )}
-        <button type="button" className="fd-link-btn" onClick={onClose}>
+        <button type="button" className="fd-link-btn fd-gp__close" onClick={onClose}>
           Close
         </button>
       </div>

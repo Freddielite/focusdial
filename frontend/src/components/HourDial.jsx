@@ -1,4 +1,8 @@
+import { useEffect, useMemo, useState } from "react";
+import { AnimatePresence } from "framer-motion";
 import { formatDuration, formatHour } from "../format.js";
+import Sheet from "./Sheet.jsx";
+import { weekStats, shareWeekCard } from "../weekCard.js";
 
 // "Your best hours": a 24-hour clock face (midnight at the top, hours
 // running clockwise) with one spoke per hour whose length is how much
@@ -14,9 +18,30 @@ function angleFor(hour) {
   return ((hour / 24) * 360 - 90) * (Math.PI / 180);
 }
 
-export default function HourDial({ hourly, bestHour }) {
+export default function HourDial({ hourly, bestHour, history = [], tags = [], streakDays = 0, userName = "" }) {
   const maxSeconds = Math.max(...hourly.map((h) => h.seconds), 1);
   const hasData = bestHour.seconds > 0;
+  const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState(null); // object URL of the card, when the phone can't share it directly
+  const [note, setNote] = useState("");
+  const week = useMemo(() => weekStats(history, { now: new Date(), tags, streakDays }), [history, tags, streakDays]);
+
+  useEffect(() => () => preview && URL.revokeObjectURL(preview), [preview]);
+
+  // "Share my week": the last seven days as a picture, through the phone's
+  // share sheet where possible, else shown here to save.
+  async function share() {
+    setBusy(true);
+    setNote("");
+    try {
+      const result = await shareWeekCard(week, { name: userName });
+      if (!result.shared && !result.cancelled) setPreview(URL.createObjectURL(result.blob));
+    } catch {
+      setNote("Couldn't make the picture. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <section className="fd-dark-card fd-dial-panel">
@@ -92,6 +117,31 @@ export default function HourDial({ hourly, bestHour }) {
             : `You've focused most in the ${formatHour(bestHour.hour)} hour, ${formatDuration(bestHour.seconds)} in total. Protect that hour.`
           : "Log a few sessions to see when you focus best."}
       </p>
+      {week.sessionCount > 0 && (
+        <div className="fd-dial-share">
+          <button type="button" className="fd-btn fd-btn--start" disabled={busy} onClick={share}>
+            {busy ? "Making it..." : "Share my week"}
+          </button>
+          {note && <p className="fd-dark-card__caption">{note}</p>}
+        </div>
+      )}
+      <AnimatePresence>
+        {preview && (
+          <Sheet onClose={() => setPreview(null)} className="fd-dial-preview" labelledBy="fd-dial-preview-title">
+            <h2 id="fd-dial-preview-title" className="fd-welcome__title">My focus week</h2>
+            <img src={preview} alt="Your focus week: a dial of your best hours with your totals" className="fd-dial-preview__img" />
+            <p className="fd-welcome__body">Press and hold the picture to save or share it, or take a screenshot.</p>
+            <div className="fd-welcome__actions">
+              <a className="fd-btn fd-btn--start" href={preview} download="focusdial-week.png">
+                Download
+              </a>
+              <button type="button" className="fd-link-btn" onClick={() => setPreview(null)}>
+                Close
+              </button>
+            </div>
+          </Sheet>
+        )}
+      </AnimatePresence>
     </section>
   );
 }

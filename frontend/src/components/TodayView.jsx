@@ -155,6 +155,8 @@ export default function TodayView({
       <GamePlanCard
         gamePlan={gamePlan}
         todaySessions={todaySessions}
+        hasRunningSession={hasRunningSession}
+        onSessionStarted={onSessionStarted}
         startOpen={planFromLink}
         onStartOpenHandled={() => setPlanFromLink(false)}
         builderProps={{
@@ -169,6 +171,8 @@ export default function TodayView({
           todaySeconds,
           activeStart: activeHoursStart,
           activeEnd: activeHoursEnd,
+          lengthToday: learned?.lengthToday || null,
+          sweetSpot: learned ? learned.sweetSpot : profile?.sweetSpot || null,
         }}
       />
 
