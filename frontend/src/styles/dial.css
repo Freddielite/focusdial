@@ -1725,3 +1725,92 @@
   font-size: 13px;
   color: var(--parchment-dim);
 }
+
+/* The brain's week: seven days, done against planned. */
+.fd-brain__week p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--parchment-dim);
+}
+
+.fd-brain__week strong {
+  color: var(--parchment);
+}
+
+.fd-brain__days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 8px;
+  max-width: 420px;
+  margin-top: 12px;
+  font-size: 12px;
+  text-align: center;
+  color: var(--parchment-dim);
+}
+
+.fd-brain__days .is-today {
+  font-weight: 700;
+  color: var(--parchment);
+}
+
+.fd-brain__col {
+  position: relative;
+  display: block;
+  height: 44px;
+  margin-bottom: 6px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--parchment) 7%, transparent);
+}
+
+.fd-brain__col i {
+  position: absolute;
+  inset: auto 0 0;
+  border-radius: 6px;
+  background: var(--orange);
+}
+
+.fd-brain__col i.is-share {
+  opacity: 0.32;
+}
+
+.fd-brain-log__sub {
+  margin: 14px 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--parchment-dim);
+}
+
+.fd-brain-log__lines {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--parchment);
+}
+
+.fd-room__next {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+}
+
+.fd-room__next p {
+  margin: 0;
+  text-align: center;
+  font-size: 15px;
+  color: var(--on-ink-dim);
+}
+
+.fd-room__next button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fd-room__next .fd-room__pair button {
+  min-width: 0;
+  overflow: hidden;
+}

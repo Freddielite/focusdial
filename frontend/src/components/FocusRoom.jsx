@@ -119,6 +119,29 @@ const QUALITY_OPTIONS = [
   { value: "distracted", label: "Distracted" },
 ];
 
+function NextMove({ move, breakMinutes, busy, onMove }) {
+  const { next, pick, why } = move;
+  const long = { go: next && `Save & start ${next.title}, ${next.minutes}m`, break: `Save & take a ${breakMinutes}-min break`, stop: "Save & stop here" };
+  const short = { go: next && `Start ${next.title}, ${next.minutes}m`, break: `${breakMinutes}-min break`, stop: "Stop here" };
+  return (
+    <div className="fd-room__next" role="group" aria-label="What next?">
+      <p>{why}</p>
+      <button type="button" className="fd-room__primary" onClick={() => onMove(pick)} disabled={busy}>
+        <span>{busy ? "Saving…" : long[pick]}</span>
+      </button>
+      <div className="fd-room__pair">
+        {["go", "break", "stop"]
+          .filter((m) => m !== pick && short[m])
+          .map((m) => (
+            <button key={m} type="button" onClick={() => onMove(m)} disabled={busy}>
+              <span>{short[m]}</span>
+            </button>
+          ))}
+      </div>
+    </div>
+  );
+}
+
 export default function FocusRoom({
   open,
   title,
@@ -133,6 +156,9 @@ export default function FocusRoom({
   onCycleSound,
   breakMinutes = 5,
   onDoneWithBreak,
+  // The brain's "What next?" (nextMove.js): its pick is the big button.
+  nextMove = null,
+  onMove,
   startedAt,
   elapsed,
   beforeThisSeconds,
@@ -535,6 +561,10 @@ export default function FocusRoom({
 
                 <div className="fd-room__spacer" />
                 {error && <div className="fd-room__error">{error}</div>}
+                {nextMove ? (
+                  <NextMove move={nextMove} breakMinutes={breakMinutes} busy={busy} onMove={onMove} />
+                ) : (
+                  <>
                 {onDoneWithBreak && (
                   <button
                     type="button"
@@ -553,6 +583,8 @@ export default function FocusRoom({
                 >
                   {busy && !onDoneWithBreak ? "Saving…" : onDoneWithBreak ? "Save, no break" : "Done"}
                 </button>
+                  </>
+                )}
                 <button type="button" className="fd-room__back" onClick={onBackToTimer} disabled={busy}>
                   Back to the timer
                 </button>

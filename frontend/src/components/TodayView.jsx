@@ -13,7 +13,8 @@ import BrainCard from "./BrainCard.jsx";
 import TodayOdds from "./TodayOdds.jsx";
 import ComebackCard, { quietDaysNow } from "./ComebackCard.jsx";
 import { startSession } from "../offline.js";
-import { postLearningEvent } from "../api.js";
+import { nextMove } from "../nextMove.js";
+import { postLearningEvent, postNextMove } from "../api.js";
 import { useDeviceName } from "../hooks/useDeviceName.js";
 import { useToast } from "./Toast.jsx";
 import { haptic } from "../motion.js";
@@ -134,6 +135,26 @@ export default function TodayView({
         ? { title: null, tagId: suggestion.tagId, minutes: null }
         : null;
 
+  // "What next?" on the wrap-up screen, only while the brain runs the day.
+  // taskStays: the session's task isn't finished, so one more goes on with it.
+  const brainRuns = brainInCharge && brain?.today && !brain.today.paused;
+  const getNextMove = ({ session, elapsed, dip, taskStays }) => {
+    if (!brainRuns) return null;
+    const block = plan.blocks.find((b) => b.taskId && b.taskId !== session.task_id) || null;
+    const size = Math.round((plan.blocks[0]?.minutes || session.planned_minutes || 45) / 5) * 5;
+    const tag = allTags.find((t) => t.id === session.tag_id);
+    const stays = taskStays ? tasks.find((t) => t.id === session.task_id) : null;
+    const goal = Math.min(brain.today.target * 60, dailyGoalSeconds || Infinity);
+    const reached = Boolean(brain.today.reached) || summary.todaySeconds >= goal * 0.95;
+    const next = stays
+      ? { title: stays.title, tagId: session.tag_id, taskId: stays.id, minutes: size }
+      : block
+        ? { title: block.title, tagId: block.tagId, taskId: block.taskId, minutes: block.minutes }
+        : { title: tag?.name || "Focus", tagId: session.tag_id || null, taskId: null, minutes: size };
+    return { ...nextMove({ taps: brain.taps || [], reached, dip, elapsedSeconds: elapsed, next }), reached };
+  };
+  const onNextMove = (session, move, choice) => postNextMove({ session_id: String(session.id), choice, offered: move.pick, reached: move.reached }).catch(() => {});
+
   // Everything drawn on the dial: today's sessions plus the part of a late
   // one that ran past midnight.
   const segments = useMemo(() => {
@@ -241,6 +262,8 @@ export default function TodayView({
             next={next}
             getSessionImpact={getSessionImpact}
             getStopNote={getStopNote}
+            getNextMove={getNextMove}
+            onNextMove={onNextMove}
             distractions={learned?.distractions || null}
             paused={paused}
             slot={sessionSlot}

@@ -98,6 +98,9 @@ export default function TimerPanel({
   distractions = null,
   // The last session, if it was ended by Pause and can be picked up again.
   paused = null,
+  // The brain's "What next?" (TodayView.jsx), or nothing while it's off.
+  getNextMove = null,
+  onNextMove,
   // Where the running session is drawn: a place in the day card (DayDial.jsx).
   slot = null,
   onSessionUpdated,
@@ -798,21 +801,48 @@ export default function TimerPanel({
     setEditing(false);
     setRoomOpen(true);
     const stopAtMs = Date.now();
-    setWrap({ stopAtMs, elapsed, todayAfter: todaySeconds, impact: getSessionImpact?.(running, stopAtMs) || [], stopNote: getStopNote?.(running, stopAtMs) || null });
+    const stopNote = getStopNote?.(running, stopAtMs) || null;
+    // Worked out once, so the offer doesn't change under someone's finger.
+    const move = (taskStays) => getNextMove?.({ session: running, elapsed, dip: !!stopNote, taskStays }) || null;
+    setWrap({ stopAtMs, elapsed, todayAfter: todaySeconds, impact: getSessionImpact?.(running, stopAtMs) || [], stopNote, move: move(false), moveOn: move(true) });
   }
 
-  async function commitWrap(withBreakMinutes = null) {
+  // choice: "go", "break" or "stop", when it was picked at "What next?".
+  async function commitWrap(withBreakMinutes = null, choice = null) {
     if (!wrap || committingRef.current) return;
     committingRef.current = true;
     const tagForNext = running?.tag_id || null;
+    const session = running;
+    const move = wrapMove;
     const ok = await handleStop(wrap.stopAtMs);
     committingRef.current = false;
     if (ok) {
+      if (choice && move) onNextMove?.(session, move, choice);
       setWrap(null);
       setRoomOpen(false);
       if (withBreakMinutes) beginBreak(withBreakMinutes, tagForNext);
+      if (choice === "go" && move?.next) await startNext(move.next);
     }
   }
+
+  // Straight into the next one.
+  const startNext = (next) =>
+    adjust(async () => {
+      primeAudio();
+      const tagRow = (tags || []).find((t) => t.id === next.tagId) || null;
+      const s = await startSession(next.tagId || null, null, next.taskId || null, deviceName, next.minutes, {
+        tag_name: tagRow?.name || null,
+        tag_color: tagRow?.color || null,
+        task_title: next.taskId ? next.title : null,
+      });
+      minimizedSessionId = null;
+      setSelectedTag(s.tag_id || "");
+      setSelectedTask(s.task_id || "");
+      if (prefs.sound !== "off") startSoundscape(prefs.sound);
+      reportRunning(s);
+      showRunningSessionNotification(s);
+      setRoomOpen(true);
+    }, "Couldn't start the next one.");
 
   // ---- Breaks ----
   function beginBreak(minutes, tagId) {
@@ -939,6 +969,7 @@ export default function TimerPanel({
     const s2 = Math.max(0, Math.ceil(breakLeftMs / 1000));
     return `${Math.floor(s2 / 60)}:${String(s2 % 60).padStart(2, "0")}`;
   })();
+  const wrapMove = wrap ? (linkedTask && !markTaskDone ? wrap.moveOn : wrap.move) : null;
   const roomTitle =
     linkedTask?.title || (running?.note || note || "").trim() || runningTag?.name || "Deep work";
   // The tag only when the title isn't the tag already.
@@ -1257,6 +1288,8 @@ export default function TimerPanel({
         onExtend={canAdjust ? handleExtend : null}
         onPause={canAdjust ? handlePause : null}
         onDone={() => commitWrap()}
+        nextMove={wrapMove}
+        onMove={(choice) => commitWrap(choice === "break" ? suggestedBreakMinutes(wrap ? wrap.elapsed : elapsed, prefs) : null, choice)}
         onBackToTimer={() => setWrap(null)}
       />
     </>

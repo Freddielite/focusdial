@@ -51,7 +51,7 @@ export function startOfLocalDay(date) {
 // heatmap, "today"/"this week" totals, best-day, weekly/monthly trend
 // charts, budget progress) walks these segments rather than assuming a
 // session belongs entirely to the day it started.
-function splitSessionByLocalDay(session) {
+export function splitSessionByLocalDay(session) {
   const end = new Date(session.ended_at);
   let cursor = new Date(session.started_at);
   const segments = [];

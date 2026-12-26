@@ -4789,6 +4789,29 @@ The owner asked why this should wait 3 to 4 weeks, so it was built at once.
 - **Check around late January 2027:** `learned.blocks.check` (learned against
   simple), and reminders sent against held. Take out what doesn't help.
 
+## The brain plans the week (Dec 26, 2026, tenth round)
+
+- **`frontend/src/brainWeek.js`** (pure, copied to the server): `planWeek`, `weekSlips`,
+  `reviewWeek`. It never changes a budget. `planWeek` runs in `think()`; `chooseAim`
+  takes `week` (raises the aim to today's share, at most to `todayOdds().high`) and
+  `light` (rest day).
+- **Shared evenly, not by weekday.** Tested on the owner's data: guessing a day from its
+  weekday missed by 107 minutes, from recent days alone by 94, and every mix of the two
+  was in between. Don't bring weekdays back without testing it again.
+- **Slipping** (`weekSlips`): Wednesday to Friday, chance under 30%, once a week, not
+  just after a break. Replayed on his data it speaks in 6 weeks, and all of them fell
+  short of 15h (the last one wasn't over yet). `lost`: chance under 5% or over 6h a day;
+  then no pushing.
+- **Rest day:** `awake` in `step()`; the plan has `light: true`, which silences every
+  message. He worked on 12 of 14 Saturdays with Saturday as his rest day; the review
+  mentions it after 3 of 4.
+- **"What next?"** (`frontend/src/nextMove.js`, `POST /brain/next`): a rule worth 4 taps,
+  then his taps. His past sessions are not used: guessing the next move from them was
+  right 126 of 187 times, the same as always saying "nothing".
+- **Review** (`review()` in `lib/brain.js`): Sunday once the day is closed, else Monday or
+  Tuesday. Needs 3 closed days. Stored as told in `brain_log.data`; a unique index
+  allows one a week. The weekly digest stays quiet while the brain runs.
+
 ## The running session lives in the day card (Dec 26, 2026)
 
 `TimerPanel` still owns it, but draws it through a portal into `.fd-dd__session` in
@@ -4836,4 +4859,4 @@ Suggested order; none of it has a running cost:
    fallback. Speed in the Android WebView is unknown; try that before the rest.
 
 **Rules for all of it:** every finding on You stays correctable, nothing is
-claimed below its minimum data, and new tables start at migration 027.
+claimed below its minimum data, and new tables start at migration 028.

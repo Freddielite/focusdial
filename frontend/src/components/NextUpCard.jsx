@@ -111,6 +111,8 @@ export default function NextUpCard({
   const up = rises.current;
 
   if (!current && !planLead && !suggestion && !insight) return null;
+  // Mid-session with nothing after it: no card just to hold a tip.
+  if (hasRunningSession && !current && !planLead && then.length === 0) return null;
 
   // Reactions teach the ranking what this person actually goes for
   // (backend lib/nextupLearning.js). Fire-and-forget: a failed report

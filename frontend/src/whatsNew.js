@@ -2,7 +2,7 @@
 // announcing (the date works); keep it to a few short, plain lines - the
 // full history lives in CHANGES.md.
 export const WHATS_NEW = {
-  id: "2026-12-26-g",
+  id: "2026-12-26-h",
   title: "What's new",
   items: [
     {
@@ -10,8 +10,8 @@ export const WHATS_NEW = {
       body: "It sets an aim, plans your blocks, changes the plan as your day changes, and closes the evening. Turn it on from Today.",
     },
     {
-      title: "Everything it does is on record",
-      body: "Tap the brain card to see what it did and why. Undo a moved task, or take over for the day.",
+      title: "It plans the week too",
+      body: "Your weekly budget is shared over the days left, and you hear early if it's slipping. On Sunday it reviews the week, its own mistakes included.",
     },
     {
       title: "It learns by trial and error",

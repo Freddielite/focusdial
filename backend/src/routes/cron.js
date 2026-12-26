@@ -653,6 +653,11 @@ async function checkWeeklyDigest(userId, tz, settings) {
   const nowLocal = shiftToLocal(new Date(), tz);
   if (nowLocal.getUTCDay() !== settings.weekly_digest_day_of_week) return false;
   if (localHour(nowLocal) < settings.weekly_digest_hour) return false;
+  // The brain's own review of the week comes instead (lib/brain.js review).
+  if (settings.brain_enabled) {
+    const { rows } = await pool.query(`SELECT count(*)::int AS n FROM day_plans WHERE user_id = $1 AND brain ? 'closed' AND day > now() - interval '8 days'`, [userId]);
+    if (rows[0].n >= 3) return false;
+  }
 
   const weekKey = localMondayKey(nowLocal);
   if (settings.last_weekly_digest_week === weekKey) return false; // already sent this week

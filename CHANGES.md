@@ -1,5 +1,19 @@
 # FocusDial upgrade: what changed
 
+## Round 17: the brain plans the week (push only)
+
+- **The week is planned.** What's left of your weekly budgets is shared over the days
+  left, every day again. A bigger share raises the day's aim, up to a good day's worth.
+  Seven bars on the brain card show it. From Wednesday it says, once, when the week is
+  slipping; when it's out of reach it says that and stops pushing.
+- **Rest days wake up.** Nothing happens until you've done a session of 10 minutes or
+  more. Then you get a small plan in the app, and no reminders.
+- **"What next?"** on the wrap-up screen: one more (tag and length filled in), a break,
+  or stop. It starts from a simple rule and moves to what you tap.
+- **Sunday review:** the week against the plan, what the brain got wrong, and what
+  changes next week. One message, instead of the day-closed one and the weekly digest.
+- Migration 027 (`brain_log.data`, `brain_events` kind `next`) runs by itself.
+
 ## Round 16: one card for the day (push only)
 
 - **The running session is in the day card**, under the dial, instead of a card of its

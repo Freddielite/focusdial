@@ -2,6 +2,7 @@ import { asyncRouter } from "../lib/asyncRouter.js";
 import { pool } from "../db.js";
 import { answer, brainState, step, undo } from "../lib/brain.js";
 import { log } from "../lib/log.js";
+import { localDateISO, shiftToLocal } from "../lib/time.js";
 import { scheduleRetrain } from "../lib/modelTraining.js";
 
 // The brain that runs the day (lib/brain.js):
@@ -9,6 +10,7 @@ import { scheduleRetrain } from "../lib/modelTraining.js";
 //   GET  /brain            look at the day now, act if needed, and say how it stands
 //   PUT  /brain/today      { paused } step back for today, or take over again
 //   POST /brain/answer     { start, yes } "did you do it without the timer?"
+//   POST /brain/next       { session_id, choice, offered, reached } tapped at "What next?"
 //   POST /brain/undo/:id   put one of its changes back
 export const brainRouter = asyncRouter();
 
@@ -53,6 +55,20 @@ brainRouter.post("/brain/answer", async (req, res) => {
   if (!(await answer(req.userId, await settingsOf(req.userId), start, yes))) return res.status(409).json({ error: "that time is already logged" });
   if (yes) scheduleRetrain(req.userId);
   res.json(await current(req.userId));
+});
+
+const MOVES = ["go", "break", "stop"];
+brainRouter.post("/brain/next", async (req, res) => {
+  const { session_id: id, choice, offered, reached } = req.body || {};
+  if (typeof id !== "string" || !id || id.length > 80 || !MOVES.includes(choice) || !MOVES.includes(offered) || typeof reached !== "boolean")
+    return res.status(400).json({ error: "session_id, choice, offered and reached are required" });
+  const { timezone, timezone_offset_minutes: offsetMinutes } = await settingsOf(req.userId);
+  await pool.query(
+    `INSERT INTO brain_events (user_id, day, kind, key, data) VALUES ($1, $2, 'next', $3, $4)
+     ON CONFLICT (user_id, kind, key) DO UPDATE SET data = EXCLUDED.data, at = now()`,
+    [req.userId, localDateISO(shiftToLocal(new Date(), { timezone, offsetMinutes })), id, JSON.stringify({ choice, offered, reached })]
+  );
+  res.status(204).end();
 });
 
 brainRouter.post("/brain/undo/:id", async (req, res) => {

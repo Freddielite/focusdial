@@ -27,6 +27,76 @@ function dayName(key, today) {
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
 }
 
+// The week's budgets: what each day held, and what's left for the days to come.
+function Week({ week }) {
+  if (!week) return null;
+  const today = (new Date().getDay() + 6) % 7;
+  const top = Math.max(60, ...week.days.map((d) => Math.max(d.done, d.share)));
+  const names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const text =
+    week.need <= 0
+      ? "Done for this week."
+      : week.lost
+        ? "Out of reach this week, so I'm planning normal days."
+      : week.daysLeft === 0
+        ? `${formatDuration(week.need * 60)} short this week.`
+        : week.days[today].rest || week.days[today].done >= week.today
+          ? `${formatDuration(week.need * 60)} to go, over ${week.daysLeft - (week.days[today].rest ? 0 : 1) || "no"} more ${week.daysLeft - (week.days[today].rest ? 0 : 1) === 1 ? "day" : "days"}.`
+          : `${formatDuration(week.today * 60)} today keeps it within reach.`;
+  return (
+    <div className="fd-brain__week">
+      <p>
+        <strong>{week.name}</strong> {formatDuration(week.done * 60)} of {formatDuration(week.target * 60)}. {text}
+      </p>
+      <div className="fd-brain__days" role="img" aria-label={week.days.map((d, i) => `${names[i]}: ${formatDuration(d.done * 60)} done${i >= today && d.share && !week.lost ? `, ${formatDuration(d.share * 60)} planned` : ""}`).join(". ")}>
+        {week.days.map((d, i) => (
+          <span key={names[i]} className={i === today ? "is-today" : ""}>
+            <span className="fd-brain__col">
+              {i >= today && d.share > d.done && !week.lost && <i className="is-share" style={{ height: `${(d.share / top) * 100}%` }} />}
+              {d.done > 0 && <i style={{ height: `${Math.max(4, (d.done / top) * 100)}%` }} />}
+            </span>
+            {names[i][0]}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const REVIEW_SHOWN_MS = 3 * 86400000;
+function Review({ review: r }) {
+  return (
+    <section>
+      <h3 className="fd-brain-log__day">Your week, {formatWeek(r.week)}</h3>
+      <p className="fd-brain-log__record">
+        <strong>{formatDuration(r.total * 60)}</strong> in all{r.last != null ? `, ${formatDuration(r.last * 60)} the week before` : ""}.{" "}
+        {r.budget && (
+          <>
+            {r.budget.name}: <strong>{formatDuration(r.budget.done * 60)}</strong> of {formatDuration(r.budget.target * 60)}.{" "}
+          </>
+        )}
+        {r.aims.hit} of {r.aims.days} aims reached{r.blocks.planned > 0 ? `, ${r.blocks.done} of ${r.blocks.planned} planned blocks done` : ""}.
+      </p>
+      <h4 className="fd-brain-log__sub">What I got wrong</h4>
+      <Lines items={r.wrong.length ? r.wrong : ["Nothing that stands out. The aims and hours held up."]} />
+      <h4 className="fd-brain-log__sub">Next week</h4>
+      <Lines items={r.next.length ? r.next : ["The same approach."]} />
+    </section>
+  );
+}
+const Lines = ({ items }) => (
+  <ul className="fd-brain-log__lines">
+    {items.map((t) => (
+      <li key={t}>{t}</li>
+    ))}
+  </ul>
+);
+function formatWeek(key) {
+  const [y, m, d] = key.split("-").map(Number);
+  const f = (x) => x.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return `${f(new Date(y, m - 1, d))} to ${f(new Date(y, m - 1, d + 6))}`;
+}
+
 // What it has worked out by trial and error (brainLearn.js), or how far it is.
 const pct = (x) => `${Math.round((x * 100) / 5) * 5}%`;
 const OFFSET = { [-10]: "10 minutes before", 0: "right on time", 10: "10 minutes after the start", 5: "5 minutes after", 15: "15 minutes after", 30: "half an hour after" };
@@ -150,6 +220,7 @@ function BrainLog({ brain, actions, corrections, onClose }) {
           . The next aims follow from this.
         </p>
       )}
+      {brain.review && <Review review={brain.review} />}
       <Learned learned={brain.learned} corrections={corrections} actions={actions} />
       {days.length === 0 && <p className="fd-brain-log__record">Nothing yet. It starts with your next plan.</p>}
       {days.map((d) => (
@@ -248,7 +319,8 @@ export default function BrainCard({ brain, corrections = null, plan, doneSeconds
     await actions.answer(ask.start, yes);
     setAnswering(false);
   };
-  const lead = brain.resting ? (
+  const fresh = brain.review && Date.now() - new Date(brain.review.at).getTime() < REVIEW_SHOWN_MS;
+  const lead = brain.resting && !today ? (
     <>
       Rest day. {doneSeconds >= 60 ? <em>You did {formatDuration(doneSeconds)} anyway.</em> : <em>I&apos;ve planned nothing.</em>}
     </>
@@ -318,8 +390,9 @@ export default function BrainCard({ brain, corrections = null, plan, doneSeconds
           {last.why && last.kind !== "plan" ? ` ${last.text}` : ""}
         </p>
       )}
+      <Week week={brain.week} />
       <button type="button" className="fd-record__toggle" onClick={() => setOpen(true)}>
-        What I did
+        {fresh ? "Your week, and what I did" : "What I did"}
       </button>
       <AnimatePresence>{open && <BrainLog key="log" brain={brain} corrections={corrections} actions={actions} onClose={() => setOpen(false)} />}</AnimatePresence>
     </section>

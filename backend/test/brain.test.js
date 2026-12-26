@@ -375,3 +375,86 @@ test("one more: after a session, once a day, only when the plan leaves room", as
   assert.equal(e.length, 1);
   assert.ok([5, 15, 30].includes(e[0].data.offset));
 });
+
+test("a rest day: nothing until a session, then a small plan and no messages", async () => {
+  const p = await person({ settings: { rest_day_of_week: 1 } }); // Monday
+  await day(p, 14, 7, 11);
+  let r = await p.run(at(14, 11), "app");
+  assert.equal(r.brain, null);
+  assert.equal(r.resting, true);
+  await add(p.user.id, at(14, 11), 30, p.tag);
+  r = await p.run(at(14, 11, 35));
+  assert.equal(r.brain.light, true);
+  assert.ok(r.brain.blocks.length >= 1 && r.brain.target <= 100, `${r.brain.target}`);
+  await day(p, 14, 11.75, 22);
+  assert.equal(sent.length, 0);
+  assert.ok((await p.run(at(14, 22))).brain.closed);
+});
+
+test("the week: a budget is shared out, raises the aim, and slipping is said once", async () => {
+  const p = await person();
+  const plain = (await p.run(at(14, 9))).brain.target;
+  const q = await person();
+  const b = (await q.c.post("/api/budgets", { name: "Dev work", weekly_target_hours: 20 })).body;
+  await pool.query(`UPDATE tags SET budget_id = $1 WHERE id = $2`, [b.id, q.tag]);
+  sent.length = 0;
+  const r = await q.run(at(14, 9));
+  assert.equal(r.week.target, 1200);
+  assert.ok(r.week.today > 100);
+  assert.ok(r.brain.target >= plain);
+  assert.equal((await q.log()).filter((e) => e.kind === "week").length, 0, "Monday is too early");
+  for (const d of [16, 17]) {
+    await add(q.user.id, at(d - 1, 20), 20, q.tag);
+    await day(q, d, 8, 12, 30);
+  }
+  const news = (await q.log()).filter((e) => e.kind === "week");
+  assert.equal(news.length, 1);
+  assert.match(news[0].text, /Dev work: .* of 20h, \d days left\..*chance/);
+  assert.equal(sent.filter((x) => x.title === "The week is slipping").length, 1);
+  const { rows } = await pool.query(`SELECT weekly_target_seconds AS t FROM budgets WHERE id = $1`, [b.id]);
+  assert.equal(rows[0].t, 72000);
+});
+
+test("Sunday: the day is closed, the week reviewed once, in one message", async () => {
+  const p = await person();
+  for (let d = 14; d <= 20; d++) {
+    await p.run(at(d, 9));
+    await add(p.user.id, at(d, 10), 50, p.tag);
+    if (d === 20) sent.length = 0;
+    await day(p, d, 20.5, 22);
+  }
+  const reviews = (await p.log()).filter((e) => e.kind === "review");
+  assert.equal(reviews.length, 1);
+  assert.equal(sent.filter((x) => x.title === "Your week").length, 1);
+  assert.equal(sent.filter((x) => x.title === "Your day is closed").length, 0);
+  const { review } = (await p.c.get("/api/brain")).body;
+  assert.equal(review.week, "2026-12-14");
+  assert.equal(review.aims.days, 7);
+  // Two at once on Monday: still one.
+  await Promise.all([p.run(at(21, 10)), p.run(at(21, 10), "app")]);
+  assert.equal((await p.log()).filter((e) => e.kind === "review").length, 1);
+});
+
+test("a Sunday nobody closed is reviewed on Monday, not at night", async () => {
+  const p = await person();
+  for (let d = 14; d <= 19; d++) {
+    await p.run(at(d, 9));
+    await add(p.user.id, at(d, 10), 50, p.tag);
+    await day(p, d, 21, 21.5);
+  }
+  await add(p.user.id, at(20, 15), 60, p.tag);
+  await p.run(at(21, 5));
+  assert.equal((await p.log()).filter((e) => e.kind === "review").length, 0);
+  await p.run(at(21, 9));
+  assert.equal((await p.log()).filter((e) => e.kind === "review").length, 1);
+});
+
+test("what next: taps are kept, one per session, and come back", async () => {
+  const { c } = await person({ days: 1 });
+  const tap = (more) => c.post("/api/brain/next", { session_id: "s1", choice: "go", offered: "break", reached: false, ...more });
+  assert.equal((await tap({ choice: "party" })).status, 400);
+  assert.equal((await tap({ reached: "no" })).status, 400);
+  assert.equal((await tap()).status, 204);
+  assert.equal((await tap({ choice: "stop" })).status, 204);
+  assert.deepEqual((await c.get("/api/brain")).body.taps, [{ choice: "stop", reached: false }]);
+});

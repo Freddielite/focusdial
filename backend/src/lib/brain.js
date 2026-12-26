@@ -19,6 +19,7 @@ import { fetchTodaysBusyBlocks, getAuthedClient, googleConfigured } from "./goog
 import { QUALITY_MODEL_VERSION } from "./qualityModel.js";
 import { aimRecord, askable, chooseAim, dayWithRoom, findSlump, hourWeights, planBlocks, samePlan, splitBlocks, usualSession, wakeHour, whyReplan } from "../brain/shared/brainPlan.js";
 import { REMIND_AT, SUGGEST_AFTER, blockResults, chooseOption, hourWorth, messageResults, seeded, whatLearned } from "../brain/shared/brainLearn.js";
+import { REVIEW_MIN_DAYS, dateKey, mondayOf, planWeek, reviewWeek, weekSlips } from "../brain/shared/brainWeek.js";
 import { chanceText, prepareDays, todayOdds } from "../brain/shared/dayOdds.js";
 import { computeDeadlineProgress, computeAvgDailyFocusSeconds } from "../brain/shared/analytics.js";
 import { computePriorityRanking } from "../brain/shared/priorityEngine.js";
@@ -43,6 +44,7 @@ export function _setBrainRngForTests(fn) {
 // A slump is news once, not every morning.
 const SLUMP_NEWS_DAYS = 14;
 const CALENDAR_CACHE_MS = 10 * MIN;
+const REST_WAKE_MINUTES = 10;
 
 // The shared code reads the clock with getHours() and friends, as in a browser.
 // Here it has to be the person's own time zone, not the server's. Setting TZ
@@ -113,7 +115,7 @@ const plain = (rows) => JSON.parse(JSON.stringify(rows));
 
 async function load(userId) {
   const q = (sql, ...more) => pool.query(sql, [userId, ...more]).then((r) => plain(r.rows));
-  const [sessions, tasks, completed, tags, deadlines, plans, models, learned, slumps, events] = await Promise.all([
+  const [sessions, tasks, completed, tags, deadlines, plans, models, learned, slumps, events, budgets, told] = await Promise.all([
     q(
       `SELECT * FROM (
          SELECT s.id, s.tag_id, s.task_id, s.started_at, s.ended_at, s.source, s.quality, s.note, s.planned_minutes, s.extended_minutes,
@@ -131,8 +133,10 @@ async function load(userId) {
     q(`SELECT nextup, corrections FROM user_models WHERE user_id = $1`),
     q(`SELECT max(at) AS at FROM brain_log WHERE user_id = $1 AND kind = 'slump'`),
     q(`SELECT to_char(day, 'YYYY-MM-DD') AS day, at, kind, key, data FROM brain_events WHERE user_id = $1 AND at > now() - interval '240 days' ORDER BY at`),
+    q(`SELECT * FROM budgets WHERE user_id = $1`),
+    q(`SELECT kind, to_char(day, 'YYYY-MM-DD') AS day, data->>'week' AS week FROM brain_log WHERE user_id = $1 AND kind IN ('week', 'review') AND at > now() - interval '30 days'`),
   ]);
-  return { sessions, tasks, completed, tags, deadlines, plans, model: models[0]?.model || null, learned: learned[0] || {}, slumpToldAt: slumps[0]?.at || null, events };
+  return { sessions, tasks, completed, tags, deadlines, plans, model: models[0]?.model || null, learned: learned[0] || {}, slumpToldAt: slumps[0]?.at || null, events, budgets, told };
 }
 
 // Everything the plan is made from. Runs inside inZone.
@@ -195,6 +199,10 @@ function think({ userId, data, settings, busy, now, dayKey }) {
   const reminders = messageResults(data.events, live, "block", now, corrections.reminderTiming?.at);
   const more = messageResults(data.events, live, "more", now, corrections.oneMoreTiming?.at);
   const weekday = now.getDay();
+  const week = planWeek({ sessions: live, budgets: data.budgets, tags: data.tags, now, restDay: settings.rest_day_of_week ?? null, skipBreaks });
+  const usual = usualSession(history);
+  // Focus time without a task goes to a budget that still needs it.
+  if (week?.tagId && !week.openTags.includes(usual.tagId)) usual.tagId = week.tagId;
   return {
     history,
     running,
@@ -202,6 +210,7 @@ function think({ userId, data, settings, busy, now, dayKey }) {
     minute,
     done: today.total,
     todaySessions,
+    midnight,
     start,
     end,
     goalMinutes,
@@ -212,7 +221,9 @@ function think({ userId, data, settings, busy, now, dayKey }) {
     reminders,
     more,
     learned: whatLearned({ results, usualHours, now, reminders, more, startHour: start, endHour: end }),
-    usual: usualSession(history),
+    usual,
+    week,
+    live,
     record: aimRecord(closed),
     slump: findSlump(days, now),
     dueToday: data.tasks.filter((t) => t.due_date && String(t.due_date).slice(0, 10) <= dayKey && t.recurrence === "none"),
@@ -221,6 +232,8 @@ function think({ userId, data, settings, busy, now, dayKey }) {
 }
 
 const AIM_WHY = {
+  rest: "It's your rest day, so this is small. No reminders today.",
+  week: "Raised, so this week's budget stays within reach.",
   start: "I don't know your days well yet, so I'm starting small.",
   goal: "Your recent days say your full goal is within reach.",
   likely: "A little more than your usual working day.",
@@ -292,9 +305,9 @@ function recordBlocks(userId, day, now, tz, rows, all) {
 }
 
 // ---- Morning ---------------------------------------------------------
-async function makePlan({ userId, day, settings, data, mind, now, tz, quietly }) {
+async function makePlan({ userId, day, settings, data, mind, now, tz, quietly, light = false }) {
   const plan = inZone(tz, () => {
-    const aim = chooseAim({ days: mind.days, minute: mind.minute, done: mind.done, goalMinutes: mind.goalMinutes, record: mind.record, slump: mind.slump });
+    const aim = chooseAim({ days: mind.days, minute: mind.minute, done: mind.done, goalMinutes: mind.goalMinutes, record: mind.record, slump: mind.slump, week: mind.week, light });
     const blocks = planBlocks({ ranked: mind.ranked, inputs: mind.inputs, aim: aim.minutes, done: mind.done, weights: mind.weights, usual: mind.usual });
     const fits = mind.done + blocks.reduce((a, b) => a + b.minutes, 0);
     // No room for all of it: aim for what fits rather than promise the rest.
@@ -308,21 +321,30 @@ async function makePlan({ userId, day, settings, data, mind, now, tz, quietly })
     };
   });
   if (plan.blocks.length === 0) return null; // nothing fits any more today
+  const slips = !light && inZone(tz, () => weekSlips(mind.week, now) && !data.told.some((t) => t.kind === "week" && new Date(`${t.day}T00:00:00`) >= mondayOf(now)));
   const loud = !quietly && mind.todaySessions.length === 0;
   const news = mind.slump && (!data.slumpToldAt || now - new Date(data.slumpToldAt) > SLUMP_NEWS_DAYS * 86400000);
   const brain = await save(
     userId,
     day,
     null,
-    { ...(mind.slump ? { slump: { recent: Math.round(mind.slump.recent), usual: Math.round(mind.slump.usual) } } : {}), target: plan.aim.minutes, why: plan.why, blocks: plan.blocks, mark: mind.sessionMark, messages: [], messagedAt: loud ? now.toISOString() : null, madeAt: now.toISOString() },
+    { ...(mind.slump ? { slump: { recent: Math.round(mind.slump.recent), usual: Math.round(mind.slump.usual) } } : {}), ...(light ? { light: true } : {}), target: plan.aim.minutes, why: plan.why, blocks: plan.blocks, mark: mind.sessionMark, messages: [], messagedAt: loud ? now.toISOString() : null, madeAt: now.toISOString() },
     plan.blocks
   );
   if (!brain) return null;
   const slowed = news ? `The last week was ${dur(mind.slump.recent)} a day, down from ${dur(mind.slump.usual)}.` : null;
   if (slowed) await writeLog(userId, day, now, { kind: "slump", text: slowed, why: "I'll keep the days small until you're steady again." });
+  const w = mind.week;
+  const slipping = slips ? `${w.name}: ${dur(w.done)} of ${dur(w.target)}, ${w.daysLeft} days left.` : null;
+  if (slips)
+    await writeLog(userId, day, now, {
+      kind: "week",
+      text: `${slipping} ${chanceText(w.chance)[0].toUpperCase()}${chanceText(w.chance).slice(1)} chance at your usual pace.`,
+      why: w.lost ? "That's about out of reach now, so I'm planning normal days." : `${dur(w.perDay)} a day would do it.${w.perDay > plan.aim.minutes + 15 ? ` That's more than your good days, so I've stopped at ${dur(plan.aim.minutes)} today.` : ""}`,
+    });
   await writeLog(userId, day, now, { kind: "plan", text: plan.summary, why: plan.why });
   if (loud) {
-    await tell(userId, settings, slowed ? { title: "You're slowing down", body: `${slowed} So today is small on purpose. ${plan.summary}`, tag: "brain-plan" } : { title: "Your day is planned", body: plan.summary, tag: "brain-plan" });
+    await tell(userId, settings, slowed ? { title: "You're slowing down", body: `${slowed} So today is small on purpose. ${plan.summary}`, tag: "brain-plan" } : slips ? { title: "The week is slipping", body: `${slipping} ${plan.summary}`, tag: "brain-plan" } : { title: "Your day is planned", body: plan.summary, tag: "brain-plan" });
     await record(userId, day, now, "message", `plan:${day}`, { type: slowed ? "slump" : "plan", ...inZone(tz, () => localTime(now)) });
   }
   return brain;
@@ -538,11 +560,47 @@ async function closeDay({ userId, day, settings, brain, data, mind, now, tz, lat
     if (rowCount)
       await writeLog(userId, day, now, { kind: "move", text: `Moved “${m.title}” to ${m.name}.`, why: "It wasn't finished, and that day has room.", undo: { type: "task_due", task_id: m.id, from: m.from, to: m.to } });
   }
-  if (!late) {
+  // Sunday's message is the week's review; a rest day has none.
+  const reviewed = !late && inZone(tz, () => now.getDay() === 0) && closedThisWeek(data, now, tz) + 1 >= REVIEW_MIN_DAYS;
+  if (!late && !brain.light && !reviewed) {
     const body = facts.done > 0 ? `${facts.text}${facts.moved}` : `Nothing logged today. Worked without the timer? Add it now.${facts.moved}`;
     await tell(userId, settings, { title: "Your day is closed", body, tag: "brain-close" });
   }
   return saved;
+}
+
+// ---- Sunday ----------------------------------------------------------
+const weekKeys = (monday) => Array.from({ length: 7 }, (_, i) => dateKey(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i)));
+function closedThisWeek(data, now, tz) {
+  const keys = inZone(tz, () => weekKeys(mondayOf(now)));
+  return data.plans.filter((p) => keys.includes(p.day) && p.brain?.closed).length;
+}
+
+// How the week went, once: on Sunday when the day is closed, or on Monday or
+// Tuesday if that didn't happen. Kept in brain_log as it was told.
+async function review({ userId, day, settings, data, mind, now, tz, hour, source }) {
+  const made = inZone(tz, () => {
+    const dow = now.getDay();
+    const closing = hour >= Math.min(mind.end, LATEST_CLOSE_HOUR);
+    if (dow === 0 ? !closing : dow > 2 || hour < mind.start) return null;
+    const today = data.plans.find((p) => p.day === day)?.brain;
+    if (dow === 0 && ((today && !today.closed && !today.paused) || mind.running)) return null; // closed first
+    const monday = mondayOf(now);
+    if (dow !== 0) monday.setDate(monday.getDate() - 7);
+    if (data.told.some((t) => t.kind === "review" && t.week === dateKey(monday))) return null;
+    return reviewWeek({ monday, sessions: mind.history, plans: data.plans, events: data.events, budgets: data.budgets, tags: data.tags, restDay: settings.rest_day_of_week ?? null, record: mind.record });
+  });
+  if (!made) return;
+  const { total, budget: b, aims, blocks } = made;
+  const text = `${b ? `${dur(b.done)} of ${dur(b.target)} for ${b.name}` : `${dur(total)} in all`}, ${aims.hit} of ${aims.days} aims reached, ${blocks.done} of ${blocks.planned} blocks done.`;
+  // One review a week, even if the app and the scheduler get here together.
+  const { rowCount } = await pool.query(
+    `INSERT INTO brain_log (user_id, day, at, kind, text, data)
+     VALUES ($1, $2, $3, 'review', $4, $5)
+     ON CONFLICT (user_id, (data->>'week')) WHERE kind = 'review' DO NOTHING`,
+    [userId, day, now, text, JSON.stringify(made)]
+  );
+  if (rowCount && source === "cron") await tell(userId, settings, { title: "Your week", body: `${text}${made.next[0] ? " Tap to see what I'll change." : ""}`, tag: "brain-close" });
 }
 
 /**
@@ -555,19 +613,20 @@ export async function step(userId, settings, { now = new Date(), source = "cron"
   const nowLocal = shiftToLocal(now, tz);
   const hour = localHour(nowLocal);
   const day = localDateISO(nowLocal);
-  let none = { acted: false, brain: null, resting: false, learned: null };
+  let none = { acted: false, brain: null, resting: false, learned: null, week: null };
   if (!settings.brain_enabled) return none;
   const resting = settings.rest_day_of_week != null && nowLocal.getUTCDay() === settings.rest_day_of_week;
 
   const data = await load(userId);
   const todayBefore = data.plans.find((p) => p.day === day)?.brain || null;
   const newDay = hour >= NEW_DAY_HOUR;
-  const needsCalendar = !resting && newDay && !todayBefore?.closed && !todayBefore?.paused;
+  const needsCalendar = newDay && !todayBefore?.closed && !todayBefore?.paused;
   const end = settings.active_hours_end ?? 21;
   const busy = needsCalendar ? await calendarToday(userId, end, now) : [];
   const mind = inZone(tz, () => think({ userId, data, settings, busy, now, dayKey: day }));
   const learned = mind.learned;
-  none = { ...none, learned };
+  const week = mind.week;
+  none = { ...none, learned, week };
   const common = { userId, settings, data, mind, busy, now, tz };
 
   // Gone quiet: leave the days empty and the tasks alone. The come-back
@@ -581,47 +640,55 @@ export async function step(userId, settings, { now = new Date(), source = "cron"
     const open = data.plans.find((p) => p.day < day && p.brain && !p.brain.closed && !p.brain.paused && now - new Date(`${p.day}T00:00:00Z`) < 3 * 86400000);
     if (open && newDay) await closeDay({ ...common, day: open.day, brain: open.brain, late: true });
   }
-  if (!newDay || resting) return { acted: false, brain: todayBefore, resting, learned };
+  if (newDay) await review({ ...common, day, hour, source });
+  // A rest day is left alone until there's a session on it. Then it gets a small
+  // plan, in the app only.
+  const awake = resting && !mind.running && mind.history.some((s) => new Date(s.started_at) >= mind.midnight && new Date(s.ended_at) - new Date(s.started_at) >= REST_WAKE_MINUTES * MIN);
+  if (!newDay || (resting && !awake && !todayBefore)) return { acted: false, brain: todayBefore, resting, learned, week };
 
   let brain = todayBefore;
-  if (brain?.paused || brain?.closed) return { acted: false, brain, resting, learned };
+  if (brain?.paused || brain?.closed) return { acted: false, brain, resting, learned, week };
   if (!brain) {
     const ready = source === "app" || mind.todaySessions.length > 0 || hour >= inZone(tz, () => wakeHour(mind.days, mind.start, mind.end));
     if (!ready || hour >= Math.min(end, LATEST_CLOSE_HOUR)) return { ...none, resting };
-    brain = await makePlan({ ...common, day, quietly: source === "app" });
-    return { acted: Boolean(brain), brain, resting, learned };
+    brain = await makePlan({ ...common, day, quietly: source === "app", light: resting });
+    return { acted: Boolean(brain), brain, resting, learned, week };
   }
   const rev = brain.rev;
   if (hour >= Math.min(end, LATEST_CLOSE_HOUR)) {
     if (source === "cron" && !mind.running) brain = await closeDay({ ...common, day, brain, late: false });
   } else {
     brain = await adjust({ ...common, day, brain });
-    if (source === "cron") {
+    if (source === "cron" && !brain.light) {
       brain = await remind({ ...common, day, brain });
       brain = await suggest({ ...common, day, brain });
     }
-    brain = await ask({ ...common, day, brain }, source === "cron");
+    brain = await ask({ ...common, day, brain }, source === "cron" && !brain.light);
   }
-  return { acted: brain.rev !== rev, brain, resting, learned };
+  return { acted: brain.rev !== rev, brain, resting, learned, week };
 }
 
 /** What the app shows. */
-export async function brainState(userId, settings, { now = new Date(), brain = null, resting = false, learned = null } = {}) {
+export async function brainState(userId, settings, { now = new Date(), brain = null, resting = false, learned = null, week = null } = {}) {
   const tz = { timezone: settings.timezone, offsetMinutes: settings.timezone_offset_minutes };
   const day = localDateISO(shiftToLocal(now, tz));
-  const [{ rows: entries }, { rows: closed }] = await Promise.all([
-
+  const [{ rows: entries }, { rows: closed }, { rows: reviews }, { rows: taps }] = await Promise.all([
     pool.query(`SELECT id, to_char(day, 'YYYY-MM-DD') AS day, at, kind, text, why, undo IS NOT NULL AS can_undo, undone_at FROM brain_log WHERE user_id = $1 ORDER BY at DESC, id LIMIT 60`, [userId]),
     pool.query(`SELECT brain->'closed' AS c FROM day_plans WHERE user_id = $1 AND brain ? 'closed' AND day > now() - interval '30 days' ORDER BY day DESC LIMIT 14`, [userId]),
+    pool.query(`SELECT at, data FROM brain_log WHERE user_id = $1 AND kind = 'review' ORDER BY at DESC LIMIT 1`, [userId]),
+    pool.query(`SELECT data->>'choice' AS choice, (data->>'reached')::boolean AS reached FROM brain_events WHERE user_id = $1 AND kind = 'next' ORDER BY at DESC LIMIT 40`, [userId]),
   ]);
   const days = closed.map((r) => r.c);
   return {
     on: Boolean(settings.brain_enabled),
     day,
     resting,
-    today: brain && { target: brain.target, why: brain.why, blocks: brain.blocks, paused: Boolean(brain.paused), reached: Boolean(brain.reached), closed: brain.closed || null, slump: brain.slump || null, ask: brain.closed ? null : brain.ask || null },
+    today: brain && { target: brain.target, why: brain.why, blocks: brain.blocks, light: Boolean(brain.light), paused: Boolean(brain.paused), reached: Boolean(brain.reached), closed: brain.closed || null, slump: brain.slump || null, ask: brain.closed ? null : brain.ask || null },
     record: { ...aimRecord(days), blocksDone: days.reduce((a, d) => a + (d.blocksDone || 0), 0), blocks: days.reduce((a, d) => a + (d.blocks || 0), 0) },
     learned,
+    week: week && { ...week, openTags: undefined },
+    review: reviews[0] ? { at: reviews[0].at, ...reviews[0].data } : null,
+    taps,
     log: entries,
   };
 }

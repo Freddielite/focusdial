@@ -90,6 +90,7 @@ export function findSlump(days, now = new Date()) {
 // During one, days are planned this much smaller: a day that gets finished is
 // what turns it round.
 const SLUMP_AIM = 0.6;
+const LIGHT_AIM = 0.6; // on a rest day
 
 // ---------------------------------------------------------------------
 // The aim
@@ -107,15 +108,25 @@ export function aimRecord(closed) {
  * when nearly all were reached it goes up. Without two weeks of days: the goal,
  * but no more than two hours, so the first plans can be kept.
  */
-export function chooseAim({ days, minute = 0, done = 0, goalMinutes = null, record = { days: 0, hit: 0 }, slump = null }) {
+export function chooseAim({ days, minute = 0, done = 0, goalMinutes = null, record = { days: 0, hit: 0 }, slump = null, week = null, light = false }) {
   const worked = days.filter((d) => d.total >= WORKED_MINUTES);
   const o = worked.length >= MIN_DAYS ? todayOdds(worked, { minute, done, goalMinutes }) : null;
+  if (!o && light) return { minutes: 60, why: "rest" };
   if (!o) return { minutes: Math.max(round10(done) + 30, Math.min(goalMinutes || 120, 120)), why: "start" };
   const rate = record.days >= 5 ? record.hit / record.days : null;
   const reach = rate == null ? 0.33 : rate < 0.4 ? 0 : rate > 0.8 ? 0.66 : 0.33;
   let minutes = round10(o.mid + (o.high - o.mid) * reach);
   if (slump) return { minutes: Math.max(30, round10(done) + 30, Math.min(goalMinutes || Infinity, round10(minutes * SLUMP_AIM))), why: "slump" };
   minutes = Math.max(minutes, round10(done) + 30, 30);
+  // A rest day that turned into a working one: something small.
+  if (light) return { minutes: Math.min(goalMinutes || Infinity, Math.max(30, round10(o.mid * LIGHT_AIM))), why: "rest" };
+  // Today's share of the week's budgets raises the aim, but only as far as a
+  // good day goes: an aim out of reach helps no week.
+  const share = week && !week.lost ? round10(week.today) : 0;
+  if (share > minutes) {
+    const raised = Math.min(goalMinutes || Infinity, share, Math.max(minutes, round10(o.high)));
+    if (raised >= minutes + 10) return { minutes: raised, why: "week" };
+  }
   if (goalMinutes && minutes >= goalMinutes) return { minutes: goalMinutes, why: "goal" };
   return { minutes, why: rate == null ? "likely" : rate < 0.4 ? "easier" : rate > 0.8 ? "harder" : "likely" };
 }
