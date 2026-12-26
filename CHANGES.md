@@ -1,5 +1,20 @@
 # FocusDial upgrade: what changed
 
+## Round 11: odds for today, the week and deadlines (push only)
+
+- **Today** has a new card (`dayOdds.js`, `components/TodayOdds.jsx`): the likely
+  range for the day, the chance of the daily goal, what one more hour changes, the
+  week's budget, and why yesterday was a big or light day.
+- **Plan and Deadlines** show a chance on each budget and deadline.
+- **You** shows how often the day range held on the last 20 days, and whether days
+  that start early hold more focus (correctable).
+- **A length you rarely reach isn't a target** (`lengthIsTarget`): stopping early
+  no longer counts as a bad sign, and "will you finish?" isn't asked.
+- **One figure for the week's end** on Insights, You and the weekly note.
+- **Fixed: "your focus now centres around 1AM"** for someone who works early
+  mornings and late evenings. Hours that don't gather round one time no longer
+  get a centre, and peak hours aren't re-learned from it.
+
 ## Fix: saved day plans never worked on the live server (push only)
 
 - The live database had an older `day_plans` table with other columns, so 013 and

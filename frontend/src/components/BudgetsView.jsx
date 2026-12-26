@@ -1,6 +1,7 @@
 import { motion, AnimatePresence } from "framer-motion";
 import { spring } from "../motion.js";
 import { formatDuration } from "../format.js";
+import { oddsLine } from "../oddsText.js";
 
 // Weekly time budgets as dark cards: a ring for progress against the
 // week's target, a plain-language read of what's needed for the rest of
@@ -55,7 +56,7 @@ function Ring({ pct }) {
   );
 }
 
-export default function BudgetsView({ budgets, onManageBudgets }) {
+export default function BudgetsView({ budgets, odds = null, onManageBudgets }) {
   const todayIdx = (new Date().getDay() + 6) % 7;
 
   if (budgets.length === 0) {
@@ -117,6 +118,7 @@ export default function BudgetsView({ budgets, onManageBudgets }) {
                       </>
                     )}
                   </p>
+                  {b.remainingSeconds > 0 && odds?.get(b.id) && <p className="fd-budget-card__odds">{oddsLine(odds.get(b.id), "of getting there")}</p>}
                 </div>
               </div>
 

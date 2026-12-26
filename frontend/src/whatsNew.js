@@ -2,16 +2,20 @@
 // announcing (the date works); keep it to a few short, plain lines - the
 // full history lives in CHANGES.md.
 export const WHATS_NEW = {
-  id: "2026-12-26-d",
+  id: "2026-12-26-e",
   title: "What's new",
   items: [
     {
-      title: "The app checks its own guesses",
-      body: "Each time you start a session it guesses how it will go, then checks. See how often it's right in Insights, You.",
+      title: "Where today is heading",
+      body: "Today shows how much you'll likely do, your chance of reaching the goal, and what one more hour would change.",
     },
     {
-      title: "Fewer claims, better ones",
-      body: "Best hours and session lengths are only suggested when they've beaten simply guessing your usual result. Rating sessions helps most.",
+      title: "Odds for your week and deadlines",
+      body: "Plan and Deadlines show a real chance, worked out from how your days actually go.",
+    },
+    {
+      title: "Stopping early is fine",
+      body: "If a session length is just a rough number for you, the app no longer counts stopping before it as a miss.",
     },
   ],
 };

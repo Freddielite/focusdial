@@ -185,6 +185,16 @@ test("a change of rhythm: thin evidence is an early read, and half a day has no 
   assert.match(rhythmShiftText(shift), /^Your rhythm moved about 64 days ago: .*1\s?AM instead of 1\s?PM/);
 });
 
+test("early mornings plus late evenings aren't a move to the middle of the night", () => {
+  const s = [];
+  let id = 1;
+  const add = (daysAgo, hour) => s.push({ id: id++, started_at: new Date(2026, 11, 18 - daysAgo, hour, 0).toISOString(), ended_at: new Date(2026, 11, 18 - daysAgo, hour, 50).toISOString() });
+  for (let d = 60; d > 15; d--) add(d, 13);
+  for (let d = 15; d > 0; d--) add(d, d % 2 ? 5 : 21), add(d, d % 2 ? 6 : 22);
+  const shift = learning.computeRhythmShift(s, new Date(2026, 11, 18, 16, 0));
+  assert.notEqual(shift?.kind, "time");
+});
+
 const prediction = (i, o = {}) => ({
   session_id: `s${i}`,
   started_at: new Date(2026, 11, 18, 9, -60 * i).toISOString(),

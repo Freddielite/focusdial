@@ -210,14 +210,32 @@ export function recencyWeight(startedAt, now, halfLifeDays = RECENCY_HALF_LIFE_D
   return Math.pow(0.5, ageDays / halfLifeDays);
 }
 
-// What a session says about focus quality, or null if nothing.
-export function qualityLabel(s) {
+// Is the planned length a target for this person, or a rough number they stop
+// near, before or after? Someone who hardly ever reaches it isn't failing 19
+// times in 20; they use it differently. Then stopping early says nothing about
+// focus, and nobody needs a guess about finishing. Judged on their newest
+// planned sessions. Mirrored in frontend/src/profile.js.
+export const TARGET_LOOKBACK = 60;
+export const TARGET_MIN_SESSIONS = 12;
+export const TARGET_MIN_SHARE = 0.4;
+export function lengthIsTarget(sessions) {
+  const planned = sessions
+    .filter((s) => s.ended_at && s.source === "timer" && s.planned_minutes > 0)
+    .sort((a, b) => new Date(b.started_at) - new Date(a.started_at))
+    .slice(0, TARGET_LOOKBACK);
+  if (planned.length < TARGET_MIN_SESSIONS) return false;
+  return planned.filter((s) => minutesBetween(s.started_at, s.ended_at) >= s.planned_minutes * FINISHED_FRACTION).length / planned.length >= TARGET_MIN_SHARE;
+}
+
+// What a session says about focus quality, or null if nothing. targeted: the
+// person treats the planned length as a target (lengthIsTarget).
+export function qualityLabel(s, targeted = true) {
   if (s.quality === "focused") return { y: 1, w: 1, kind: "rating" };
   if (s.quality === "neutral" || s.quality === "distracted") return { y: 0, w: 1, kind: "rating" };
   // Before the planned-length check: finishing the clock while being pulled
   // away twice is still a distracted session.
   if (s.pulled_away >= PULLED_AWAY_BAD) return { y: 0, w: IMPLICIT_LABEL_WEIGHT, kind: "pulled-away" };
-  if (s.source === "timer" && s.planned_minutes > 0 && s.ended_at) {
+  if (targeted && s.source === "timer" && s.planned_minutes > 0 && s.ended_at) {
     const ratio = minutesBetween(s.started_at, s.ended_at) / s.planned_minutes;
     if (ratio >= FINISHED_FRACTION) return { y: 1, w: IMPLICIT_LABEL_WEIGHT, kind: "finished" };
     if (ratio < STOPPED_EARLY_FRACTION) return { y: 0, w: IMPLICIT_LABEL_WEIGHT, kind: "stopped-early" };
@@ -316,8 +334,9 @@ function buildItems(sessions, tz, labelOf) {
 }
 
 export function trainQualityModel(sessions, { tz = null, now = new Date(), previousKind = null } = {}) {
+  const targeted = lengthIsTarget(sessions);
   const items = buildItems(sessions, tz, (s) => {
-    const label = qualityLabel(s);
+    const label = qualityLabel(s, targeted);
     return label && { ...label, shown: label.kind === "rating" };
   });
   const model = fitModel(items, {
@@ -336,6 +355,7 @@ export function trainQualityModel(sessions, { tz = null, now = new Date(), previ
 }
 
 export function trainCompletionModel(sessions, { tz = null, now = new Date(), previousKind = null } = {}) {
+  if (!lengthIsTarget(sessions)) return null;
   const items = buildItems(sessions, tz, (s) =>
     s.source === "timer" && s.planned_minutes > 0
       ? { y: minutesBetween(s.started_at, s.ended_at) >= s.planned_minutes * FINISHED_FRACTION ? 1 : 0, w: 1, shown: true }

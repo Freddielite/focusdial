@@ -53,6 +53,7 @@ import { computeSummary, computeMonthlyReview, computeBudgetProgress, computeDea
 import { computePriorityRanking, computeUnscheduledSuggestion } from "./priorityEngine.js";
 import { computeWeekCommitment } from "./capacity.js";
 import { computeProfile, computeWeekdayProfile } from "./profile.js";
+import { aheadOdds, checkDays, daysLeftInWeek, prepareDays, startEffect, todayOdds, whyDay } from "./dayOdds.js";
 import { effectiveWeights, isCorrected, signatureFor, suggestLengthToday, usableCompletionModel, usableQualityModel, localDayKey } from "./learning.js";
 import { setSuggestedLength } from "./sessionPrefs.js";
 import { isNetworkError, API_BASE_URL } from "./api.js";
@@ -803,6 +804,76 @@ export default function App({ user, onLogout, onUserUpdated }) {
       }),
     [deadlines, liveSessions, summary.avgDailyFocusSeconds, settings.rest_day_of_week, weekdayHours]
   );
+  // ---- Odds for today, the week and each deadline (dayOdds.js) ----
+  // Past days change only with the history; "now" moves once a minute.
+  const pastDays = useMemo(
+    () => prepareDays(history, new Date(), { skipBreaks: settings.skip_breaks !== false }).days,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [history, settings.skip_breaks, dayKey]
+  );
+  const budgetDays = useMemo(
+    () =>
+      new Map(
+        budgets.map((b) => [
+          b.id,
+          prepareDays(history, new Date(), { skipBreaks: settings.skip_breaks !== false, tagIds: new Set((b.tags || []).map((t) => t.id)) }).days,
+        ])
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [history, budgets, settings.skip_breaks, dayKey]
+  );
+  const oddsMinute = Math.floor((nowTick - new Date(nowTick).setHours(0, 0, 0, 0)) / 60000);
+  const doneMinutes = Math.floor(summary.todaySeconds / 60);
+  const odds = useMemo(() => {
+    const now = new Date(nowTick);
+    const state = { days: pastDays, minute: oddsMinute, done: doneMinutes };
+    const goalMinutes = settings.daily_focus_goal_seconds ? settings.daily_focus_goal_seconds / 60 : null;
+    const left = daysLeftInWeek(now);
+    const budgetOdds = new Map();
+    for (const b of budgetsWithProgress) {
+      if (!(b.tags || []).length || !(b.targetSeconds > 0)) continue;
+      const done = (b.dayTotals?.[(now.getDay() + 6) % 7] || 0) / 60;
+      const o = aheadOdds({ days: budgetDays.get(b.id) || [], minute: oddsMinute, done }, b.remainingSeconds / 60, left);
+      if (o) budgetOdds.set(b.id, o);
+    }
+    // Deadlines share the day: each needs its own hours and those of the ones
+    // due before it, the same rule as their status (capacity.js).
+    const deadlineOdds = new Map();
+    let need = 0;
+    const open = deadlinesWithProgress.filter((d) => d.status !== "done" && d.status !== "archived" && d.dueAt.getTime() > now.getTime());
+    for (const d of [...open].sort((a, b) => a.dueAt - b.dueAt)) {
+      need += d.remainingHours * 60;
+      const dueDay = new Date(d.dueAt.getFullYear(), d.dueAt.getMonth(), d.dueAt.getDate());
+      const whole = Math.round((dueDay - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+      const dueMinute = Math.min(1440, Math.ceil((d.dueAt - dueDay) / 60000));
+      const o = aheadOdds(state, need, whole === 0 ? 0 : whole - 1 + dueMinute / 1440, whole === 0 ? { untilMinute: dueMinute } : {});
+      if (o && d.remainingHours > 0) deadlineOdds.set(d.id, o);
+    }
+    const week = aheadOdds(state, 0, left);
+    return {
+      today: todayOdds(pastDays, { minute: oddsMinute, done: doneMinutes, goalMinutes }),
+      weekEndHours: week ? summary.weekSeconds / 3600 + week.expected / 60 : null,
+      budgets: budgetOdds,
+      deadlines: deadlineOdds,
+    };
+    // Once a minute is enough: nowTick itself ticks every second.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pastDays, budgetDays, oddsMinute, doneMinutes, dayKey, budgets, deadlines, settings.daily_focus_goal_seconds]);
+  // The biggest budget still open stands for "this week" on Today.
+  const mainBudget = budgetsWithProgress.filter((b) => odds.budgets.has(b.id)).sort((a, b) => b.targetSeconds - a.targetSeconds)[0];
+  const mainBudgetOdds = mainBudget ? { name: mainBudget.name, targetSeconds: mainBudget.targetSeconds, actualSeconds: mainBudget.actualSeconds, ...odds.budgets.get(mainBudget.id) } : null;
+  const weekEndBucket = odds.weekEndHours == null ? null : Math.round(odds.weekEndHours * 4) / 4;
+  // Yesterday explained, how these odds have done, and whether early days hold more.
+  const dayInsight = useMemo(() => {
+    const y = pastDays[0];
+    const isYesterday = y && Math.round((startOfToday().getTime() - y.date.getTime()) / 86400000) === 1;
+    return {
+      why: isYesterday ? whyDay(pastDays, 0) : null,
+      check: checkDays(pastDays, settings.daily_focus_goal_seconds ? settings.daily_focus_goal_seconds / 60 : null),
+      start: startEffect(pastDays),
+    };
+  }, [pastDays, settings.daily_focus_goal_seconds]);
+
   // This week's promises (budgets + deadline work) against your pace -
   // see computeWeekCommitment in capacity.js. Shown on Plan.
   const weekCommitment = useMemo(() => {
@@ -883,9 +954,10 @@ export default function App({ user, onLogout, onUserUpdated }) {
         allTimeSeconds: allTimeBucket,
         now: new Date(),
         ignoreShiftSignature,
+        weekEndHours: weekEndBucket,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [history, completedTasks, doneDeadlines, allTags, settings.rest_day_of_week, settings.skip_breaks, weekSoFarBucket, todayBucket, allTimeBucket, dayKey, ignoreShiftSignature]
+    [history, completedTasks, doneDeadlines, allTags, settings.rest_day_of_week, settings.skip_breaks, weekSoFarBucket, todayBucket, allTimeBucket, dayKey, ignoreShiftSignature, weekEndBucket]
   );
 
   // ---- Adaptive learning (learning.js; HANDOVER "Adaptive learning") ----
@@ -967,6 +1039,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
     qualityModel,
     completionModel,
     predictionScore,
+    dayInsight,
     peakWindow: rankingPeak,
     onReaction: setLearning,
     stopPoint, // set aside if corrected; `limits` has them as found, for You
@@ -1885,6 +1958,9 @@ export default function App({ user, onLogout, onUserUpdated }) {
                 insightOfTheDay={insightOfTheDay}
                 dailyGoalSeconds={settings.daily_focus_goal_seconds}
                 goalProjection={goalProjection}
+                odds={odds.today}
+                weekOdds={mainBudgetOdds}
+                whyYesterday={dayInsight.why}
                 graceEnabled={settings.streak_recovery_grace_enabled}
                 tagVocabulary={tagVocabulary}
                 userName={userFirstName}
@@ -1943,6 +2019,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
             {id === "deadlines" && (
               <DeadlinesView
                 key="deadlines"
+                odds={odds.deadlines}
                 deadlines={deadlinesWithProgress}
                 tags={tags}
                 avgDailyFocusSeconds={summary.avgDailyFocusSeconds}
@@ -1964,6 +2041,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
             {id === "plan" && (
               <PlanView
                 key="plan"
+                budgetOdds={odds.budgets}
                 budgets={budgetsWithProgress}
                 weekCommitment={weekCommitment}
                 weekPlan={weekPlan}

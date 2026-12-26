@@ -4660,11 +4660,44 @@ best" at 6%. `suggestLengthToday` now needs `check.decided` and a length finishe
 more often than not. Finishing so few planned lengths may mean the planned length
 isn't meant as a target for them: ask before building on that signal.
 
-## Proposed: more machine learning (Dec 26, 2026) - STEP 1 BUILT, 2 TO 4 NOT
+## Odds, not guesses (Dec 26, 2026, fifth round)
+
+Built after testing on the owner's real sessions (272, exported without names or
+notes). Step 2 of the plan below, widened to the day and the week because the
+owner has no active deadlines but does have a 15h weekly budget.
+
+- **`dayOdds.js` replays past days.** Today: past days weighted by how recent they
+  are (half every 14) and how alike the minutes logged by this hour are. Several
+  days: 3,000 draws of day pairs, half from recent weeks and half from everything,
+  with a fixed seed so odds don't flicker.
+- **Days are calendar days with breaks skipped** (`activeHistoryDays`), like the
+  goal, streak and budgets. The owner's gap from Oct 30 to Dec 16 was not using the
+  app; the 7-day break rule already leaves it out.
+- **Tested on 79 of the owner's days, each knowing only earlier ones.** Error on
+  the 4h goal against their usual rate: 11% lower at midnight, 40% at noon, 63% at
+  4 PM. Typical miss on the day's total: 77, 53 and 32 minutes. The 60% range held
+  58%, 70% and 81% of the time.
+- **Several days: about a third less error than "at this pace, yes or no", but
+  still hopeful in the middle.** Said 69%, happened 52%; said 48%, happened 23%.
+  `forecastBias` corrects from the app's own past misses; without it 69% meant 40%
+  over the whole history. Re-check when there are a few more months.
+- **Tried and dropped:** predicting when the next session starts (worse than a flat
+  guess) and how long a session will run (typical miss 27 minutes on a median of 34).
+- **The score on You is a replay**, worked out from sessions each time, not saved
+  forecasts. So it needs no table and starts at once, but sessions added later
+  count as if they'd been known.
+- **Deadline odds** use all focus time and the hours of deadlines due earlier, the
+  same rule as their status, so the two shouldn't contradict each other.
+- **`lengthIsTarget`** (backend qualityModel.js, `TARGET_MIN_SHARE` in profile.js):
+  the owner said planned lengths are a rough number. Under 40% reached, or under 12
+  planned sessions, stopping early teaches nothing.
+- **Not verified on a phone.** Seen in Chrome at phone size with the owner's data.
+
+## Proposed: more machine learning (Dec 26, 2026) - STEPS 1 AND 2 BUILT
 
 A plan Claude proposed when the owner asked for intelligence "close to AI or
-better". Step 1 is built (section above). The owner chose only step 1 for now, so
-ask before building 2, 3 or 4. **The paid AI coach was turned down: "never, drop
+better". Steps 1 and 2 are built (sections above). The owner passed on step 3
+(experiments) when offered it again, so ask before building 3 or 4. **The paid AI coach was turned down: "never, drop
 it from the plan". Don't propose it again.**
 
 **What is realistic.** The app can beat a general chatbot at predicting its own
@@ -4688,7 +4721,7 @@ Suggested order; none of it has a running cost:
    the ones they learned from; the most accurate one is used. Comes first:
    without it nobody can tell whether 2 to 4 made the app smarter. Compare with
    simply guessing the person's usual result, and say so when no model beats it.
-2. **Real odds for deadlines.** Play out the coming days many times using how the
+2. **Real odds for deadlines. BUILT.** Play out the coming days many times using how the
    person really works: "78% chance you finish by Wednesday. Two more hours
    tomorrow makes it 91%." Must agree with the day plan, the week view and
    what-if (one plan, one answer).

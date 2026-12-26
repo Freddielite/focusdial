@@ -1350,3 +1350,107 @@
   box-shadow: none;
   pointer-events: none;
 }
+
+/* ---------- Today, most likely (TodayOdds.jsx) ---------- */
+.fd-odds {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.fd-odds__range {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-weight: 400;
+  font-size: 30px;
+  line-height: 1.1;
+  color: var(--parchment);
+}
+
+.fd-odds__range em {
+  font-style: italic;
+  color: var(--orange);
+  white-space: nowrap;
+}
+
+.fd-odds__bar {
+  position: relative;
+  height: 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--parchment) 10%, transparent);
+}
+
+.fd-odds__band,
+.fd-odds__done {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+}
+
+.fd-odds__band {
+  background: color-mix(in srgb, var(--orange) 34%, transparent);
+}
+
+.fd-odds__done {
+  left: 0;
+  background: var(--orange);
+}
+
+.fd-odds__goal {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 2px;
+  background: var(--parchment);
+}
+
+.fd-odds__scale {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: -6px;
+  font-size: 13px;
+  color: var(--parchment-dim);
+}
+
+.fd-odds__lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fd-odds__lines li {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--parchment);
+}
+
+.fd-odds__lines li:last-child {
+  padding-bottom: 0;
+}
+
+.fd-odds__lines span {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--parchment-dim);
+}
+
+.fd-budget-card__odds {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--on-ink-dim);
+}
+
+.fd-deadline-card__odds {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--parchment);
+}

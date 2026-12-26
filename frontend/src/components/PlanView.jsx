@@ -65,7 +65,7 @@ function WeekCommitmentCard({ c }) {
   );
 }
 
-export default function PlanView({ budgets, weekPlan = null, hasWeekPins = false, onMoveWork, onResetWeek, weekCommitment = null, reminders, tags, onDataChanged, onManageBudgets }) {
+export default function PlanView({ budgets, budgetOdds = null, weekPlan = null, hasWeekPins = false, onMoveWork, onResetWeek, weekCommitment = null, reminders, tags, onDataChanged, onManageBudgets }) {
   return (
     <div className="fd-view fd-view--plan">
       <div className="fd-screen-head">
@@ -87,7 +87,7 @@ export default function PlanView({ budgets, weekPlan = null, hasWeekPins = false
 
       {weekPlan && <WeekPlanCard plan={weekPlan} hasPins={hasWeekPins} onMove={onMoveWork} onReset={onResetWeek} />}
 
-      <BudgetsView budgets={budgets} onManageBudgets={onManageBudgets} />
+      <BudgetsView budgets={budgets} odds={budgetOdds} onManageBudgets={onManageBudgets} />
 
       <RemindersView reminders={reminders} tags={tags} onDataChanged={onDataChanged} />
     </div>

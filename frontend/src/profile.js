@@ -266,12 +266,17 @@ export function estimateMultiplier(estimates, tagId) {
 // ---------------------------------------------------------------------
 // 5. Follow-through
 // ---------------------------------------------------------------------
+export const TARGET_MIN_SHARE = 0.4;
 export function computeFollowThrough(sessions, deadlineTrackRecord, now) {
   const since = now.getTime() - 60 * DAY_MS;
   const planned = sessions.filter((s) => s.planned_minutes - (s.extended_minutes || 0) > 0 && new Date(s.started_at).getTime() >= since);
   const finished = planned.filter((s) => durationSeconds(s) >= (s.planned_minutes - (s.extended_minutes || 0)) * 60 * 0.9).length;
+  // Hardly ever reached: the length is a rough number for this person, not a
+  // promise, so there's no follow-through to report (backend qualityModel.js
+  // lengthIsTarget).
+  const isTarget = planned.length >= 5 && finished / planned.length >= TARGET_MIN_SHARE;
   return {
-    planned: planned.length >= 5 ? { rate: finished / planned.length, n: planned.length } : null,
+    planned: isTarget ? { rate: finished / planned.length, n: planned.length } : null,
     deadlines:
       deadlineTrackRecord && deadlineTrackRecord.resolved >= 3
         ? { rate: deadlineTrackRecord.onTimeRatePct / 100, n: deadlineTrackRecord.resolved }
@@ -564,6 +569,8 @@ export function computeProfile({
   // corrections): it's still reported, marked ignored, but the profile
   // doesn't re-learn from it.
   ignoreShiftSignature = null,
+  // Where the week is likely to end (dayOdds.js), so every screen says the same.
+  weekEndHours = null,
 }) {
   const weekday = computeWeekdayProfile(sessions, now, { skipBreaks });
   // When the working pattern has clearly changed, the peak window is
@@ -606,6 +613,7 @@ export function computeProfile({
     }),
     changes: computeChanges(sessions, tags, now),
   };
+  if (p.forecast && weekEndHours != null) p.forecast.weekEndHours = weekEndHours;
   p.weeklyNote = buildWeeklyNote(p);
   return p;
 }

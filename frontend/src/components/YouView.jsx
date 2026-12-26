@@ -6,6 +6,7 @@ import { WEEKDAYS, rhythmShiftText } from "../profile.js";
 import { isCorrected, signatureFor, describeRankingShift, knowsNoBetter } from "../learning.js";
 import { describeTrackRecord } from "../trackRecord.js";
 import TrackRecord from "./TrackRecord.jsx";
+import { clockText } from "../oddsText.js";
 
 // The "You" page: the focus profile (profile.js) as a portrait rather
 // than a dashboard. Plain statements in the display serif, each with the
@@ -98,6 +99,7 @@ const CORRECTED_LABEL = {
   planLate: "when your plans stop happening",
   stopPoint: "when your focus dips",
   distractions: "what pulls you away",
+  dayStart: "early days holding more focus",
 };
 
 export default function YouView({ profile, userName, learned = null }) {
@@ -141,6 +143,38 @@ export default function YouView({ profile, userName, learned = null }) {
     );
   } else if (rhythmShift?.ignored) {
     correctedKeys.push("rhythmShift");
+  }
+
+  const { check: dayCheck = null, start: dayStart = null } = learned?.dayInsight || {};
+  if (dayCheck) {
+    learning.push(
+      <Note
+        key="day-check"
+        statement={
+          <>
+            My range for your day held on <em>{dayCheck.inRange} of the last {dayCheck.n}</em> days.
+          </>
+        }
+        evidence={`Those days replayed as they stood at ${clockText(16 * 60)}, knowing only the days before them. The range is meant to hold about 6 times in 10.${
+          dayCheck.goal ? ` On reaching your goal I'd have been right ${dayCheck.right} times; guessing the same every day, ${dayCheck.usualRight}.` : ""
+        }`}
+      />
+    );
+  }
+  if (dayStart && shows("dayStart", dayStart)) {
+    learning.push(
+      <Note
+        key="day-start"
+        statement={
+          <>
+            Days you start before <em>{formatHour(dayStart.hour)}</em> hold more focus.
+          </>
+        }
+        evidence={`About ${formatDuration(Math.round(dayStart.early / 5) * 300)} against ${formatDuration(Math.round(dayStart.late / 5) * 300)} on later starts, from ${dayStart.days} days. It shows they go together, not that starting early causes it.`}
+        confidence={dayStart.t >= 4 ? "high" : dayStart.t >= 3 ? "medium" : "low"}
+        onCorrect={correct("dayStart", dayStart)}
+      />
+    );
   }
 
   const lengthToday = learned?.lengthToday || null;

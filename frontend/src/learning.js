@@ -307,6 +307,23 @@ function wrap12(h) {
   return x;
 }
 
+// How bunched the hours are, 0 (all round the clock) to 1 (one moment). Early
+// mornings plus late evenings average out to the middle of the night, a time
+// nobody works, so a centre is only used when the hours really gather round it.
+export const SHIFT_MIN_BUNCHING = 0.5;
+function bunching(items) {
+  let sx = 0;
+  let sy = 0;
+  let W = 0;
+  for (const { hour, w } of items) {
+    const a = (hour / 24) * 2 * Math.PI;
+    sx += w * Math.cos(a);
+    sy += w * Math.sin(a);
+    W += w;
+  }
+  return W > 0 ? Math.hypot(sx, sy) / W : 0;
+}
+
 // Circular mean of hours (0..24) with weights.
 function circularMeanHour(items) {
   let sx = 0;
@@ -347,7 +364,7 @@ export function computeRhythmShift(sessions, now = new Date()) {
     d.seconds += secs;
     d.items.push({ hour, w: secs });
   }
-  const series = [...days.values()].sort((a, b) => (a.key < b.key ? -1 : 1)).map((d) => ({ key: d.key, hours: d.seconds / 3600, centre: circularMeanHour(d.items) }));
+  const series = [...days.values()].sort((a, b) => (a.key < b.key ? -1 : 1)).map((d) => ({ key: d.key, hours: d.seconds / 3600, items: d.items, centre: circularMeanHour(d.items) }));
   const n = series.length;
   if (n < SHIFT_MIN_DAYS_EACH_SIDE * 2) return null;
   // The newest active day must be recent: a shift in a pattern that has
@@ -355,6 +372,7 @@ export function computeRhythmShift(sessions, now = new Date()) {
   const lastMs = new Date(`${series[n - 1].key}T12:00:00`).getTime();
   if (now.getTime() - lastMs > 14 * DAY_MS) return null;
 
+  const gathered = (list) => bunching(list.flatMap((d) => d.items)) >= SHIFT_MIN_BUNCHING;
   let bestTime = null;
   let bestVolume = null;
   const minK = Math.max(SHIFT_MIN_DAYS_EACH_SIDE, n - SHIFT_MAX_RECENT_DAYS);
@@ -370,7 +388,7 @@ export function computeRhythmShift(sessions, now = new Date()) {
     const devA = meanVar(after.map((d) => wrap12(d.centre - cA)));
     const seT = Math.sqrt(devB.v / before.length + devA.v / after.length) || 1e-6;
     const tT = Math.abs(moved) / seT;
-    if (Math.abs(moved) >= SHIFT_MIN_HOURS_MOVED && tT >= SHIFT_MIN_T && (!bestTime || tT > bestTime.t)) {
+    if (Math.abs(moved) >= SHIFT_MIN_HOURS_MOVED && tT >= SHIFT_MIN_T && (!bestTime || tT > bestTime.t) && gathered(before) && gathered(after)) {
       bestTime = { k, t: tT, moved, before: cB, after: cA };
     }
 
@@ -452,5 +470,6 @@ export const signatureFor = {
   planLate: (l) => (l ? String(l.hour) : null),
   stopPoint: (s) => (s ? String(s.after) : null),
   distractions: (d) => (d ? `${d.tag?.name ?? "-"}:${d.minute ? Math.round(d.minute.at / 10) : "-"}`.slice(0, 120) : null),
+  dayStart: (e) => (e ? String(e.hour) : null),
   lengthToday: (l) => (l ? `${l.dayKey}:${l.minutes}` : null),
 };

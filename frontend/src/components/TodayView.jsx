@@ -9,6 +9,7 @@ import TasksWidget from "./TasksWidget.jsx";
 import NextUpCard from "./NextUpCard.jsx";
 import TodayTimeline from "./TodayTimeline.jsx";
 import DayDial from "./DayDial.jsx";
+import TodayOdds from "./TodayOdds.jsx";
 import { buildDayPlan } from "../dayPlan.js";
 import { startSession } from "../offline.js";
 import { postLearningEvent } from "../api.js";
@@ -38,6 +39,9 @@ export default function TodayView({
   insightOfTheDay,
   dailyGoalSeconds,
   goalProjection,
+  odds = null,
+  weekOdds = null,
+  whyYesterday = null,
   graceEnabled,
   tagVocabulary,
   userName,
@@ -185,6 +189,8 @@ export default function TodayView({
         onStartBlock={startBlock}
         startingId={startingId}
       />
+
+      <TodayOdds odds={odds} week={weekOdds} why={whyYesterday} />
 
       <div className="fd-today-grid">
         <div className={`fd-today-grid__main ${hasRunningSession || paused ? "is-running" : ""} ${next ? "has-next" : ""}`}>

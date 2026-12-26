@@ -63,7 +63,7 @@ export function describeTrackRecord({ score, focusModel, finishModel }) {
   const basis = BASIS[main.kind] || BASIS.patterns;
   // "Not ahead" and "nothing beats your usual result" say the same thing.
   const evidence = [main.kind === "usual" && main.right === main.usualRight ? null : verdict(main), basis, next].filter(Boolean).join(" ");
-  return { live, n: main.n, right: main.right, usualRight: main.usualRight, rows, evidence, recent: recentGuesses(score) };
+  return { live, n: main.n, right: main.right, usualRight: main.usualRight, rows, evidence, recent: recentGuesses(score, LIST_LENGTH, models) };
 }
 
 const SAID = {
@@ -72,9 +72,11 @@ const SAID = {
 };
 
 // The newest checked guesses, one entry per session.
-export function recentGuesses(score, limit = LIST_LENGTH) {
+export function recentGuesses(score, limit = LIST_LENGTH, models = null) {
   const bySession = new Map();
   for (const { key } of QUESTIONS) {
+    // A question the app no longer asks isn't listed.
+    if (models && !models[key]) continue;
     for (const c of score?.[key]?.calls || []) {
       if (!bySession.has(c.sessionId)) bySession.set(c.sessionId, { id: c.sessionId, startedAt: c.startedAt, tag: c.tag, guesses: [] });
       bySession.get(c.sessionId).guesses.push({ key, text: SAID[key](c), right: c.right });

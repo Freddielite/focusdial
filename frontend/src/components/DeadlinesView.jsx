@@ -1,3 +1,4 @@
+import { oddsLine } from "../oddsText.js";
 import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { spring } from "../motion.js";
@@ -503,7 +504,7 @@ function DeadlineEditForm({ deadline, tags, onCancel, onSaved }) {
   );
 }
 
-export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, avgDailyFocusWindowDays, restDayOfWeek = null, weekdayProfile = null, profile = null, onDataChanged, onSessionStarted }) {
+export default function DeadlinesView({ odds = null, deadlines, tags, avgDailyFocusSeconds, avgDailyFocusWindowDays, restDayOfWeek = null, weekdayProfile = null, profile = null, onDataChanged, onSessionStarted }) {
   const weekdayHours = weekdayProfile?.hours || null;
   const [formOpen, setFormOpen] = useState(false);
   const [title, setTitle] = useState("");
@@ -957,6 +958,11 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
                   {liveHours > 0 && <span className="fd-countdown__live-dot" title="Timer running on this tag" />} ·{" "}
                   {advice}
                 </p>
+                {remainingHours > 0 && hoursLeftLive > 0 && odds?.get(d.id) && (
+                  <p className="fd-deadline-card__odds">
+                    {oddsLine(odds.get(d.id), "of the hours fitting in before it's due")}
+                  </p>
+                )}
                 {(shareNote || tagNote) && (
                   <p className="fd-deadline-card__note">
                     {shareNote}

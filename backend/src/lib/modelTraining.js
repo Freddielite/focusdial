@@ -9,7 +9,7 @@
 // catches anything missed, e.g. a restart between a change and its fit.
 import { pool } from "../db.js";
 import { log } from "./log.js";
-import { trainQualityModel, trainCompletionModel, QUALITY_MODEL_VERSION, COMPLETION_MODEL_VERSION } from "./qualityModel.js";
+import { lengthIsTarget, trainQualityModel, trainCompletionModel, QUALITY_MODEL_VERSION, COMPLETION_MODEL_VERSION } from "./qualityModel.js";
 
 // Newest sessions a fit looks at. With a 30-day recency half-life, older
 // sessions carry almost no weight anyway.
@@ -46,7 +46,8 @@ export async function retrainUserModels(userId, { tz, now = new Date() } = {}) {
 
   const keep = (fresh, old, version) => fresh || (old?.version === version ? old : null);
   const nextQuality = keep(quality, existing[0]?.model, QUALITY_MODEL_VERSION);
-  const nextCompletion = keep(completion, existing[0]?.completion_model, COMPLETION_MODEL_VERSION);
+  // An old "will you finish?" model goes once the length turns out not to be a target.
+  const nextCompletion = lengthIsTarget(sessions) ? keep(completion, existing[0]?.completion_model, COMPLETION_MODEL_VERSION) : null;
 
   await pool.query(
     `INSERT INTO quality_models (user_id, model, completion_model, trained_at) VALUES ($1, $2, $3, now())
