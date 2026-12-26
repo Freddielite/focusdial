@@ -29,13 +29,16 @@ test("the aim: a working day and a bit, never past the goal, easier or harder wi
   const mixed = daysOf(Array.from({ length: 40 }, (_, i) => (i % 4 === 0 ? 0 : 60 + ((i * 7) % 13) * 12)));
   const aim = (record) => b.chooseAim({ days: mixed, goalMinutes: 240, record }).minutes;
   assert.ok(aim() >= 130 && aim() <= 180, `${aim()} (days off don't pull it down)`);
-  assert.ok(aim({ days: 10, hit: 1 }) < aim());
-  assert.ok(aim({ days: 10, hit: 10 }) > aim());
-  assert.equal(aim({ days: 3, hit: 0 }), aim(), "three days say nothing");
+  const after = (hits, n = 10) => b.aimRecord(Array.from({ length: n }, (_, i) => ({ target: 100, done: i < hits ? 100 : 0 })));
+  assert.ok(aim(after(1)) < aim());
+  assert.ok(aim(after(10)) > aim());
+  assert.ok(Math.abs(aim(after(6, 9)) - aim()) <= 10, "two in three reached: it stays about there");
+  assert.ok(after(0, 14).factor === 0.5 && after(14, 14).factor === 1.4, "within bounds");
   assert.deepEqual(b.chooseAim({ days: mixed, goalMinutes: 60 }), { minutes: 60, why: "goal" });
   assert.deepEqual(b.chooseAim({ days: daysOf([60, 60]), goalMinutes: 240 }), { minutes: 120, why: "start" });
   assert.ok(b.chooseAim({ days: mixed, minute: 900, done: 200, goalMinutes: 480 }).minutes >= 230, "already past it: a little more");
-  assert.deepEqual(b.aimRecord([{ target: 100, done: 96 }, { target: 100, done: 50 }, null]), { days: 2, hit: 1 });
+  const two = b.aimRecord([{ target: 100, done: 96 }, { target: 100, done: 50 }, null]);
+  assert.deepEqual([two.days, two.hit, two.factor.toFixed(3)], [2, 1, "0.917"]);
 });
 
 test("when to have the plan ready", () => {
@@ -121,4 +124,16 @@ test("asking about a silent block: after it's over, the same day, only if nothin
   assert.equal(b.askable(one, [], at(17, 30)), false, "too long ago to remember");
   assert.equal(b.askable(one, [s(10, 50, 30)], at(12)), false);
   assert.equal(b.askable(one, [s(9, 0, 60)], at(12)), true, "before it, not during");
+});
+
+test("a change of routine is seen within days; days that just vary, or one odd day, aren't one", () => {
+  const day = (i, ...starts) => ({ date: new Date(2026, 11, 13 - i), total: starts.length * 60, parts: starts.map((h) => [h * 60, h * 60 + 60, true]) });
+  const old = (from, n = 20) => Array.from({ length: n }, (_, i) => day(from + i, 9, 14));
+  assert.equal(b.routineChange(old(0)), 0);
+  assert.equal(b.routineChange([day(0, 19, 21), ...old(1)]), 0, "one evening");
+  const moved = [day(0, 19, 21), day(1, 18, 20), ...old(2)];
+  assert.equal(b.routineChange(moved), 2);
+  assert.ok(b.hourWeights(moved)[19] > 0.4 && b.hourWeights(moved)[9] === 0);
+  assert.equal(b.routineChange([day(0, 19, 21), day(1, 9, 14), day(2, 18, 20), ...old(3)]), 0, "back to usual in between");
+  assert.equal(b.routineChange(moved.slice(0, 6)), 0, "too little to compare with");
 });

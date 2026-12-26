@@ -252,7 +252,7 @@ async function run(sc) {
   const perDay = new Map();
   for (const m of phone) perDay.set(dayKey(m.t, tz), (perDay.get(dayKey(m.t, tz)) || 0) + 1);
   const busiest = Math.max(0, ...perDay.values());
-  if (busiest > 6) fail("at most 6 messages a day", `${busiest}`);
+  if (busiest > 3) fail("at most 3 messages a day", `${busiest}`);
   const log = await q(`SELECT to_char(day, 'YYYY-MM-DD') AS day, kind, text, why, data FROM brain_log WHERE user_id = $1 ORDER BY at`);
   for (const e of log) if (/NaN|undefined|null\b|Infinity|\[object/.test(`${e.text} ${e.why || ""} ${JSON.stringify(e.data?.wrong || "")}${JSON.stringify(e.data?.next || "")}`)) fail("the log reads well", `${e.text} ${e.why}`);
   const replans = new Map();

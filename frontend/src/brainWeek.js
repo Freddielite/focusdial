@@ -142,8 +142,8 @@ export function reviewWeek({ monday, sessions, plans, events, budgets, tags, res
   const did = sum(closed.map((c) => c.done)) / closed.length;
   if (hit / closed.length < 0.4) wrong.push(`My aims were too high: you reached ${hit} of ${closed.length}. They averaged ${dur(aim)}, your days ${dur(did)}.`);
   else if (did > aim * 1.3) wrong.push(`My aims were too low: they averaged ${dur(aim)}, and you did ${dur(did)}.`);
-  if (record.days >= 5 && record.hit / record.days < 0.4) next.push("Easier aims, until you reach more of them.");
-  if (record.days >= 5 && record.hit / record.days > 0.8) next.push("Harder aims. You reach nearly all of them.");
+  if (record.days >= 3 && record.factor < 0.8) next.push("Easier aims, until you reach more of them.");
+  if (record.days >= 3 && record.factor > 1.2) next.push("Harder aims. You reach most of them.");
 
   // Two-hour stretches: single hours hold too few blocks in a week.
   const slots = new Map();

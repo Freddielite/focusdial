@@ -104,8 +104,7 @@ test("a good day: planned in the morning, left alone while it goes well, closed 
   const close = (await p.log()).at(-1);
   assert.equal(close.kind, "close");
   assert.match(close.text, /^Aim reached: /);
-  assert.equal(sent.at(-1).title, "Your day is closed");
-  assert.equal(sent.length, 2, "one morning, one evening");
+  assert.equal(sent.length, 1, "all went well: nothing to say in the evening");
 });
 
 test("a bad day: every missed block is moved, messages stay few, and it ends", async () => {
@@ -115,9 +114,8 @@ test("a bad day: every missed block is moved, messages stay few, and it ends", a
   const replans = log.filter((l) => l.kind === "replan");
   assert.ok(replans.length >= 2 && replans.length <= 14, `${replans.length} changes`);
   assert.match(replans[0].why, /didn't start on time|passed without/);
-  assert.equal(sent.filter((s) => /^(Now: |In \d+ minutes: |Still time for )/.test(s.title)).length, 2);
-  assert.equal(sent.filter((s) => /^Did you do /.test(s.title)).length, 1);
-  assert.equal(sent.length, 5, sent.map((s) => s.title).join(" / "));
+  assert.equal(sent.filter((s) => /^(Now: |In \d+ minutes: |Still time for )/.test(s.title)).length, 1);
+  assert.equal(sent.length, 3, sent.map((s) => s.title).join(" / "));
   assert.match(sent.at(-1).body, /Nothing logged today\. Worked without the timer\?/i);
   const { rows } = await pool.query(`SELECT blocks, brain FROM day_plans WHERE user_id = $1`, [p.user.id]);
   assert.equal(rows[0].brain.closed.done, 0);
@@ -243,7 +241,7 @@ const events = async (p, kind) => (await pool.query(`SELECT key, data FROM brain
 test("a block that passed in silence is asked about; yes adds it once, and can be undone", async () => {
   const p = await person();
   const settings = { timezone: "Africa/Lagos" };
-  const first = (await p.run(at(14, 9))).brain.blocks[0];
+  const first = (await p.run(at(14, 9), "app")).brain.blocks[0];
   const end = new Date(new Date(first.start).getTime() + first.minutes * 60000);
   const brainNow = async () => (await pool.query(`SELECT brain FROM day_plans WHERE user_id = $1`, [p.user.id])).rows[0].brain;
   await p.run(at(14, 10, 25)); // too late to count as on time: replanned
@@ -510,4 +508,17 @@ test("lowering the goal during the day brings the aim down with it", async () =>
   assert.ok((await p.run(at(14, 9))).brain.target > 60);
   await p.c.put("/api/settings", { daily_focus_goal_seconds: 3600 });
   assert.equal((await p.run(at(14, 9, 10))).brain.target, 60);
+});
+
+test("the hours moved: plans follow within days, and it says so", async () => {
+  const p = await person();
+  // The last three days: nothing at 10 or 15 any more, all of it in the evening.
+  for (let d = 1; d <= 3; d++) {
+    const from = new Date(at(14, 0).getTime() - d * 86400000);
+    await pool.query(`DELETE FROM sessions WHERE user_id = $1 AND started_at >= $2 AND started_at < $3`, [p.user.id, from, new Date(from.getTime() + 86400000)]);
+    for (const h of [18, 19.5]) await add(p.user.id, new Date(from.getTime() + h * 3600000), 70, p.tag);
+  }
+  const { brain, learned } = await p.run(at(14, 12));
+  assert.equal(learned.movedOn.slice(0, 10), "2026-12-10"); // the 11th, in Lagos
+  assert.ok(brain.blocks.every((b) => local(b.start) >= "17:00"), brain.blocks.map((b) => local(b.start)).join());
 });

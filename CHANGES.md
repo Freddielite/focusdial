@@ -1,5 +1,14 @@
 # FocusDial upgrade: what changed
 
+## Round 19: the brain's weak spots (push only)
+
+- **A new routine is noticed within days** (`routineChange`), and older hours stop
+  counting. In simulation the first week after a switch went from 0% right hours to 63%.
+- **Aims adjust themselves**: a little up after each one reached, down twice as far
+  after a miss, but never far below a normal working day of the last two months.
+- **Half the messages**: at most two while the day runs, the morning plan included, and
+  one in the evening only if a task was moved or nothing was logged.
+
 ## Round 18: the brain, stress tested (push only)
 
 33 lives of 2 to 8 weeks (`backend/scripts/stress-brain.mjs`): steady, chaotic, ill,

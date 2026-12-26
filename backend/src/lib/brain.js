@@ -17,7 +17,7 @@ import { localDateISO, localHour, shiftToLocal } from "./time.js";
 import { quietDays } from "./comeback.js";
 import { fetchTodaysBusyBlocks, getAuthedClient, googleConfigured } from "./google.js";
 import { QUALITY_MODEL_VERSION } from "./qualityModel.js";
-import { aimRecord, askable, backOff, chooseAim, dayWithRoom, findSlump, hourWeights, planBlocks, samePlan, splitBlocks, usualSession, wakeHour, whyReplan } from "../brain/shared/brainPlan.js";
+import { aimRecord, askable, backOff, chooseAim, dayWithRoom, findSlump, hourWeights, planBlocks, routineChange, samePlan, splitBlocks, usualSession, wakeHour, whyReplan } from "../brain/shared/brainPlan.js";
 import { REMIND_AT, SUGGEST_AFTER, blockResults, chooseOption, hourWorth, messageResults, whatLearned } from "../brain/shared/brainLearn.js";
 import { REVIEW_MIN_DAYS, dateKey, mondayOf, planWeek, reviewWeek, weekSlips } from "../brain/shared/brainWeek.js";
 import { chanceText, prepareDays, todayOdds } from "../brain/shared/dayOdds.js";
@@ -36,6 +36,10 @@ const NEW_DAY_HOUR = 4;
 // The last hour the day can be closed in with a message.
 const LATEST_CLOSE_HOUR = 23;
 const MAX_BLOCK_MESSAGES = 2;
+// Two while the day runs, the morning plan included; the evening may add one, and
+// only if it has something to say.
+const DAY_MESSAGES = 2;
+const hasRoom = (brain) => (brain.sent || 0) < DAY_MESSAGES;
 const MESSAGE_GAP_MINUTES = 45;
 let rng = Math.random;
 export function _setBrainRngForTests(fn) {
@@ -195,7 +199,10 @@ function think({ data, settings, busy, now, dayKey }) {
   // Learned from its own results so far; "That's not right" sets aside what
   // came before it.
   const usualHours = hourWeights(days);
-  const results = blockResults(data.events, corrections.blockOdds?.at, live);
+  // A new routine: what blocks did before it says nothing about it.
+  const changed = routineChange(days);
+  const movedOn = changed ? days.filter((d) => d.total >= 20)[changed - 1].date : null;
+  const results = blockResults(data.events, corrections.blockOdds?.at, live).filter((r) => !movedOn || new Date(r.at) >= movedOn);
   const reminders = messageResults(data.events, live, "block", now, corrections.reminderTiming?.at);
   const more = messageResults(data.events, live, "more", now, corrections.oneMoreTiming?.at);
   const weekday = now.getDay();
@@ -219,7 +226,7 @@ function think({ data, settings, busy, now, dayKey }) {
     weights: hourWorth({ results, usualHours, weekday, now }),
     reminders,
     more,
-    learned: whatLearned({ results, usualHours, now, reminders, more, startHour: start, endHour: end }),
+    learned: { ...whatLearned({ results, usualHours, now, reminders, more, startHour: start, endHour: end }), movedOn: movedOn?.toISOString() || null },
     usual,
     week,
     live,
@@ -238,7 +245,7 @@ const AIM_WHY = {
   likely: "A little more than your usual working day.",
   slump: "You've slowed down lately, so today is small on purpose.",
   easier: "The last aims were mostly missed, so I've made it easier.",
-  harder: "You've reached nearly every aim lately, so I've raised it.",
+  harder: "You've reached most aims lately, so I've raised it.",
 };
 const REPLAN_WHY = {
   late: (r) => (r.count > 1 ? `${r.count} blocks passed without starting.` : `“${r.title}” didn't start on time.`),
@@ -327,7 +334,7 @@ async function makePlan({ userId, day, settings, data, mind, now, tz, quietly, l
     userId,
     day,
     null,
-    { ...(mind.slump ? { slump: { recent: Math.round(mind.slump.recent), usual: Math.round(mind.slump.usual) } } : {}), ...(light ? { light: true } : {}), target: plan.aim.minutes, why: plan.why, blocks: plan.blocks, due: mind.dueToday.map((t) => t.id), mark: mind.sessionMark, messages: [], messagedAt: loud ? now.toISOString() : null, madeAt: now.toISOString() },
+    { ...(mind.slump ? { slump: { recent: Math.round(mind.slump.recent), usual: Math.round(mind.slump.usual) } } : {}), ...(light ? { light: true } : {}), target: plan.aim.minutes, why: plan.why, blocks: plan.blocks, due: mind.dueToday.map((t) => t.id), mark: mind.sessionMark, messages: [], sent: loud ? 1 : 0, messagedAt: loud ? now.toISOString() : null, madeAt: now.toISOString() },
     plan.blocks
   );
   if (!brain) return null;
@@ -423,9 +430,9 @@ async function remind({ userId, day, settings, brain, data, mind, now, tz }) {
   const arms = brain.arms || {};
   let option = arms[block.start];
   if (option === undefined) {
-    if (since < -12 || since > 5 || Object.keys(arms).length >= MAX_BLOCK_MESSAGES || spoke(brain, now, MESSAGE_GAP_MINUTES)) return brain;
+    if (!hasRoom(brain) || since < -12 || since > 5 || Object.keys(arms).length >= MAX_BLOCK_MESSAGES || spoke(brain, now, MESSAGE_GAP_MINUTES)) return brain;
     option = chooseOption(mind.reminders, REMIND_AT, rng);
-    const chosen = await save(userId, day, brain, { ...brain, arms: { ...arms, [block.start]: option } });
+    const chosen = await save(userId, day, brain, { ...brain, arms: { ...arms, [block.start]: option }, sent: (brain.sent || 0) + (option === "held" ? 0 : 1) });
     if (!chosen) return brain;
     brain = chosen;
     const held = option === "held";
@@ -452,11 +459,11 @@ async function suggest({ userId, day, settings, brain, data, mind, now, tz }) {
   const ended = new Date(last.ended_at);
   const since = (now - ended) / MIN;
   if (!brain.more) {
-    if (since > 14 || ended - new Date(last.started_at) < 15 * MIN) return brain;
+    if (!hasRoom(brain) || since > 14 || ended - new Date(last.started_at) < 15 * MIN) return brain;
     const next = inZone(tz, () => splitBlocks(brain.blocks, mind.todaySessions, data.tasks, now).pending[0]);
     if (next && new Date(next.block.start) - ended < 60 * MIN) return brain; // the plan has it covered
     const option = chooseOption(mind.more, SUGGEST_AFTER, rng);
-    const chosen = await save(userId, day, brain, { ...brain, more: { end: last.ended_at, option } });
+    const chosen = await save(userId, day, brain, { ...brain, more: { end: last.ended_at, option }, sent: (brain.sent || 0) + (option === "held" ? 0 : 1) });
     if (!chosen) return brain;
     brain = chosen;
     const held = option === "held";
@@ -485,8 +492,8 @@ async function ask({ userId, day, settings, brain, mind, now, tz }, speak) {
     return brain.ask && !askable(brain.ask, mind.todaySessions, now) ? (await save(userId, day, brain, { ...brain, ask: null })) || brain : brain;
   }
   if (brain.ask?.start === block.start) return brain;
-  const aloud = speak && !brain.asked && (!brain.messagedAt || now - new Date(brain.messagedAt) >= MESSAGE_GAP_MINUTES * MIN);
-  const saved = await save(userId, day, brain, { ...brain, ask: block, ...(aloud ? { asked: true, messagedAt: now.toISOString() } : {}) });
+  const aloud = speak && !brain.asked && hasRoom(brain) && (!brain.messagedAt || now - new Date(brain.messagedAt) >= MESSAGE_GAP_MINUTES * MIN);
+  const saved = await save(userId, day, brain, { ...brain, ask: block, ...(aloud ? { asked: true, sent: (brain.sent || 0) + 1, messagedAt: now.toISOString() } : {}) });
   if (!saved || !aloud) return saved || brain;
   const when = inZone(tz, () => `${clock(block.start)} to ${clock(new Date(new Date(block.start).getTime() + block.minutes * MIN))}`);
   await tell(userId, settings, { title: `Did you do ${block.title}?`, body: `It was planned for ${when}, and nothing's logged. If you worked, add it with one tap.`, tag: "brain-ask" });
@@ -569,7 +576,8 @@ async function closeDay({ userId, day, settings, brain, data, mind, now, tz, lat
   }
   // Sunday's message is the week's review; a rest day has none.
   const reviewed = !late && inZone(tz, () => now.getDay() === 0) && closedThisWeek(data, now, tz) + 1 >= REVIEW_MIN_DAYS;
-  if (!late && !brain.light && !resting && !reviewed) {
+  // Only when there's something to know or do; the rest is in the app.
+  if (!late && !brain.light && !resting && !reviewed && (facts.moves.length > 0 || facts.done === 0)) {
     const body = facts.done > 0 ? `${facts.text}${facts.moved}` : `Nothing logged today. Worked without the timer? Add it now.${facts.moved}`;
     await tell(userId, settings, { title: "Your day is closed", body, tag: "brain-close" });
   }

@@ -91,7 +91,7 @@ test("the review: too few days says nothing; otherwise what was wrong and what f
   assert.equal(review({ plans: [closed(14, 100, 50), closed(15, 100, 50)] }), null);
   const events = [14, 15, 16, 17].map((d, i) => ({ kind: "block", day: `2026-12-${d}`, data: { hour: 14.5, status: i ? "missed" : "done" } }));
   const sessions = [...past(), ...[14, 15, 16, 19].map((d) => s(d, 9, 90))];
-  const r = review({ sessions, events, restDay: 6, plans: [14, 15, 16, 17, 18].map((d) => closed(d, 180, d === 14 ? 180 : 60)), record: { days: 8, hit: 2 } });
+  const r = review({ sessions, events, restDay: 6, plans: [14, 15, 16, 17, 18].map((d) => closed(d, 180, d === 14 ? 180 : 60)), record: { days: 8, hit: 2, factor: 0.5 } });
   assert.equal(r.week, "2026-12-14");
   assert.equal(r.total, 360);
   assert.equal(r.last, 420);

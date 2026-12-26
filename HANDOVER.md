@@ -4838,8 +4838,23 @@ some hours and not others, or when a routine changes. The variant was picked on 
 same tests: judge it again on fresh data. `judgeOdds` compared unfairly before (the
 learned odds won just by knowing that blocks fail in general); both now start level.
 
-**Known and left alone:** after a sudden switch it is still wrong for one to two weeks;
-an hour nobody has ever worked is never suggested.
+**Known and left alone:** an hour nobody has ever worked is never suggested.
+
+### Weak spots fixed (twelfth round)
+
+- **Routine change** (`brainPlan.js routineChange`): the latest 2 to 14 worked days, each
+  with under 75% of its time in hours that used to hold work, and under 45% together.
+  Then `hourWeights` and block results start from there. Never fired in seven of the
+  owner's real weeks, once in 16 made-up loose routines.
+- **Aims** (`aimRecord().factor`): x1.1 after a hit, /1.2 after a miss, over 14 days,
+  within 0.5 to 1.4; replaces the easier/harder steps. Never under 65% of the median
+  worked day of the last 60 (`LEAST_SHARE`): without that, someone who works to the aim
+  spiralled down to 39 minutes. Owner's good weeks, replayed: 19 of 34 reached (was 17),
+  aims about 15 minutes smaller. His days vary from 0 to 6 hours, so don't expect much
+  more from any rule that has to say one number in the morning.
+- **Messages** (`DAY_MESSAGES`, `brain.sent`): the slot is taken when a reminder is
+  chosen, so what's learned from held-back ones stays fair. Simulated: 3 to 4 a day
+  before, under 2 now. Reminder timing is therefore learned about half as fast.
 
 ## The running session lives in the day card (Dec 26, 2026)
 

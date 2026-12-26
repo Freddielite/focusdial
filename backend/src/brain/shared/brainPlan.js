@@ -34,8 +34,41 @@ const median = (v) => {
 // Days until a day counts half. Short, so a new routine shows within two weeks
 // (30 took over three), and long enough not to chase one odd day.
 const HOURS_HALF_LIFE = 10;
-/** 24 numbers, 1 for the busiest hour: how much gets done in each. */
+/** 24 numbers, 1 for the busiest hour: how much gets done in each. After a
+ *  change of routine (routineChange), only the days since. */
 export function hourWeights(days) {
+  const k = routineChange(days);
+  return hoursOf(k ? days.filter((d) => d.total >= WORKED_MINUTES).slice(0, k) : days);
+}
+
+// The new hours have to be this far off the old ones: a wide margin, because
+// someone whose days just vary mustn't lose their history over it.
+const SAME_HOURS = 0.45;
+const OLD_DAYS = 7;
+/** Did the hours move to another part of the day? The number of worked days
+ *  since, or 0. Work counts as "the same" in hours that used to hold a fair
+ *  share of it. Tried on the owner's weeks: never once in seven of them. */
+export function routineChange(days) {
+  const worked = days.filter((d) => d.total >= WORKED_MINUTES);
+  for (let k = Math.min(14, worked.length - OLD_DAYS); k >= 2; k--) {
+    const old = hoursOf(worked.slice(k));
+    let same = 0;
+    let all = 0;
+    let eachDay = true;
+    for (const d of worked.slice(0, k)) {
+      let own = 0;
+      for (const [a, b] of d.parts)
+        for (let h = Math.floor(a / 60); h < 24 && h * 60 < b; h++) own += Math.max(0, Math.min(b, (h + 1) * 60) - Math.max(a, h * 60)) * Math.min(1, old[h] / 0.35);
+      same += own;
+      all += d.total;
+      if (own >= d.total * 0.75) eachDay = false; // that day was as before
+    }
+    if (eachDay && same < all * SAME_HOURS) return k;
+  }
+  return 0;
+}
+
+function hoursOf(days) {
   const out = new Array(24).fill(0);
   days.forEach((d, i) => {
     const w = 0.5 ** (i / HOURS_HALF_LIFE);
@@ -98,10 +131,18 @@ const LIGHT_AIM = 0.6; // on a rest day
 // ---------------------------------------------------------------------
 // The aim
 // ---------------------------------------------------------------------
+const AIM_UP = 1.1;
+const AIM_DOWN = 1.2;
+const LEAST_SHARE = 0.65;
 /** How the last aims went. closed: [{ target, done }], newest first. */
 export function aimRecord(closed) {
   const last = closed.filter((c) => c && c.target > 0).slice(0, 14);
-  return { days: last.length, hit: last.filter((c) => c.done >= c.target * 0.95).length };
+  const reached = (c) => c.done >= c.target * 0.95;
+  // What the next aim is multiplied by: a little up after each one reached, down
+  // twice as far after a miss. That settles where about two in three are reached,
+  // whoever it is.
+  const factor = Math.exp(last.reduce((a, c) => a + (reached(c) ? Math.log(AIM_UP) : -Math.log(AIM_DOWN)), 0));
+  return { days: last.length, hit: last.filter(reached).length, factor: Math.min(1.4, Math.max(0.5, factor)) };
 }
 
 /**
@@ -116,16 +157,16 @@ export function chooseAim({ days, minute = 0, done = 0, goalMinutes = null, reco
   const o = worked.length >= MIN_DAYS ? todayOdds(worked, { minute, done, goalMinutes }) : null;
   if (!o && light) return { minutes: 60, why: "rest" };
   if (!o) return { minutes: Math.min(goalMinutes || Infinity, Math.max(round10(done) + 30, Math.min(goalMinutes || 120, 120))), why: "start" };
-  const rate = record.days >= 5 ? record.hit / record.days : null;
-  // Missed nearly every time: the likely day is too much as well.
-  const ease = record.days >= 7 && rate < 0.25 ? 0.85 : 1;
-  const reach = rate == null ? 0.33 : rate < 0.4 ? 0 : rate > 0.8 ? 0.66 : 0.33;
+  const factor = record.factor ?? 1;
   // In the morning a usual day counts too, whatever hour its work was done at:
   // after a flight, or a change of routine, "what's usually still to come at
   // this hour" says next to nothing.
   const floor = minute < 12 * 60 && done < 30 ? median(worked.slice(0, 30).map((d) => d.total)) * 0.75 : 0;
-  let minutes = round10(Math.max(floor, o.mid + (o.high - o.mid) * reach) * ease);
-  if (slump) return { minutes: Math.min(goalMinutes || Infinity, Math.max(30, round10(done) + 30, round10(minutes * SLUMP_AIM))), why: "slump" };
+  // Whoever works to the aim does less when it drops, which would drop it again.
+  // So never far below what a working day has been over the last two months.
+  const least = median(worked.slice(0, 60).map((d) => d.total)) * LEAST_SHARE;
+  let minutes = round10(Math.max(least, Math.max(floor, o.mid + (o.high - o.mid) / 6) * factor));
+  if (slump) return { minutes: Math.min(goalMinutes || Infinity, Math.max(30, round10(done) + 30, round10(minutes * Math.min(1, SLUMP_AIM / Math.min(1, factor))))), why: "slump" };
   minutes = Math.max(minutes, round10(done) + 30, 30);
   // A rest day that turned into a working one: something small.
   if (light) return { minutes: Math.min(goalMinutes || Infinity, Math.max(30, round10(o.mid * LIGHT_AIM))), why: "rest" };
@@ -137,7 +178,7 @@ export function chooseAim({ days, minute = 0, done = 0, goalMinutes = null, reco
     if (raised >= minutes + 10) return { minutes: raised, why: "week" };
   }
   if (goalMinutes && minutes >= goalMinutes) return { minutes: goalMinutes, why: "goal" };
-  return { minutes, why: rate == null ? "likely" : rate < 0.4 ? "easier" : rate > 0.8 ? "harder" : "likely" };
+  return { minutes, why: factor < 0.8 ? "easier" : factor > 1.2 ? "harder" : "likely" };
 }
 
 // ---------------------------------------------------------------------
