@@ -1,5 +1,12 @@
 # FocusDial upgrade: what changed
 
+## Fix: saved day plans never worked on the live server (push only)
+
+- The live database had an older `day_plans` table with other columns, so 013 and
+  020 skipped it and saving or reading plans failed quietly. Migration 023 sets
+  the old table aside as `day_plans_before_023` and makes the right one. The
+  evening review, week moves and the learned plan size start collecting from now.
+
 ## Fix: "Everything in your account" failing completely (push only)
 
 - One part that can't be read no longer fails the whole download. It's left out,

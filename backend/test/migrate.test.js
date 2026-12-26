@@ -1,6 +1,6 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { startServer } from "./helpers.js";
+import { signUp, startServer } from "./helpers.js";
 import { findPending, migrateUp, migrateDown, pendingMigrations } from "../src/migrate.js";
 import { pool } from "../src/db.js";
 
@@ -27,9 +27,33 @@ test("on a real database: runs it, records it, and only once", async () => {
   const { rows } = await pool.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'sessions' AND column_name = 'pulled_minutes'");
   assert.equal(rows.length, 1);
   assert.deepEqual(await migrateUp(), []);
+  assert.equal(await migrateDown(), "023_day_plans_rebuild.js");
   assert.equal(await migrateDown(), "022_session_predictions.js");
   assert.equal(await migrateDown(), "021_pulled_minutes.js");
   await pool.query("DELETE FROM schema_migrations WHERE version = '021'");
   await migrateUp();
   assert.deepEqual(await pendingMigrations(), []);
+});
+
+test("a day_plans table from another change is set aside, not lost, and plans work again", async () => {
+  await pool.query("ALTER TABLE day_plans RENAME TO day_plans_real");
+  await pool.query("CREATE TABLE day_plans (id SERIAL PRIMARY KEY, user_id UUID, plan_date DATE NOT NULL, items JSONB)");
+  await pool.query("INSERT INTO day_plans (plan_date, items) VALUES ('2026-12-01', '[1]')");
+  const { c } = await signUp(srv.base);
+  assert.equal((await c.get("/api/day-plans")).status, 500, "the live failure");
+
+  await pool.query("DELETE FROM schema_migrations WHERE version = '023'");
+  assert.deepEqual(await migrateUp(), ["023_day_plans_rebuild.js"]);
+  const today = new Date().toISOString().slice(0, 10);
+  const block = { title: "Write", start: new Date().toISOString(), minutes: 25 };
+  assert.equal((await c.put(`/api/day-plans/${today}`, { blocks: [block] })).status, 200);
+  assert.equal((await c.get("/api/day-plans")).body.length, 1);
+  assert.equal((await c.get("/api/account/export")).body.not_included, undefined);
+  assert.equal((await pool.query("SELECT 1 FROM day_plans_before_023")).rowCount, 1, "old rows kept");
+
+  // On a healthy database it changes nothing.
+  await pool.query("DELETE FROM schema_migrations WHERE version = '023'");
+  await migrateUp();
+  assert.equal((await c.get("/api/day-plans")).body.length, 1);
+  await pool.query("DROP TABLE day_plans_before_023, day_plans_real");
 });

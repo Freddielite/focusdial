@@ -4581,7 +4581,10 @@ browser and installed-web-app versions.
   small stubs for androidx and Capacitor. The Gradle build and a phone test are
   still to do.
 
-**Migration numbers:** see "Migrations by name" below; the next free number is 023.
+**Migration numbers:** see "Migrations by name" below; the next free number is 024.
+**`CREATE TABLE IF NOT EXISTS` doesn't check columns:** the live database had a
+different `day_plans`, so 013 and 020 "ran" and changed nothing. 023 fixed it;
+the old rows are in `day_plans_before_023`. Plans were only saved from then on.
 
 ## Pages side by side (Dec 26, 2026, third round)
 
@@ -4699,4 +4702,4 @@ Suggested order; none of it has a running cost:
    fallback. Speed in the Android WebView is unknown; try that before the rest.
 
 **Rules for all of it:** every finding on You stays correctable, nothing is
-claimed below its minimum data, and new tables start at migration 023.
+claimed below its minimum data, and new tables start at migration 024.
