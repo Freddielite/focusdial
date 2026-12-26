@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { startServer, signUp, pool } from "./helpers.js";
-import { checkPlanBlocks } from "../src/routes/cron.js";
+import { checkPlanBlocks, checkPlanNudge } from "../src/routes/cron.js";
 
 let srv;
 before(async () => (srv = await startServer()));
@@ -157,4 +157,67 @@ test("the cron tick runs it for a user with a locked plan", async () => {
   assert.equal(resultFor(r, user.id)?.planNotified, 1, JSON.stringify(resultFor(r, user.id)));
   const again = await tick();
   assert.equal(resultFor(again, user.id)?.planNotified, 0);
+});
+
+// ---- the "plan your day" nudge ----
+
+// A user whose active window opened a few minutes ago, who has focused lately
+// but not yet today.
+async function nudgeUser({ recent = true, startsInHours = 0 } = {}) {
+  const { c, user } = await newUser();
+  const h = new Date().getUTCHours();
+  const start = (h + startsInHours) % 24;
+  const end = start === 23 ? 24 : Math.min(24, start + 4);
+  const put = await c.put("/api/settings", { timezone: "UTC", active_hours_start: start, active_hours_end: Math.max(end, start + 1), automation_plan_nudge: true });
+  assert.ok(put.status < 300, JSON.stringify(put.body));
+  if (recent) {
+    const ended = new Date(Date.now() - 48 * 3600000);
+    const started = new Date(ended.getTime() - 30 * 60000);
+    await c.post("/api/sessions", { started_at: started.toISOString(), ended_at: ended.toISOString() });
+  }
+  return { c, user };
+}
+const settingsRow = async (userId) => (await pool.query(`SELECT * FROM settings WHERE user_id = $1`, [userId])).rows[0];
+const nudge = async (user) => checkPlanNudge(user.id, "Freddie", UTC, await settingsRow(user.id));
+
+test("the morning nudge goes out once, early in the active window, for someone who has been focusing", async () => {
+  const { user } = await nudgeUser();
+  assert.equal(await nudge(user), true);
+  assert.equal(await nudge(user), false, "once a day");
+  const { rows } = await pool.query(`SELECT to_char(last_plan_nudge_date, 'YYYY-MM-DD') AS d FROM settings WHERE user_id = $1`, [user.id]);
+  assert.equal(rows[0].d, new Date().toISOString().slice(0, 10));
+});
+
+test("no morning nudge: setting off, outside the window, already planned, already working, or gone quiet", async () => {
+  const off = await nudgeUser();
+  await off.c.put("/api/settings", { automation_plan_nudge: false });
+  assert.equal(await nudge(off.user), false, "switched off");
+
+  const later = await nudgeUser({ startsInHours: 3 });
+  assert.equal(await nudge(later.user), false, "the active window hasn't opened yet");
+
+  const planned = await nudgeUser();
+  await planned.c.put(`/api/plans/${dayKey()}`, { blocks: [block("a", inMin(120))], locked: false });
+  assert.equal(await nudge(planned.user), false, "already has a plan today");
+
+  const working = await nudgeUser();
+  const started = await working.c.post("/api/sessions/start", {});
+  assert.ok(started.status < 300);
+  assert.equal(await nudge(working.user), false, "already working");
+
+  const quiet = await nudgeUser({ recent: false });
+  assert.equal(await nudge(quiet.user), false, "no focus in two weeks");
+});
+
+test("the tick runs the nudge and reports it", async () => {
+  const { user } = await nudgeUser();
+  const r = await tick();
+  assert.equal(resultFor(r, user.id)?.planNudged, true, JSON.stringify(resultFor(r, user.id)));
+  assert.equal(resultFor(await tick(), user.id)?.planNudged, false);
+});
+
+test("the nudge is on by default and is part of the notification levels", async () => {
+  const { c } = await newUser();
+  const s = (await c.get("/api/settings")).body;
+  assert.equal(s.automation_plan_nudge, true);
 });

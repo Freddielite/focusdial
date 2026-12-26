@@ -179,6 +179,46 @@ export function collectPlanItems({ ranked = [], budgetsProgress = [], deadlinesP
   return items.sort((a, b) => b.priority - a.priority);
 }
 
+// ---- carrying yesterday's missed work over ----------------------------
+
+export const CARRIED = "Carried over from yesterday";
+
+/**
+ * Work from yesterday's locked plan that didn't get done goes into today's
+ * items with a high priority and the reason "Carried over from yesterday".
+ * Only what still makes sense is carried:
+ *  - a task block, if the task is still open;
+ *  - a budget/deadline block, if today's items still ask for that work (it
+ *    just gets bumped), so finished or satisfied work isn't resurrected;
+ *  - never something that was itself already carried (once is a nudge, twice
+ *    means it isn't getting done: the budgets and deadlines will say if it matters).
+ */
+export function applyCarryOver(items, pastPlans, sessions, { openTaskIds = new Set(), now = new Date() } = {}) {
+  const yesterday = isoDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
+  const plan = pastPlans.find((p) => p.date === yesterday && p.locked_at);
+  if (!plan) return items;
+  const out = items.map((i) => ({ ...i }));
+  const bump = (item, minutes) => {
+    item.priority = Math.max(item.priority, 0.97);
+    item.minutes = Math.max(item.minutes, minutes);
+    item.reason = CARRIED;
+  };
+  for (const b of plan.blocks || []) {
+    if (blockStatus(b, sessions, now) === "done") continue;
+    if ((b.reason || "").startsWith(CARRIED)) continue;
+    if (b.task_id) {
+      if (!openTaskIds.has(b.task_id)) continue;
+      const same = out.find((i) => i.taskId === b.task_id);
+      if (same) bump(same, b.minutes);
+      else out.push({ key: `carry:${b.id}`, title: b.title, taskId: b.task_id, tagId: b.tag_id ?? null, minutes: b.minutes, deep: b.kind === "deep", priority: 0.97, reason: CARRIED });
+      continue;
+    }
+    const same = out.find((i) => !i.taskId && ((b.tag_id && i.tagId === b.tag_id) || i.title === b.title));
+    if (same) bump(same, b.minutes);
+  }
+  return out.sort((a, b) => b.priority - a.priority);
+}
+
 // ---- free time -------------------------------------------------------
 
 // Free [start, end) intervals (ms) inside [from, to], after removing busy

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildGamePlan, collectPlanItems, freeIntervals, blockStatus, planSummary, isoDay, followThrough, planBlockMinutes, capFactorFor, hourBonusFor, planInsight, INTENSITY, MIN_BLOCKS_TO_LEARN, MIN_BLOCK_MINUTES, BREAK_MINUTES } from "../src/gamePlan.js";
+import { buildGamePlan, collectPlanItems, freeIntervals, blockStatus, planSummary, isoDay, followThrough, planBlockMinutes, applyCarryOver, CARRIED, capFactorFor, hourBonusFor, planInsight, INTENSITY, MIN_BLOCKS_TO_LEARN, MIN_BLOCK_MINUTES, BREAK_MINUTES } from "../src/gamePlan.js";
 
 const at = (h, m = 0) => new Date(2026, 11, 21, h, m, 0); // Monday 21 Dec 2026, local
 const pts = (fn) => Array.from({ length: 13 }, (_, i) => ({ hour: 9 + i, raw: fn(9 + i), p: fn(9 + i) }));
@@ -198,4 +198,42 @@ test("block length comes from the all-day sweet spot, not 'right now' or tiny se
   assert.equal(planBlockMinutes({ sessions: [] }), 50);
   assert.equal(planBlockMinutes({ sweetSpot: { minutes: 200 } }), 90, "clamped");
   assert.equal(planBlockMinutes({ sweetSpot: { minutes: 5 } }), 25);
+});
+
+// ---- carrying over ----
+const yesterdayPlan = (blocks, locked = true) => ({ date: "2026-12-21", locked_at: locked ? "x" : null, blocks });
+const yBlock = (id, h, extra = {}) => ({ id, start: day(21, h).toISOString(), end: day(21, h, 60).toISOString(), minutes: 60, title: "Dev work", kind: "deep", task_id: null, tag_id: null, reason: "Behind", ...extra });
+const NOW22 = day(22, 8);
+
+test("a missed task block comes back today, high priority, if the task is still open", () => {
+  const plan = yesterdayPlan([yBlock("a", 10, { title: "Fix bug", task_id: "k1", tag_id: "t1" })]);
+  const open = applyCarryOver([deep("Other", 50, 0.6)], [plan], [], { openTaskIds: new Set(["k1"]), now: NOW22 });
+  assert.equal(open[0].title, "Fix bug");
+  assert.equal(open[0].reason, CARRIED);
+  assert.equal(open[0].taskId, "k1");
+  assert.equal(open.length, 2);
+  const closed = applyCarryOver([deep("Other", 50, 0.6)], [plan], [], { openTaskIds: new Set(), now: NOW22 });
+  assert.equal(closed.length, 1, "a finished task isn't resurrected");
+});
+
+test("a missed budget block bumps the matching item instead of adding a duplicate, and is dropped when nothing asks for it", () => {
+  const plan = yesterdayPlan([yBlock("a", 10, { title: "Dev work", tag_id: "t1" })]);
+  const mine = [{ ...deep("Dev work", 45, 0.8), tagId: "t1", reason: "Part of your Dev work budget" }];
+  const out = applyCarryOver(mine, [plan], [], { now: NOW22 });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].reason, CARRIED);
+  assert.ok(out[0].priority >= 0.97);
+  assert.equal(out[0].minutes, 60, "at least what was planned yesterday");
+  assert.equal(applyCarryOver([deep("Something else", 45, 0.8)], [plan], [], { now: NOW22 }).length, 1, "no matching work today: not carried");
+});
+
+test("done blocks, unlocked plans, other days and already-carried blocks are not carried", () => {
+  const items = [{ ...deep("Dev work", 45, 0.8), tagId: "t1" }];
+  const done = yesterdayPlan([yBlock("a", 10, { tag_id: "t1" })]);
+  const worked = [{ started_at: day(21, 10).toISOString(), ended_at: day(21, 10, 55).toISOString() }];
+  assert.equal(applyCarryOver(items, [done], worked, { now: NOW22 })[0].reason, "Behind", "done: untouched");
+  assert.equal(applyCarryOver(items, [yesterdayPlan([yBlock("a", 10, { tag_id: "t1" })], false)], [], { now: NOW22 })[0].reason, "Behind", "unlocked");
+  assert.equal(applyCarryOver(items, [{ ...done, date: "2026-12-19" }], [], { now: NOW22 })[0].reason, "Behind", "not yesterday");
+  const again = yesterdayPlan([yBlock("a", 10, { tag_id: "t1", reason: `${CARRIED}, in your peak window` })]);
+  assert.equal(applyCarryOver(items, [again], [], { now: NOW22 })[0].reason, "Behind", "carried once, not forever");
 });

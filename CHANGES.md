@@ -1,5 +1,23 @@
 # FocusDial upgrade: what changed
 
+## Missed blocks carry over; morning "plan your day" nudge (web + backend, no APK)
+
+- **Carry-over.** Yesterday's locked plan, blocks that weren't done: a task block
+  comes back today if the task is still open; a budget/deadline block bumps the
+  matching item (priority 0.97, reason "Carried over from yesterday") if today
+  still needs that work, so finished or satisfied work isn't resurrected. Carried
+  once only (a block already carried isn't carried again). `applyCarryOver` in
+  `gamePlan.js`.
+- **Morning nudge.** New setting `automation_plan_nudge` (migration
+  `014_plan_nudge.js`, default on; people already on the Quiet level get it off;
+  part of the Balanced/Everything levels and a row in Settings). Within the first
+  90 minutes of the person's active hours, one push "Plan your day" that opens the
+  Game Plan builder (`/?tab=today&plan=1`). Only if they've focused in the last 14
+  days, haven't built a plan today, haven't started working today, and not twice
+  in a day (`last_plan_nudge_date`, claimed before sending). `checkPlanNudge` in
+  `routes/cron.js`; tests in `backend/test/game-plan.test.js`.
+
+
 ## Game Plan round 2, week card, notification that clears itself (needs a new APK)
 
 - **Notification no longer outlives its session.** Native: while a session runs,

@@ -8,7 +8,7 @@ import { useDeviceName } from "../hooks/useDeviceName.js";
 import { getPushStatus, enablePush } from "../push.js";
 import { classifyTagType, estimateHintMinutes } from "../priorityEngine.js";
 import { computeAvgDailyFocusSeconds } from "../analytics.js";
-import { buildGamePlan, collectPlanItems, planSummary, isoDay, followThrough, capFactorFor, hourBonusFor, planInsight, planBlockMinutes, INTENSITY, DEFAULT_CAP_MINUTES } from "../gamePlan.js";
+import { buildGamePlan, collectPlanItems, planSummary, isoDay, followThrough, capFactorFor, hourBonusFor, planInsight, planBlockMinutes, applyCarryOver, INTENSITY, DEFAULT_CAP_MINUTES } from "../gamePlan.js";
 
 // Game Plan: today's focus blocks. gamePlan.js decides what goes where; the
 // server (routes/plans.js) stores a locked plan and notifies at each block
@@ -75,7 +75,7 @@ function usePlanBuilder({ model, history, todaySessions, budgetsProgress, deadli
       const tagMinutes = new Map([...tagTypical].map(([id, v]) => [id, Math.round((v.medianSeconds || 0) / 60)]));
       const avgDaily = computeAvgDailyFocusSeconds(allSessions, now);
       const capMinutes = dailyGoalSeconds > 0 ? dailyGoalSeconds / 60 : avgDaily > 0 ? (avgDaily / 60) * 1.15 : DEFAULT_CAP_MINUTES;
-      const items = collectPlanItems({
+      const collected = collectPlanItems({
         ranked: priorityRanking?.ranked || [],
         budgetsProgress,
         deadlinesProgress,
@@ -84,6 +84,11 @@ function usePlanBuilder({ model, history, todaySessions, budgetsProgress, deadli
         isDeepTag: (tagId) => classifyTagType(tagId, tagTypical) === "deep-work",
         now,
         blockMinutes,
+      });
+      // Yesterday's missed blocks, where they still make sense.
+      const items = applyCarryOver(collected, pastPlans, allSessions, {
+        openTaskIds: new Set((priorityRanking?.ranked || []).map((e) => e.task?.id)),
+        now,
       });
       return {
         ...buildGamePlan({
@@ -103,7 +108,7 @@ function usePlanBuilder({ model, history, todaySessions, budgetsProgress, deadli
         builtAt: now.getTime(),
       };
     },
-    [forecast.today, allSessions, budgetsProgress, deadlinesProgress, busyBlocks, priorityRanking, dailyGoalSeconds, todaySeconds, activeStart, activeEnd, lengthToday, sweetSpot, stats]
+    [forecast.today, allSessions, budgetsProgress, deadlinesProgress, busyBlocks, priorityRanking, dailyGoalSeconds, todaySeconds, activeStart, activeEnd, lengthToday, sweetSpot, stats, pastPlans]
   );
   return { build, stats };
 }

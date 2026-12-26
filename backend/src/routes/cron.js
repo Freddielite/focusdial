@@ -165,6 +165,51 @@ export async function checkPlanBlocks(userId, displayName, tz, now = new Date())
   return sent;
 }
 
+// --- "Plan your day" nudge --------------------------------------------
+// One push at the start of the person's active hours: "Plan today?", opening
+// the Game Plan builder. Only for someone who has been using the app lately,
+// only on a day they haven't planned yet, haven't started working yet, and
+// only once (claimed in settings.last_plan_nudge_date before sending).
+const PLAN_NUDGE_WINDOW_MINUTES = 90;
+const PLAN_NUDGE_ACTIVE_DAYS = 14;
+
+export async function checkPlanNudge(userId, displayName, tz, settings, now = new Date()) {
+  if (!settings.automation_plan_nudge) return false;
+  const local = shiftToLocal(now, tz);
+  const start = settings.active_hours_start ?? 9;
+  const intoWindow = (local.getUTCHours() - start) * 60 + local.getUTCMinutes();
+  if (intoWindow < 0 || intoWindow >= PLAN_NUDGE_WINDOW_MINUTES) return false;
+
+  const dateKey = localDateISO(local);
+  const { rows: planned } = await pool.query(`SELECT 1 FROM day_plans WHERE user_id = $1 AND plan_date = $2::date`, [userId, dateKey]);
+  if (planned.length > 0) return false;
+
+  // Already working today (or right now)? A "plan your day" is too late.
+  const midnight = localToUtc(new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate())), tz);
+  const { rows: today } = await pool.query(`SELECT 1 FROM sessions WHERE user_id = $1 AND (ended_at IS NULL OR started_at >= $2) LIMIT 1`, [userId, midnight.toISOString()]);
+  if (today.length > 0) return false;
+  // Someone who hasn't focused in two weeks isn't nudged to plan.
+  const { rows: recent } = await pool.query(
+    `SELECT 1 FROM sessions WHERE user_id = $1 AND started_at >= $2 LIMIT 1`,
+    [userId, new Date(now.getTime() - PLAN_NUDGE_ACTIVE_DAYS * 86400000).toISOString()]
+  );
+  if (recent.length === 0) return false;
+
+  const { rowCount } = await pool.query(
+    `UPDATE settings SET last_plan_nudge_date = $2::date WHERE user_id = $1 AND last_plan_nudge_date IS DISTINCT FROM $2::date`,
+    [userId, dateKey]
+  );
+  if (rowCount === 0) return false; // already nudged today
+
+  await sendPushToUser(userId, {
+    title: "Plan your day",
+    body: greet(displayName, "Build today's Game Plan in one tap: your best hours, around your calendar."),
+    tag: "plan-nudge",
+    url: "/?tab=today&plan=1",
+  });
+  return true;
+}
+
 // Duplicates a slimmed-down version of the frontend's deadline pace
 // calculation (see frontend/src/analytics.js:computeDeadlineProgress) - // intentionally, not accidentally. The frontend uses the browser's real
 // local timezone; this uses the fixed offset from settings instead (see
@@ -972,6 +1017,7 @@ async function runTick(res) {
         const planNotified = settings.automation_reminders
           ? await checkPlanBlocks(userId, settings.display_name, tz)
           : 0;
+        const planNudged = await checkPlanNudge(userId, settings.display_name, tz, settings);
         const paceChanges = settings.automation_deadline_pace
           ? await checkDeadlinePaceChanges(userId, tz, settings.display_name, settings.skip_breaks !== false, settings.rest_day_of_week ?? null)
           : 0;
@@ -1003,6 +1049,7 @@ async function runTick(res) {
           userId,
           remindersFired,
           planNotified,
+          planNudged,
           paceChanges,
           streakNudged,
           runawayNudged,
