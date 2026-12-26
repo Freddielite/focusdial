@@ -33,7 +33,7 @@ export async function recordPrediction(userId, session) {
     pool.query(
       `SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM ended_at - started_at) / 60) AS overall,
               percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM ended_at - started_at) / 60) FILTER (WHERE tag_id = $2) AS tag
-       FROM sessions WHERE user_id = $1 AND ended_at IS NOT NULL AND started_at < $3`,
+       FROM sessions WHERE user_id = $1 AND ended_at >= started_at + interval '5 minutes' AND started_at < $3`,
       [userId, session.tag_id, startedAt]
     ),
   ]);

@@ -98,3 +98,27 @@ test("the app draws the brain's plan as if it were its own", () => {
   assert.deepEqual(Object.keys(local).filter((k) => !(k in p)), []);
   assert.equal(b.brainToPlan({ ...args, brain: { target: 60, blocks: [] }, todaySeconds: 3600 }).reason, "aim-met");
 });
+
+test("a slump is a week far below the three before it, not a holiday or a comeback", () => {
+  const now = new Date(2026, 11, 14, 9);
+  const d = (recent, before) => daysOf([...new Array(7).fill(recent), ...new Array(30).fill(before)]);
+  assert.deepEqual(b.findSlump(d(60, 150), now), { recent: 60, usual: 150 });
+  assert.equal(b.findSlump(d(100, 150), now), null);
+  assert.equal(b.findSlump(d(5, 20), now), null, "little to fall from");
+  assert.equal(b.findSlump(d(60, 150).slice(0, 27), now), null, "too few days");
+  assert.equal(b.findSlump(d(60, 150), new Date(2026, 11, 30)), null, "just back after weeks away");
+  const days = d(60, 150);
+  const calm = b.chooseAim({ days, goalMinutes: 240 }).minutes;
+  const small = b.chooseAim({ days, goalMinutes: 240, slump: b.findSlump(days, now) });
+  assert.ok(small.minutes < calm && small.minutes >= 30 && small.why === "slump");
+});
+
+test("asking about a silent block: after it's over, the same day, only if nothing was logged", () => {
+  const one = block("One", at(10), 60);
+  const s = (h, m, len) => ({ started_at: at(h, m).toISOString(), ended_at: at(h, m + len).toISOString() });
+  assert.equal(b.askable(one, [], at(11, 5)), false);
+  assert.equal(b.askable(one, [], at(11, 10)), true);
+  assert.equal(b.askable(one, [], at(17, 30)), false, "too long ago to remember");
+  assert.equal(b.askable(one, [s(10, 50, 30)], at(12)), false);
+  assert.equal(b.askable(one, [s(9, 0, 60)], at(12)), true, "before it, not during");
+});

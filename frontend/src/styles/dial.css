@@ -1626,3 +1626,19 @@
   align-self: flex-start;
   margin-top: 18px;
 }
+
+.fd-brain__ask {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--parchment) 7%, transparent);
+}
+
+.fd-brain__ask p {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.4;
+  color: var(--parchment);
+}

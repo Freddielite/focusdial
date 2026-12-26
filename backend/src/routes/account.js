@@ -243,6 +243,7 @@ accountRouter.get("/account/export", async (req, res) => {
       `SELECT session_id, made_at, planned_minutes, p_focus, usual_focus, focus_kind, p_finish, usual_finish, finish_kind
        FROM session_predictions WHERE user_id = $1 ORDER BY made_at`
     ),
+    brain_events: await q(`SELECT day, at, kind, key, data FROM brain_events WHERE user_id = $1 ORDER BY at`),
     brain_log: await q(`SELECT day, at, kind, text, why, undone_at FROM brain_log WHERE user_id = $1 ORDER BY at`),
     learning_events: await q(`SELECT kind, payload, created_at FROM learning_events WHERE user_id = $1 ORDER BY created_at`),
   };

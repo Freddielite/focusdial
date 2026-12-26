@@ -290,8 +290,10 @@ const median = (v) => {
 // A part under this is a false start, not a session.
 const REAL_SESSION_MIN = 5;
 const realParts = (d) => d.parts.filter(([a, b]) => b - a >= REAL_SESSION_MIN);
+// Work begun before this hour is the end of last night, not an early start.
+export const NIGHT_ENDS_MINUTE = 4 * 60;
 const firstStart = (d) => {
-  const own = realParts(d).filter(([, , here]) => here);
+  const own = realParts(d).filter(([a, , here]) => here && a >= NIGHT_ENDS_MINUTE);
   return own.length ? Math.min(...own.map(([a]) => a)) : null;
 };
 

@@ -163,10 +163,16 @@ export function completionVector({ hour, weekday, plannedMinutes, hasTask, ctx, 
 
 // Per-tag median session length (all sessions, not just labeled ones,
 // for a steadier median), for the deep-work flag.
+// Shorter than this is a false start or a test of the timer, not a session: it
+// says nothing about focus, and a pile of them makes every length look short.
+// Mirrored in frontend/src/learning.js.
+export const REAL_SESSION_MINUTES = 5;
+const isReal = (s) => s.ended_at && minutesBetween(s.started_at, s.ended_at) >= REAL_SESSION_MINUTES;
+
 export function buildTagStats(sessions) {
   const byTag = new Map();
   for (const s of sessions) {
-    if (!s.tag_id || !s.ended_at) continue;
+    if (!s.tag_id || !isReal(s)) continue;
     if (!byTag.has(s.tag_id)) byTag.set(s.tag_id, []);
     byTag.get(s.tag_id).push(minutesBetween(s.started_at, s.ended_at));
   }
@@ -220,7 +226,7 @@ export const TARGET_MIN_SESSIONS = 12;
 export const TARGET_MIN_SHARE = 0.4;
 export function lengthIsTarget(sessions) {
   const planned = sessions
-    .filter((s) => s.ended_at && s.source === "timer" && s.planned_minutes > 0)
+    .filter((s) => isReal(s) && s.source === "timer" && s.planned_minutes > 0)
     .sort((a, b) => new Date(b.started_at) - new Date(a.started_at))
     .slice(0, TARGET_LOOKBACK);
   if (planned.length < TARGET_MIN_SESSIONS) return false;
@@ -323,6 +329,7 @@ function buildItems(sessions, tz, labelOf) {
   const contexts = buildContexts(done, tz);
   const items = [];
   for (const s of done) {
+    if (!isReal(s)) continue;
     const label = labelOf(s);
     if (!label) continue;
     const { hour, weekday } = localParts(s.started_at, tz);

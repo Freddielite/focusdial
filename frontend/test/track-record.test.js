@@ -258,3 +258,13 @@ test("the latest guesses, one entry per session, newest first", () => {
   assert.equal(g[1].guesses.length, 1);
   assert.deepEqual(recentGuesses(null), []);
 });
+
+test("false starts teach nothing", () => {
+  const sessions = person((h) => (h === 9 ? 0.9 : 0.2));
+  const noise = sessions.slice(0, 60).map((s, i) => ({ ...s, id: `n${i}`, ended_at: new Date(new Date(s.started_at).getTime() + 60000).toISOString(), quality: "focused" }));
+  const clean = backend.trainQualityModel(sessions, { now: NOW });
+  assert.equal(backend.trainQualityModel([...sessions, ...noise], { now: NOW }).ratings, clean.ratings);
+  assert.deepEqual(learning.buildTagMedians([...sessions, ...noise]), learning.buildTagMedians(sessions));
+  const short = prediction(1, { ended_at: new Date(new Date(prediction(1).started_at).getTime() + 120000).toISOString() });
+  assert.deepEqual([scorePredictions([short]).focus.n, scorePredictions([short]).finish.n], [0, 0]);
+});

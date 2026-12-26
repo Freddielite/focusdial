@@ -41,6 +41,7 @@ import {
   getBrain,
   pauseBrain,
   undoBrain,
+  answerBrain,
   listDayPlans,
   saveDayPlan,
   saveDayPins,
@@ -1316,7 +1317,11 @@ export default function App({ user, onLogout, onUserUpdated }) {
     },
     pause: (paused) => brainAction(() => pauseBrain(paused), "Couldn't change that"),
     undo: async (id) => {
-      if (await brainAction(() => undoBrain(id), "Couldn't undo that")) refreshTasks();
+      if (await brainAction(() => undoBrain(id), "Couldn't undo that")) loadAll();
+    },
+    // "Did you do it without the timer?" Yes adds the session.
+    answer: async (start, yes) => {
+      if ((await brainAction(() => answerBrain(start, yes), "Couldn't add that")) && yes) loadAll();
     },
   };
 

@@ -19,7 +19,7 @@ import { endOfLocalDate, parseLocalDate } from "./format.js";
 // - matches the rest of this codebase's copy.
 
 import { durationSeconds, startOfLocalDay } from "./analytics.js";
-import { qualityFactorForTask, buildTagMedians, contextNow } from "./learning.js";
+import { qualityFactorForTask, buildTagMedians, contextNow, REAL_SESSION_SECONDS } from "./learning.js";
 import {
   PRIORITY_WEIGHTS,
   URGENCY_NO_DEADLINE_BASELINE,
@@ -68,7 +68,7 @@ function median(numbers) {
 export function computeTagTypicalSeconds(sessions) {
   const byTag = new Map(); // tagId -> seconds[]
   for (const s of sessions) {
-    if (!s.tag_id) continue;
+    if (!s.tag_id || durationSeconds(s) < REAL_SESSION_SECONDS) continue;
     const arr = byTag.get(s.tag_id) || [];
     arr.push(durationSeconds(s));
     byTag.set(s.tag_id, arr);

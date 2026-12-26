@@ -1,17 +1,20 @@
 // Scoring saved predictions against what happened. Pure, so the frontend tests
 // can import it; loading and saving is in predictions.js.
-import { FINISHED_FRACTION } from "./qualityModel.js";
+import { FINISHED_FRACTION, REAL_SESSION_MINUTES } from "./qualityModel.js";
 
 // How many of the newest checked predictions the score covers.
 export const SCORE_WINDOW = 20;
 
 // What really happened, or null when nobody can say: a session that wasn't
 // rated, had no set length, or was paused (pausing clears its length).
+// A false start (qualityModel.js REAL_SESSION_MINUTES) counts neither way.
+const real = (row) => (new Date(row.ended_at) - new Date(row.started_at)) / 60000 >= REAL_SESSION_MINUTES;
 export function focusOutcome(row) {
+  if (!real(row)) return null;
   return row.quality ? row.quality === "focused" : null;
 }
 export function finishOutcome(row) {
-  if (!row.predicted_minutes || !row.planned_minutes) return null;
+  if (!row.predicted_minutes || !row.planned_minutes || !real(row)) return null;
   return (new Date(row.ended_at) - new Date(row.started_at)) / 60000 >= row.predicted_minutes * FINISHED_FRACTION;
 }
 

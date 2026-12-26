@@ -178,11 +178,12 @@ test("a prediction is saved as a session starts, never changed, and scored by wh
   assert.equal(before.planned_minutes, 50);
   assert.equal((await c.get("/api/quality-model")).body.score.focus.n, 0, "a running session has no result");
 
+  await pool.query(`UPDATE sessions SET started_at = started_at - interval '10 minutes' WHERE id = $1`, [start.body.id]);
   await c.post(`/api/sessions/${start.body.id}/stop`);
   res = await c.get("/api/quality-model");
   assert.equal(res.body.score.focus.n, 0, "unrated: nobody can say");
   assert.equal(res.body.score.finish.n, 1);
-  assert.equal(res.body.score.finish.calls[0].happened, false, "stopped after a second");
+  assert.equal(res.body.score.finish.calls[0].happened, false, "stopped long before 50 minutes");
 
   await c.post(`/api/sessions/${start.body.id}/quality`, { quality: "focused" });
   await flushRetrains();
@@ -207,6 +208,7 @@ test("a paused session counts neither way, and other people's predictions stay t
   await checkQualityModelTraining(a.user.id, { timezone: "UTC" });
   const start = await a.c.post("/api/sessions/start", { planned_minutes: 25 });
   await settlePredictions();
+  await pool.query(`UPDATE sessions SET started_at = started_at - interval '10 minutes' WHERE id = $1`, [start.body.id]);
   await a.c.post(`/api/sessions/${start.body.id}/pause`);
   assert.equal((await a.c.get("/api/quality-model")).body.score.finish.n, 0);
   await pool.query(`UPDATE sessions SET quality = 'focused' WHERE id = $1`, [start.body.id]);

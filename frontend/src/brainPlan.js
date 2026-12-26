@@ -8,7 +8,7 @@
 
 import { breakAfter, buildDayPlan, freeGaps } from "./dayPlan.js";
 import { reviewDay } from "./dayReview.js";
-import { MIN_DAYS, todayOdds } from "./dayOdds.js";
+import { MIN_DAYS, NIGHT_ENDS_MINUTE, todayOdds } from "./dayOdds.js";
 
 const MIN = 60000;
 const GRID = 15; // minutes
@@ -46,7 +46,7 @@ export function hourWeights(days) {
 export function wakeHour(days, startHour, endHour) {
   const firsts = days
     .slice(0, 30)
-    .map((d) => d.parts.filter(([a, b, here]) => here && b - a >= 5).map(([a]) => a))
+    .map((d) => d.parts.filter(([a, b, here]) => here && b - a >= 5 && a >= NIGHT_ENDS_MINUTE).map(([a]) => a))
     .filter((v) => v.length)
     .map((v) => Math.min(...v) / 60);
   const usual = firsts.length ? Math.floor(median(firsts)) - 1 : startHour;
@@ -68,6 +68,29 @@ export function usualSession(sessions) {
 }
 
 // ---------------------------------------------------------------------
+// A slump
+// ---------------------------------------------------------------------
+// The last week against the three before it. Tried on the owner's data: the
+// weeks before he stopped using the app for seven showed it a month earlier,
+// with no false alarm in the weeks before that.
+export const SLUMP_RATIO = 0.6;
+const SLUMP_MIN_USUAL = 30; // minutes a day: less than this can't fall far
+/** days: finished days, newest first. @returns null or { recent, usual } in
+ *  minutes a day. */
+export function findSlump(days, now = new Date()) {
+  if (days.length < 28) return null;
+  // Just back from a break (left out of `days`): that's a start, not a slump.
+  if (now - days[6].date > 10 * 86400000) return null;
+  const mean = (list) => list.reduce((a, d) => a + d.total, 0) / list.length;
+  const recent = mean(days.slice(0, 7));
+  const usual = mean(days.slice(7, 28));
+  return usual >= SLUMP_MIN_USUAL && recent < usual * SLUMP_RATIO ? { recent, usual } : null;
+}
+// During one, days are planned this much smaller: a day that gets finished is
+// what turns it round.
+const SLUMP_AIM = 0.6;
+
+// ---------------------------------------------------------------------
 // The aim
 // ---------------------------------------------------------------------
 /** How the last aims went. closed: [{ target, done }], newest first. */
@@ -83,13 +106,14 @@ export function aimRecord(closed) {
  * when nearly all were reached it goes up. Without two weeks of days: the goal,
  * but no more than two hours, so the first plans can be kept.
  */
-export function chooseAim({ days, minute = 0, done = 0, goalMinutes = null, record = { days: 0, hit: 0 } }) {
+export function chooseAim({ days, minute = 0, done = 0, goalMinutes = null, record = { days: 0, hit: 0 }, slump = null }) {
   const worked = days.filter((d) => d.total >= WORKED_MINUTES);
   const o = worked.length >= MIN_DAYS ? todayOdds(worked, { minute, done, goalMinutes }) : null;
   if (!o) return { minutes: Math.max(round10(done) + 30, Math.min(goalMinutes || 120, 120)), why: "start" };
   const rate = record.days >= 5 ? record.hit / record.days : null;
   const reach = rate == null ? 0.33 : rate < 0.4 ? 0 : rate > 0.8 ? 0.66 : 0.33;
   let minutes = round10(o.mid + (o.high - o.mid) * reach);
+  if (slump) return { minutes: Math.max(30, round10(done) + 30, Math.min(goalMinutes || Infinity, round10(minutes * SLUMP_AIM))), why: "slump" };
   minutes = Math.max(minutes, round10(done) + 30, 30);
   if (goalMinutes && minutes >= goalMinutes) return { minutes: goalMinutes, why: "goal" };
   return { minutes, why: rate == null ? "likely" : rate < 0.4 ? "easier" : rate > 0.8 ? "harder" : "likely" };
@@ -237,6 +261,20 @@ export function dayWithRoom({ tomorrow, minutes, load, usualDay, restDay = null 
     if ((load.get(key) || 0) + minutes <= usualDay) return key;
   }
   return fallback;
+}
+
+// ---------------------------------------------------------------------
+// Did it happen without the timer?
+// ---------------------------------------------------------------------
+export const ASK_AFTER_MINUTES = 10;
+/** Is it time to ask about a block that passed in silence? Only once its whole
+ *  time is over, on the same day, and only if nothing was logged during it. */
+export function askable(block, sessions, now) {
+  const from = new Date(block.start).getTime();
+  const to = endOf(block);
+  const t = now.getTime();
+  if (t < to + ASK_AFTER_MINUTES * MIN || t > to + 6 * 60 * MIN) return false;
+  return !sessions.some((s) => new Date(s.started_at) < to && new Date(s.ended_at || now) > from);
 }
 
 // ---------------------------------------------------------------------

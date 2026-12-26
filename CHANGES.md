@@ -1,5 +1,19 @@
 # FocusDial upgrade: what changed
 
+## Round 14: slumps, forgotten sessions, and something to learn from (push only)
+
+- **The brain notices a slump**: the last week under 60% of the three before it.
+  It says so once, and plans smaller days until you're steady (`findSlump`).
+- **"Did you do Dev from 2:00 to 2:50 PM?"** when a planned block passed in silence.
+  Yes adds the session; it can be undone. One message a day at most.
+- **False starts are left out of the learning**: sessions under 5 minutes no longer
+  teach the focus models or usual lengths, or count in the score.
+- **Work after midnight isn't an early start** any more. It still counts on the
+  calendar day, like the goal and streak.
+- **Recording for later** (migration 026 `brain_events`): what became of every
+  planned block, and every message. One block reminder in five is held back, to
+  learn whether they help.
+
 ## Round 13: the brain runs the day (push only; off until turned on)
 
 - **Turn it on** from Today or Settings, Focus goals. The server then plans the

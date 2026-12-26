@@ -57,6 +57,11 @@ function BrainLog({ brain, actions, onClose }) {
           . The next aims follow from this.
         </p>
       )}
+      {brain.recorded?.blocks > 0 && (
+        <p className="fd-brain-log__record">
+          Recorded so far: {brain.recorded.blocks} {brain.recorded.blocks === 1 ? "block" : "blocks"} and {brain.recorded.messages} {brain.recorded.messages === 1 ? "message" : "messages"}. It holds back one block reminder in five to find out if they help.
+        </p>
+      )}
       {days.length === 0 && <p className="fd-brain-log__record">Nothing yet. It starts with your next plan.</p>}
       {days.map((d) => (
         <section key={d.day}>
@@ -95,6 +100,7 @@ export default function BrainCard({ brain, plan, doneSeconds = 0, running = fals
   const [open, setOpen] = useState(false);
   const [offer, setOffer] = useState(() => !hidden());
   const [turning, setTurning] = useState(false);
+  const [answering, setAnswering] = useState(false);
   if (!brain) return null;
 
   if (!brain.on) {
@@ -145,6 +151,14 @@ export default function BrainCard({ brain, plan, doneSeconds = 0, running = fals
   const done = doneSeconds / 60;
   const next = inCharge && plan?.byBrain ? plan.blocks[0] : null;
   const last = brain.log.find((e) => e.day === brain.day && ["replan", "move", "reached", "plan", "close"].includes(e.kind));
+  const ask = inCharge ? today.ask : null;
+  const reply = async (yes) => {
+    if (answering) return;
+    haptic("light");
+    setAnswering(true);
+    await actions.answer(ask.start, yes);
+    setAnswering(false);
+  };
   const lead = brain.resting ? (
     <>
       Rest day. <em>I&apos;ve planned nothing.</em>
@@ -176,6 +190,26 @@ export default function BrainCard({ brain, plan, doneSeconds = 0, running = fals
       {inCharge && !today.reached && (
         <div className="fd-brain__bar" role="img" aria-label={`${formatDuration(doneSeconds)} of ${formatDuration(today.target * 60)} done`}>
           <motion.span initial={false} animate={{ width: `${Math.min(100, (done / Math.max(1, today.target)) * 100)}%` }} transition={spring.fill} />
+        </div>
+      )}
+      {today?.slump && !today.reached && inCharge && (
+        <p className="fd-brain__last">
+          You&apos;ve slowed down: <strong>{formatDuration(today.slump.recent * 60)} a day</strong> last week, {formatDuration(today.slump.usual * 60)} before. Today is small on purpose.
+        </p>
+      )}
+      {ask && !running && (
+        <div className="fd-brain__ask" role="group" aria-label="Did you work without the timer?">
+          <p>
+            Did you do <strong>{ask.title}</strong> from {formatTimeOfDay(new Date(ask.start).getTime())} to {formatTimeOfDay(new Date(ask.start).getTime() + ask.minutes * 60000)}?
+          </p>
+          <div className="fd-brain__actions">
+            <button type="button" className="fd-btn fd-btn--start fd-btn--sm" onClick={() => reply(true)} disabled={answering}>
+              {answering ? "Saving…" : "Yes, add it"}
+            </button>
+            <button type="button" className="fd-btn fd-btn--stop fd-btn--sm" onClick={() => reply(false)} disabled={answering}>
+              No
+            </button>
+          </div>
         </div>
       )}
       {next && !running && (

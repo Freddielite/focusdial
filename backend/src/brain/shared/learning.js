@@ -68,10 +68,12 @@ export function completionVector({ hour, weekday, plannedMinutes, hasTask, ctx, 
 
 // Same as the backend's buildTagStats: per-tag median session minutes
 // over every finished session, no minimum count.
+// Shorter ones are false starts (backend REAL_SESSION_MINUTES).
+export const REAL_SESSION_SECONDS = 300;
 export function buildTagMedians(sessions) {
   const byTag = new Map();
   for (const s of sessions) {
-    if (!s.tag_id || !s.ended_at) continue;
+    if (!s.tag_id || !s.ended_at || durationSeconds(s) < REAL_SESSION_SECONDS) continue;
     if (!byTag.has(s.tag_id)) byTag.set(s.tag_id, []);
     byTag.get(s.tag_id).push(durationSeconds(s) / 60);
   }

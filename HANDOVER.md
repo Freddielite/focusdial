@@ -4581,7 +4581,7 @@ browser and installed-web-app versions.
   small stubs for androidx and Capacitor. The Gradle build and a phone test are
   still to do.
 
-**Migration numbers:** see "Migrations by name" below; the next free number is 026.
+**Migration numbers:** see "Migrations by name" below; the next free number is 027.
 **`CREATE TABLE IF NOT EXISTS` doesn't check columns:** the live database had a
 different `day_plans`, so 013 and 020 "ran" and changed nothing. 023 fixed it;
 the old rows are in `day_plans_before_023`. Plans were only saved from then on.
@@ -4743,6 +4743,25 @@ of the others first.
 - **Not verified:** real messages on a phone, a real Google calendar, or how it
   feels over a full day.
 
+## What the brain records (Dec 26, 2026, eighth round)
+
+- **Slump** (`findSlump`): on the owner's data it holds on 28 of 66 mornings, all
+  from Sep 29 to Oct 29, the month before he stopped; none before Sep 29. One
+  person and one slump, and the threshold was picked with that data in view.
+- **The question** (`ask`, `answer`): only after a silent block's whole time is over,
+  within 6 hours, and never if anything was logged in it. A yes is the one time the
+  brain adds a session; Undo deletes it only while nobody has edited or rated it.
+- **`brain_events`, kind `block`:** hour, weekday, minutes, kind, tag, place in the
+  plan, and `status` done / part / missed (`byHand` if it came from the question).
+  Kind `message`: type, hour, weekday, and for block reminders `held`, done, target.
+  Did a message work? Work it out from sessions that started after it.
+- **Agreed next, once there are 3 to 4 weeks of it:** the odds of each block being
+  done, to replace `hourWeights` in `placeBlocks`; whether reminders help (held
+  against sent); the best moment to suggest one more session (he starts another
+  within 2 hours 37% of the time). Compare each with the simple rule it replaces.
+- **Not done:** moving the day's boundary to 4 AM everywhere. 12 of his 271 sessions
+  start between midnight and 4 AM, and it would change past streaks and totals.
+
 ## Proposed: more machine learning (Dec 26, 2026) - STEPS 1 AND 2 BUILT
 
 A plan Claude proposed when the owner asked for intelligence "close to AI or
@@ -4785,4 +4804,4 @@ Suggested order; none of it has a running cost:
    fallback. Speed in the Android WebView is unknown; try that before the rest.
 
 **Rules for all of it:** every finding on You stays correctable, nothing is
-claimed below its minimum data, and new tables start at migration 026.
+claimed below its minimum data, and new tables start at migration 027.

@@ -4,7 +4,7 @@
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { startServer, signUp, pool } from "./helpers.js";
-import { _setBrainCalendarForTests, inZone, step } from "../src/lib/brain.js";
+import { _setBrainCalendarForTests, _setBrainRngForTests, answer, inZone, step } from "../src/lib/brain.js";
 import { _setFcmSenderForTests } from "../src/lib/fcm.js";
 import { stale } from "../scripts/sync-brain.mjs";
 
@@ -20,11 +20,13 @@ before(async () => {
   });
 });
 after(async () => {
+  _setBrainRngForTests(null);
   _setBrainCalendarForTests(null);
   _setFcmSenderForTests(null);
   await srv.close();
 });
 beforeEach(() => {
+  _setBrainRngForTests(() => 0.9); // no reminder held back
   calendar = [];
   sent.length = 0;
 });
@@ -113,8 +115,9 @@ test("a bad day: every missed block is moved, messages stay few, and it ends", a
   const replans = log.filter((l) => l.kind === "replan");
   assert.ok(replans.length >= 2 && replans.length <= 14, `${replans.length} changes`);
   assert.match(replans[0].why, /didn't start on time|passed without/);
-  assert.equal(log.filter((l) => l.kind === "message").length, 2);
-  assert.equal(sent.length, 4, sent.map((s) => s.title).join(" / "));
+  assert.equal(sent.filter((s) => /^Now: /.test(s.title)).length, 2);
+  assert.equal(sent.filter((s) => /^Did you do /.test(s.title)).length, 1);
+  assert.equal(sent.length, 5, sent.map((s) => s.title).join(" / "));
   assert.match(sent.at(-1).body, /Nothing logged today\. Worked without the timer\?/i);
   const { rows } = await pool.query(`SELECT blocks, brain FROM day_plans WHERE user_id = $1`, [p.user.id]);
   assert.equal(rows[0].brain.closed.done, 0);
@@ -232,4 +235,100 @@ test("the switch, taking over for a day, your own plan, export and reset", async
   assert.equal((await c.get("/api/brain")).body.on, false);
   await c.post("/api/data/reset", { categories: ["sessions"] });
   assert.deepEqual((await c.get("/api/brain")).body.log, []);
+});
+
+const events = async (p, kind) => (await pool.query(`SELECT key, data FROM brain_events WHERE user_id = $1 AND kind = $2 ORDER BY key`, [p.user.id, kind])).rows;
+
+test("a block that passed in silence is asked about; yes adds it once, and can be undone", async () => {
+  const p = await person();
+  const settings = { timezone: "Africa/Lagos" };
+  const first = (await p.run(at(14, 9))).brain.blocks[0];
+  const end = new Date(new Date(first.start).getTime() + first.minutes * 60000);
+  const brainNow = async () => (await pool.query(`SELECT brain FROM day_plans WHERE user_id = $1`, [p.user.id])).rows[0].brain;
+  await p.run(at(14, 10, 25)); // too late to count as on time: replanned
+  assert.equal((await brainNow()).ask ?? null, null, "but its time isn't over yet");
+  await p.run(new Date(end.getTime() + 10 * 60000));
+  const { ask } = await brainNow();
+  assert.equal(ask.start, first.start);
+  assert.match(sent.find((s) => s.title.startsWith("Did you")).body, /10:00 AM to 1\d:\d\d AM/);
+  assert.deepEqual((await events(p, "block"))[0].data.status, "missed");
+
+  assert.equal(await answer(p.user.id, settings, "2026-12-14T00:00:00.000Z", true, at(14, 13)), false, "only the question asked");
+  assert.equal(await answer(p.user.id, settings, ask.start, true, at(14, 13)), true);
+  assert.equal(await answer(p.user.id, settings, ask.start, true, at(14, 13)), false, "once");
+  const mine = async () => (await pool.query(`SELECT source, tag_id, started_at, ended_at FROM sessions WHERE user_id = $1 AND started_at >= $2`, [p.user.id, at(14, 0)])).rows;
+  const added = await mine();
+  assert.equal(added.length, 1);
+  assert.deepEqual([added[0].source, added[0].tag_id, added[0].started_at.toISOString()], ["manual", p.tag, first.start]);
+  const block = (await events(p, "block")).find((e) => e.key === first.start).data;
+  assert.deepEqual([block.status, block.byHand, block.hour, block.weekday], ["done", true, 10, 1]);
+
+  const entry = (await p.c.get("/api/brain")).body.log.find((l) => l.kind === "added");
+  assert.match(entry.text, /^Added Dev, .* from 10:00 AM\.$/);
+  assert.equal((await p.c.post(`/api/brain/undo/${entry.id}`)).status, 200);
+  assert.equal((await mine()).length, 0);
+});
+
+test("no question when that time was logged; a rated session it added stays yours", async () => {
+  const p = await person();
+  const first = (await p.run(at(14, 9))).brain.blocks[0];
+  await day(p, 14, 9, 11, 10);
+  await add(p.user.id, new Date(first.start), 15);
+  await day(p, 14, 11, 13, 10);
+  assert.equal(sent.filter((s) => /^Did you do/.test(s.title) && s.body.includes("10:00 AM")).length, 0);
+
+  const q = await person();
+  await day(q, 14, 9, 13, 10);
+  const { ask } = (await pool.query(`SELECT brain FROM day_plans WHERE user_id = $1`, [q.user.id])).rows[0].brain;
+  await answer(q.user.id, { timezone: "Africa/Lagos" }, ask.start, true, at(14, 13));
+  await pool.query(`UPDATE sessions SET quality = 'focused' WHERE user_id = $1 AND source = 'manual'`, [q.user.id]);
+  const entry = (await q.c.get("/api/brain")).body.log.find((l) => l.kind === "added");
+  assert.equal((await q.c.post(`/api/brain/undo/${entry.id}`)).status, 409);
+});
+
+test("one reminder in five is held back, and both kinds are recorded", async () => {
+  _setBrainRngForTests(() => 0.1);
+  const p = await person();
+  await day(p, 14, 8, 24);
+  assert.equal(sent.filter((s) => /^Now: /.test(s.title)).length, 0);
+  const held = (await events(p, "message")).map((e) => e.data).filter((d) => d.type === "block");
+  assert.equal(held.length, 2);
+  assert.ok(held.every((d) => d.held && d.target > 0 && d.done === 0));
+  const types = (await events(p, "message")).map((e) => e.data.type);
+  assert.ok(types.includes("plan") && types.includes("ask"));
+  const blocks = await events(p, "block");
+  assert.equal(new Set(blocks.map((b) => b.key)).size, blocks.length);
+  assert.ok(blocks.length >= 2 && blocks.every((b) => b.data.status === "missed"));
+  assert.ok((await p.c.get("/api/account/export")).body.brain_events.length >= blocks.length);
+});
+
+test("a slump: said once, small days while it lasts", async () => {
+  const p = await person({ days: 60 });
+  const normal = (await p.run(at(14, 9))).brain;
+  assert.equal(normal.slump, undefined);
+  // The same person, but the last week is a third of what it was.
+  const s = await person({ days: 60 });
+  await pool.query(`UPDATE sessions SET ended_at = started_at + interval '15 minutes' WHERE user_id = $1 AND started_at > $2`, [s.user.id, at(7, 0)]);
+  sent.length = 0;
+  const slow = (await s.run(at(14, 9))).brain;
+  assert.ok(slow.slump.recent < slow.slump.usual * 0.6);
+  assert.ok(slow.target < normal.target, `${slow.target} against ${normal.target}`);
+  assert.equal(sent[0].title, "You're slowing down");
+  assert.match(sent[0].body, /down from 2h/);
+  await add(s.user.id, at(14, 10), 20, s.tag);
+  await day(s, 15, 8, 11);
+  assert.equal((await s.log()).filter((l) => l.kind === "slump").length, 1, "news once");
+  assert.ok(sent.some((m) => m.title === "Your day is planned"));
+});
+
+test("an aim that was reached is open again when the session goes", async () => {
+  const p = await person();
+  const { brain } = await p.run(at(14, 9));
+  await add(p.user.id, at(14, 9, 10), brain.target, p.tag);
+  const after = new Date(at(14, 9, 20).getTime() + brain.target * 60000);
+  assert.equal((await p.run(after)).brain.reached, true);
+  await pool.query(`DELETE FROM sessions WHERE user_id = $1 AND started_at >= $2`, [p.user.id, at(14, 9)]);
+  const open = (await p.run(new Date(after.getTime() + 600000))).brain;
+  assert.equal(open.reached, false);
+  assert.ok(open.blocks.some((b) => new Date(b.start) > after), "planned again");
 });
