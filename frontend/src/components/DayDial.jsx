@@ -138,6 +138,7 @@ function planLine(plan, hasGoal, running, goalMet, stopAfter) {
 
 export default function DayDial({
   segments = [],
+  sessionSlot = null,
   tags = [],
   plan,
   busyBlocks = [],
@@ -311,6 +312,12 @@ export default function DayDial({
         {peakWindow && <span><i className="is-peak" />{peakWindow.best ? "Best" : "Main"} hours {formatHourRange(peakWindow.startHour, peakWindow.endHour)}</span>}
       </div>
 
+      {/* The running session sits here (TimerPanel draws it): one card for the
+          day, not one for the day and another for right now. */}
+      <div className="fd-dd__session" ref={sessionSlot} />
+
+      {/* Mid-session with the goal met, the hub has said it already. */}
+      {!(running && goalMet && !pickedBlock && !pickedSession) && (
       <div className="fd-dd__row" aria-live="polite">
         {pickedBlock ? (
           <>
@@ -348,6 +355,7 @@ export default function DayDial({
           </span>
         )}
       </div>
+      )}
     </section>
   );
 }

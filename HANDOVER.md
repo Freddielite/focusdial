@@ -4789,6 +4789,11 @@ The owner asked why this should wait 3 to 4 weeks, so it was built at once.
 - **Check around late January 2027:** `learned.blocks.check` (learned against
   simple), and reminders sent against held. Take out what doesn't help.
 
+## The running session lives in the day card (Dec 26, 2026)
+
+`TimerPanel` still owns it, but draws it through a portal into `.fd-dd__session` in
+`DayDial` (`sessionSlot` in `TodayView`). `NextUpCard` hides every Start while one runs.
+
 ## Proposed: more machine learning (Dec 26, 2026) - STEPS 1 AND 2 BUILT
 
 A plan Claude proposed when the owner asked for intelligence "close to AI or

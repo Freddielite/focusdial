@@ -69,12 +69,13 @@ const NEXT = {
 export default function NextUpCard({
   // The ranking in the order it's shown: skipping rotates it. Owned by
   // TodayView, because the day plan and the Start card follow it too.
-  order = [],
+  order: ranked = [],
   onSkip,
   plan = null,
-  suggestion = null,
+  suggestion: idea = null,
   insight = null,
   hasRunningSession,
+  runningTaskId = null,
   onSessionStarted,
   onDismissSuggestion,
   onOpenDailyPlan,
@@ -89,11 +90,15 @@ export default function NextUpCard({
   const [startingKey, setStartingKey] = useState(null);
   const [error, setError] = useState("");
 
+  // During a session this is what comes after it: nothing to start here, and no
+  // hint to begin what's already going.
+  const order = hasRunningSession && runningTaskId ? ranked.filter((e) => e.task.id !== runningTaskId) : ranked;
+  const suggestion = hasRunningSession ? null : idea;
   const current = order[0] || null;
   const leadMinutes = current ? plan?.sizes.get(current.task.id) : undefined;
   // With no open tasks, a deadline that needs time today leads the plan.
   const planLead = !current && plan?.blocks[0]?.kind === "deadline" ? plan.blocks[0] : null;
-  const then = (plan?.blocks || []).filter((b) => b !== planLead && (!current || b.taskId !== current.task.id));
+  const then = (plan?.blocks || []).filter((b) => b !== planLead && !(hasRunningSession && runningTaskId && b.taskId === runningTaskId) && (!current || b.taskId !== current.task.id));
 
   // Skipping moves sideways. When the task that was here is finished, the
   // next one comes up from below instead.
@@ -147,7 +152,7 @@ export default function NextUpCard({
   return (
     <section className="fd-card fd-nextup" aria-label="Next up">
       <div className="fd-nextup__head">
-        <span className="fd-eyebrow">Next up</span>
+        <span className="fd-eyebrow">{hasRunningSession ? "After this" : "Next up"}</span>
         {slotText && <span className="fd-nextup__slots">{slotText}</span>}
       </div>
 
@@ -166,6 +171,7 @@ export default function NextUpCard({
             <h2 className="fd-nextup__title">{current.task.title}</h2>
             <p className="fd-nextup__reason">{current.reason}</p>
             <div className="fd-nextup__actions">
+              {!hasRunningSession && (
               <button
                 type="button"
                 className="fd-nextup__start"
@@ -173,12 +179,12 @@ export default function NextUpCard({
                   reportPick(current);
                   start(`task-${current.task.id}`, current.task.tag_id, current.task.id, leadMinutes);
                 }}
-                disabled={startingKey != null || hasRunningSession}
-                title={hasRunningSession ? "A session is already running" : undefined}
+                disabled={startingKey != null}
               >
                 <PlayGlyph />
                 {startingKey === `task-${current.task.id}` ? "Starting…" : startLabel(leadMinutes)}
               </button>
+              )}
               {order.length > 1 && (
                 <button type="button" className="fd-nextup__skip" onClick={skipCurrent}>
                   Not this one
@@ -210,30 +216,34 @@ export default function NextUpCard({
             <h2 className="fd-nextup__title">{planLead.title}</h2>
             <p className="fd-nextup__reason">{planLead.reason}</p>
             <div className="fd-nextup__actions">
+              {!hasRunningSession && (
               <button
                 type="button"
                 className="fd-nextup__start"
                 onClick={() => start(planLead.id, planLead.tagId, null, planLead.startMinutes)}
-                disabled={startingKey != null || hasRunningSession}
+                disabled={startingKey != null}
               >
                 <PlayGlyph />
                 {startingKey === planLead.id ? "Starting…" : startLabel(planLead.startMinutes)}
               </button>
+              )}
             </div>
           </motion.div>
         ) : suggestion ? (
           <motion.div key="suggestion" className="fd-nextup__main" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <p className="fd-nextup__title fd-nextup__title--sm">{suggestion.reason}</p>
             <div className="fd-nextup__actions">
+              {!hasRunningSession && (
               <button
                 type="button"
                 className="fd-nextup__start"
                 onClick={() => start("suggestion", suggestion.tagId, null)}
-                disabled={startingKey != null || hasRunningSession}
+                disabled={startingKey != null}
               >
                 <PlayGlyph />
                 {startingKey === "suggestion" ? "Starting…" : "Start a session"}
               </button>
+              )}
               <button type="button" className="fd-nextup__skip" onClick={() => onDismissSuggestion?.(suggestion.key)}>
                 Dismiss
               </button>
@@ -257,6 +267,7 @@ export default function NextUpCard({
                   {b.inPeak ? `, in your ${windowName(peakWindow)}` : ""}
                 </span>
               </span>
+              {!hasRunningSession && (
               <button
                 type="button"
                 className="fd-nextup__then-start"
@@ -265,10 +276,11 @@ export default function NextUpCard({
                   if (b.entry) reportPick(b.entry);
                   start(b.id, b.tagId, b.taskId, b.startMinutes);
                 }}
-                disabled={startingKey != null || hasRunningSession}
+                disabled={startingKey != null}
               >
                 <PlayGlyph />
               </button>
+              )}
             </div>
           ))}
         </div>

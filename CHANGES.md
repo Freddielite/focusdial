@@ -1,5 +1,13 @@
 # FocusDial upgrade: what changed
 
+## Round 16: one card for the day (push only)
+
+- **The running session is in the day card**, under the dial, instead of a card of its
+  own further down. Tag and title aren't said twice.
+- **Next up becomes "After this"** during a session: no greyed-out Start, and no
+  suggestion to begin what you're already doing.
+- **On a rest day you worked**, the brain says so instead of "I've planned nothing".
+
 ## Round 15: the brain learns by trial and error (push only)
 
 - **Where blocks go is learned from what becomes of them.** It starts from your usual

@@ -261,6 +261,41 @@
   background: var(--ink-2);
 }
 
+/* The running session, in the day card. */
+.fd-dd__session:empty {
+  display: none;
+}
+
+.fd-dd__session .fd-session-card {
+  margin: 0;
+  padding: 16px;
+  gap: 12px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--ink-2);
+  box-shadow: none;
+}
+
+.fd-dd__session .fd-session-card__bar {
+  background: var(--ink-line);
+}
+
+.fd-session-card__now {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.fd-session-card__now strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--on-ink);
+}
+
 .fd-dd__dot {
   flex-shrink: 0;
   width: 12px;
@@ -327,7 +362,7 @@
   .fd-dd {
     display: grid;
     grid-template-columns: minmax(0, 400px) minmax(0, 1fr);
-    grid-template-rows: 1fr auto auto auto 1fr;
+    grid-template-rows: 1fr auto auto auto auto 1fr;
     column-gap: 40px;
     padding: 28px 36px;
   }
@@ -339,6 +374,7 @@
 
   .fd-dd__top,
   .fd-dd__legend,
+  .fd-dd__session,
   .fd-dd__row {
     grid-column: 2;
   }
@@ -347,12 +383,16 @@
     grid-row: 2;
   }
 
-  .fd-dd__row {
+  .fd-dd__session {
     grid-row: 3;
   }
 
-  .fd-dd__legend {
+  .fd-dd__row {
     grid-row: 4;
+  }
+
+  .fd-dd__legend {
+    grid-row: 5;
     justify-content: flex-start;
   }
 }

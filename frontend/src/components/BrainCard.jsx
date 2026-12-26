@@ -250,7 +250,7 @@ export default function BrainCard({ brain, corrections = null, plan, doneSeconds
   };
   const lead = brain.resting ? (
     <>
-      Rest day. <em>I&apos;ve planned nothing.</em>
+      Rest day. {doneSeconds >= 60 ? <em>You did {formatDuration(doneSeconds)} anyway.</em> : <em>I&apos;ve planned nothing.</em>}
     </>
   ) : !today ? (
     <>

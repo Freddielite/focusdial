@@ -84,6 +84,7 @@ export default function TodayView({
   // start with the manual-entry form open. The form reads logStart itself
   // on its first render; both are removed from the address afterwards so a
   // refresh doesn't reopen it.
+  const [sessionSlot, setSessionSlot] = useState(null);
   const [logOpen, setLogOpen] = useState(false);
   const [backfillOpen, setBackfillOpen] = useState(() => new URLSearchParams(window.location.search).get("log") === "1");
   // "Log session" from the launcher shortcut (appActions.js).
@@ -195,6 +196,7 @@ export default function TodayView({
       )}
 
       <DayDial
+        sessionSlot={setSessionSlot}
         segments={segments}
         tags={allTags}
         plan={plan}
@@ -221,9 +223,9 @@ export default function TodayView({
       <div className="fd-today-grid">
         <div className={`fd-today-grid__main ${hasRunningSession || paused ? "is-running" : ""} ${next ? "has-next" : ""}`}>
           {/* Next up (below in the markup, first on screen: see dial.css) has
-              the one-tap Start; this card is for anything else. While a session runs this card shrinks to a
-              compact "in focus" summary and the full-screen focus room
-              (FocusRoom.jsx, opened by TimerPanel) takes over. */}
+              the one-tap Start; this card is for anything else. While a session runs it's gone: the
+              session is drawn in the day card, and full screen in the focus
+              room (FocusRoom.jsx, opened by TimerPanel). */}
           <TimerPanel
             tags={tags}
             tasks={tasks}
@@ -241,6 +243,7 @@ export default function TodayView({
             getStopNote={getStopNote}
             distractions={learned?.distractions || null}
             paused={paused}
+            slot={sessionSlot}
             onSessionUpdated={onSessionUpdated}
             onToggleBackfill={() => setBackfillOpen((v) => !v)}
             initialRunning={runningSession}
@@ -267,6 +270,7 @@ export default function TodayView({
             suggestion={suggestion}
             insight={insightOfTheDay}
             hasRunningSession={hasRunningSession}
+            runningTaskId={runningSession?.task_id || null}
             onSessionStarted={onSessionStarted}
             onDismissSuggestion={onDismissSuggestion}
             onOpenDailyPlan={onOpenDailyPlan}

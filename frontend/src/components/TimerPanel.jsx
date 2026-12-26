@@ -2,6 +2,7 @@ import { extendSession, isNetworkError, pauseSession, unpauseSession } from "../
 import { clearNativeBreak, getNativeBreak, showNativeBreak } from "../native.js";
 import { isLocalId } from "../offline.js";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { haptic, spring } from "../motion.js";
 // Offline-aware versions (offline.js): with no connection a session can
@@ -97,6 +98,8 @@ export default function TimerPanel({
   distractions = null,
   // The last session, if it was ended by Pause and can be picked up again.
   paused = null,
+  // Where the running session is drawn: a place in the day card (DayDial.jsx).
+  slot = null,
   onSessionUpdated,
 }) {
   const [running, setRunning] = useState(initialRunning); // the running session row, or null
@@ -938,6 +941,14 @@ export default function TimerPanel({
   })();
   const roomTitle =
     linkedTask?.title || (running?.note || note || "").trim() || runningTag?.name || "Deep work";
+  // The tag only when the title isn't the tag already.
+  const runningMeta = [
+    runningTag && runningTag.name !== roomTitle ? runningTag.name : null,
+    ringTargetMinutes ? `${formatDuration(ringTargetMinutes * 60)} ${ringTargetKind === "plan" ? "planned" : "estimate"}` : null,
+    timeUp ? "time's up" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const conflictBanner = (
     <AnimatePresence>
       {conflict && !running && (
@@ -1171,42 +1182,34 @@ export default function TimerPanel({
           )}
         </section>
       ) : (
-        <section className="fd-session-card fd-session-card--running" aria-label="Session in progress">
-          <div className="fd-session-card__head">
-            <span className="fd-session-card__live">
-              <span className="fd-room__live-dot" /> In focus
-            </span>
-            <RollingClock className="fd-session-card__clock fd-session-card__clock--live" value={formatClock(elapsed)} />
-          </div>
-          <div className="fd-session-card__running-title">{roomTitle}</div>
-          <div className="fd-session-card__running-meta">
-            <span className="fd-tag-dot" style={{ background: runningTag?.color || "var(--on-ink-dim)" }} />
-            {runningTag?.name || "No tag"}
-            {ringTargetMinutes
-              ? ` · ${formatDuration(ringTargetMinutes * 60)} ${ringTargetKind === "plan" ? "planned" : "estimate"}`
-              : ""}
-            {timeUp ? " · time's up" : ""}
-          </div>
-          {ringTargetMinutes && (
-            <div className={`fd-session-card__bar ${timeUp ? "fd-session-card__bar--done" : ""}`}>
-              <div style={{ width: `${Math.min(1, elapsed / (ringTargetMinutes * 60)) * 100}%` }} />
+        slot &&
+        createPortal(
+          <section className="fd-session-card fd-session-card--running" aria-label="Session in progress">
+            <div className="fd-session-card__head">
+              <span className="fd-session-card__now">
+                <span className="fd-room__live-dot" style={runningTag ? { background: runningTag.color } : undefined} />
+                <strong>{roomTitle}</strong>
+              </span>
+              <RollingClock className="fd-session-card__clock fd-session-card__clock--live" value={formatClock(elapsed)} />
             </div>
-          )}
-          <div className="fd-session-card__running-actions">
-            <button type="button" className="fd-session-card__start" onClick={openRoom}>
-              Open focus room
-            </button>
-            <button
-              type="button"
-              className="fd-session-card__ghost"
-              onClick={beginWrap}
-              disabled={busy || running.id == null}
-            >
-              Stop &amp; save
-            </button>
-          </div>
-          {error && <div className="fd-inline-error">{error}</div>}
-        </section>
+            {runningMeta && <div className="fd-session-card__running-meta">{runningMeta}</div>}
+            {ringTargetMinutes && (
+              <div className={`fd-session-card__bar ${timeUp ? "fd-session-card__bar--done" : ""}`}>
+                <div style={{ width: `${Math.min(1, elapsed / (ringTargetMinutes * 60)) * 100}%` }} />
+              </div>
+            )}
+            <div className="fd-session-card__running-actions">
+              <button type="button" className="fd-session-card__start" onClick={openRoom}>
+                Open focus room
+              </button>
+              <button type="button" className="fd-session-card__ghost" onClick={beginWrap} disabled={busy || running.id == null}>
+                Stop &amp; save
+              </button>
+            </div>
+            {error && <div className="fd-inline-error">{error}</div>}
+          </section>,
+          slot
+        )
       )}
 
       <FocusRoom
