@@ -506,7 +506,9 @@ export function computeChanges(sessions, tags, now) {
 export function rhythmShiftText(shift) {
   const when = shift.daysAgo <= 1 ? "in the last couple of days" : `about ${shift.daysAgo} days ago`;
   if (shift.kind === "time") {
-    return `Your rhythm moved ${shift.direction} ${when}: your focus now centres around ${hourLabel(Math.round(shift.afterHour) % 24)} instead of ${hourLabel(Math.round(shift.beforeHour) % 24)}`;
+    // Around half a day apart, "later" and "earlier" mean the same.
+    const direction = shift.hoursMoved >= 10 ? "" : `${shift.direction} `;
+    return `Your rhythm moved ${direction}${when}: your focus now centres around ${hourLabel(Math.round(shift.afterHour) % 24)} instead of ${hourLabel(Math.round(shift.beforeHour) % 24)}`;
   }
   const fromWord = shift.direction === "less" ? "down from" : "up from";
   return `You've been doing ${shift.direction} ${when}: about ${hoursText(shift.afterHours)} on a working day, ${fromWord} ${hoursText(shift.beforeHours)}`;

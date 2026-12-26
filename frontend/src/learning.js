@@ -193,12 +193,18 @@ export function qualityFactorForTask(model, { task, sessionMinutes, sessions, ta
 export const LENGTH_CANDIDATES = [25, 50, 90];
 // Suggest the longest length you'd likely finish...
 export const LENGTH_FINISH_TARGET = 0.7;
+// ...or, when none reaches that, the shortest one: but only if you'd still
+// finish it more often than not, and clearly more often than a longer one.
+// Otherwise there's no "short sessions work best" to claim.
+export const SHORT_FINISH_MIN = 0.5;
+export const SHORT_ADVANTAGE_MIN = 0.1;
 // ...once the model has seen enough to be worth listening to.
 export const LENGTH_MIN_CONFIDENCE = 0.25;
 
 export function suggestLengthToday(model, { sessions, now = new Date(), sweetSpotMinutes = null, tagId = null, tagMedians = null } = {}) {
   const m = usableCompletionModel(model);
-  if (!m || knowsNoBetter(m) || (m.confidence ?? 0) < LENGTH_MIN_CONFIDENCE) return null;
+  // Untested, or no better than your usual result: nothing to say.
+  if (!m || !m.check?.decided || knowsNoBetter(m) || (m.confidence ?? 0) < LENGTH_MIN_CONFIDENCE) return null;
   const ctx = contextNow(sessions, now);
   const medians = tagMedians || buildTagMedians(sessions);
   // Only lengths it has seen you plan (backend stores the range): it
@@ -226,6 +232,7 @@ export function suggestLengthToday(model, { sessions, now = new Date(), sweetSpo
   if (options.length === 0) return null;
   const finishable = options.filter((o) => o.p >= LENGTH_FINISH_TARGET);
   const pick = finishable.length ? finishable[finishable.length - 1] : options[0];
+  if (finishable.length === 0 && (pick.p < SHORT_FINISH_MIN || pick.p - options[options.length - 1].p < SHORT_ADVANTAGE_MIN)) return null;
   return {
     minutes: pick.minutes,
     probability: pick.p,
@@ -285,6 +292,8 @@ export const SHIFT_MAX_RECENT_DAYS = 45;
 export const SHIFT_MIN_HOURS_MOVED = 1.5;
 export const SHIFT_MIN_VOLUME_CHANGE = 0.35;
 export const SHIFT_MIN_T = 3;
+// Share of the days since the change with a session, to be more than an early read.
+export const SHIFT_MIN_DENSITY = 0.25;
 
 export function localDayKey(d) {
   const x = new Date(d);
@@ -383,12 +392,15 @@ export function computeRhythmShift(sessions, now = new Date()) {
   const sinceKey = series[best.k].key;
   const sinceDate = new Date(`${sinceKey}T00:00:00`);
   const activeDaysAfter = n - best.k;
+  const daysAgo = Math.round((startOfLocalDay(now).getTime() - sinceDate.getTime()) / DAY_MS);
   const base = {
     since: sinceKey,
     sinceDate,
-    daysAgo: Math.round((startOfLocalDay(now).getTime() - sinceDate.getTime()) / DAY_MS),
+    daysAgo,
     activeDaysAfter,
-    confidence: best.t >= 6 && activeDaysAfter >= 15 ? "high" : best.t >= 4 ? "medium" : "low",
+    // A handful of days spread thinly over a long time says little, however
+    // different they look.
+    confidence: activeDaysAfter < daysAgo * SHIFT_MIN_DENSITY ? "low" : best.t >= 6 && activeDaysAfter >= 15 ? "high" : best.t >= 4 ? "medium" : "low",
   };
   if (useTime) {
     return {

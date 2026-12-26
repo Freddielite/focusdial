@@ -1,5 +1,21 @@
 # FocusDial upgrade: what changed
 
+## Fix: the session download never ended (push only)
+
+- Settings, Your data, Session history repeated the last session forever when
+  it was started with the timer (`routes/sessions.js exportRows`): paging lost
+  the microseconds of its start time. "Everything in your account" was never
+  affected. Cancelled downloads now also stop on the server.
+
+## Fix: "short sessions are landing best" at 6% finished (push only)
+
+- With no length you'd likely finish, the app called the shortest one best even
+  at 6%. It now needs to be finished more often than not and clearly more often
+  than a longer one, and the finish model must have passed its test first.
+  Otherwise your usual length is used.
+- A change of rhythm seen on only a few scattered days is now an "Early read",
+  and one of about half a day is no longer called "later" or "earlier".
+
 ## Round 10: a brain that checks itself (push only)
 
 - **Every session now gets a guess as it starts** (migration 022

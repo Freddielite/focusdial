@@ -116,3 +116,23 @@ test("a malformed query value is a 400, and the server keeps serving", async () 
   assert.equal(res.status, 400);
   assert.equal((await fetch(srv.base + "/health")).status, 200);
 });
+
+// Timer sessions start at the database's now(), which has microseconds; a JS
+// Date only has milliseconds. Paging by a Date sent the last session again and
+// again, so the download never ended.
+test("the session export ends, with each session once, when starts have microseconds", async () => {
+  const { c, user } = await signUp(srv.base);
+  await pool.query(
+    `INSERT INTO sessions (user_id, started_at, ended_at, source)
+     SELECT $1, t, t + interval '25 minutes', 'timer'
+     FROM (SELECT timestamptz '2026-12-01 09:00:00.123456+00' + n * interval '1 minute' AS t FROM generate_series(1, 2005) n) x`,
+    [user.id]
+  );
+  for (const format of ["json", "csv"]) {
+    const res = await fetch(`${srv.base}/api/sessions/export?format=${format}`, { headers: { Cookie: c.cookie }, signal: AbortSignal.timeout(10_000) });
+    const text = await res.text();
+    const ids = format === "json" ? JSON.parse(text).map((s) => s.id) : text.trim().split("\n").slice(1).map((l) => l.split(",")[0]);
+    assert.equal(ids.length, 2005, format);
+    assert.equal(new Set(ids).size, 2005, `${format}: no repeats`);
+  }
+});

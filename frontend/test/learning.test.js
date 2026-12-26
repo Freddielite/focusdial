@@ -190,9 +190,15 @@ test("suggests a length for right now from finished vs abandoned sessions", () =
   const model = backend.trainCompletionModel(sessions, { tz: TZ, now });
   assert.ok(model);
   const morning = learning.suggestLengthToday(model, { sessions, now, tagId: null });
-  const night = learning.suggestLengthToday(model, { sessions, now: new Date(2026, 11, 18, 21, 30), tagId: null });
+  // The end of a usual day: the morning block done, the 9pm one given up on.
+  const today = [
+    session(id++, new Date(2026, 11, 18, 9), 50, { planned_minutes: 50 }),
+    session(id++, new Date(2026, 11, 18, 21), 20, { planned_minutes: 50 }),
+  ];
+  const night = learning.suggestLengthToday(model, { sessions: [...sessions, ...today], now: new Date(2026, 11, 18, 22, 0), tagId: null });
   assert.ok(morning.minutes >= 50, `morning ${morning.minutes}`);
   assert.ok(night.minutes < morning.minutes, `night ${night.minutes} vs morning ${morning.minutes}`);
+  assert.ok(night.probability >= learning.SHORT_FINISH_MIN);
   assert.equal(learning.suggestLengthToday(null, { sessions, now }), null);
   // Never suggests a length outside what was ever planned (25-50 here).
   assert.equal(model.plannedMax, 50);

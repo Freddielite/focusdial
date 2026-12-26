@@ -422,16 +422,19 @@ async function* exportRows(userId) {
   let cursor = null;
   for (;;) {
     const { rows } = await pool.query(
-      `SELECT s.id, s.started_at, s.ended_at, s.note, s.source, s.quality, t.name AS tag_name
+      // started_exact: the cursor must keep the microseconds a JS Date drops,
+      // or the last row counts as "after itself" and is sent forever.
+      `SELECT s.id, s.started_at, s.started_at::text AS started_exact, s.ended_at, s.note, s.source, s.quality, t.name AS tag_name
        FROM sessions s LEFT JOIN tags t ON t.id = s.tag_id
        WHERE s.user_id = $1 AND s.ended_at IS NOT NULL
          AND ($2::timestamptz IS NULL OR (s.started_at, s.id) > ($2::timestamptz, $3::uuid))
        ORDER BY s.started_at ASC, s.id ASC
        LIMIT $4`,
-      [userId, cursor?.started_at || null, cursor?.id || null, EXPORT_BATCH]
+      [userId, cursor?.started_exact || null, cursor?.id || null, EXPORT_BATCH]
     );
     if (!rows.length) return;
     yield rows;
+    if (rows.length < EXPORT_BATCH) return;
     cursor = rows[rows.length - 1];
   }
 }
@@ -470,7 +473,18 @@ sessionsRouter.get("/sessions/export", async (req, res) => {
           first = false;
         }
       }
-      if (!res.write(chunk)) await new Promise((resolve) => res.once("drain", resolve));
+      if (res.destroyed) return; // the download was cancelled
+      if (!res.write(chunk)) {
+        await new Promise((resolve) => {
+          const done = () => {
+            res.off("drain", done);
+            res.off("close", done);
+            resolve();
+          };
+          res.on("drain", done);
+          res.on("close", done);
+        });
+      }
     }
     res.end(format === "json" ? "\n]\n" : "");
   } catch (err) {

@@ -155,6 +155,36 @@ test("a model that knows no better steers nothing", () => {
   assert.match(flatMessage(fc), /No hour is reliably better/);
 });
 
+test("never calls short sessions best when you rarely finish them, or before it's tested", () => {
+  const sessions = person((h) => (h === 9 ? 0.9 : 0.2));
+  const real = backend.trainCompletionModel(sessions, { now: NOW });
+  // A model that gives `short` to 25 minutes and less to longer ones.
+  const withOdds = (short, slope, check = { decided: true }) => ({
+    ...real, kind: "patterns", check, confidence: 0.6, plannedMin: 25, plannedMax: 50,
+    weights: [Math.log(short / (1 - short)), 0, 0, 0, slope, 0, 0, 0, 0],
+    mean: [0, 0, 0, 0, Math.log(25), 0, 0, 0, 0], std: Array(9).fill(1),
+  });
+  const suggest = (m) => learning.suggestLengthToday(m, { sessions, now: NOW });
+  assert.equal(suggest(withOdds(0.06, -1)), null, "6% is not landing best");
+  assert.equal(suggest(withOdds(0.6, 0)), null, "no better than a longer one");
+  assert.equal(suggest(withOdds(0.6, -2)).shortDay, true);
+  assert.equal(suggest(withOdds(0.6, -2, { decided: false })), null);
+  assert.equal(suggest(withOdds(0.9, 0)).minutes, 50);
+});
+
+test("a change of rhythm: thin evidence is an early read, and half a day has no direction", async () => {
+  const { rhythmShiftText } = await import("../src/profile.js");
+  const s = [];
+  let id = 1;
+  const add = (daysAgo, hour) => s.push({ id: id++, started_at: new Date(2026, 11, 18 - daysAgo, hour, 0).toISOString(), ended_at: new Date(2026, 11, 18 - daysAgo, hour, 50).toISOString() });
+  for (let d = 110; d > 64; d--) add(d, 13);
+  for (const d of [64, 56, 48, 40, 32, 24, 16, 8, 2]) add(d, 1);
+  const shift = learning.computeRhythmShift(s, new Date(2026, 11, 18, 16, 0));
+  assert.equal(shift.activeDaysAfter, 9);
+  assert.equal(shift.confidence, "low");
+  assert.match(rhythmShiftText(shift), /^Your rhythm moved about 64 days ago: .*1\s?AM instead of 1\s?PM/);
+});
+
 const prediction = (i, o = {}) => ({
   session_id: `s${i}`,
   started_at: new Date(2026, 11, 18, 9, -60 * i).toISOString(),

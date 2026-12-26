@@ -4650,6 +4650,13 @@ rounds (tab swiping, dial widget, pause, notification buttons) work on the phone
 - **Not verified on a phone or on real data:** checked in desktop Chrome at phone
   sizes with made-up sessions.
 
+**First look on the owner's phone (Dec 26):** 105 of 118 rated sessions felt
+focused, so `usual` won: there's little left to predict. The finish model was
+undecided (under 20 tested outcomes) yet still claimed "short sessions are landing
+best" at 6%. `suggestLengthToday` now needs `check.decided` and a length finished
+more often than not. Finishing so few planned lengths may mean the planned length
+isn't meant as a target for them: ask before building on that signal.
+
 ## Proposed: more machine learning (Dec 26, 2026) - STEP 1 BUILT, 2 TO 4 NOT
 
 A plan Claude proposed when the owner asked for intelligence "close to AI or
