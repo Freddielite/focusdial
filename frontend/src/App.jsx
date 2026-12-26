@@ -117,6 +117,7 @@ const DEFAULT_SETTINGS = {
   automation_risk_reminders: false,
   automation_idle_nudge: false,
   automation_habit_nudge: true,
+  automation_comeback_nudge: true,
   habit_nudge_tag_id: null,
   idle_nudge_minutes: 180,
   active_hours_start: 9,

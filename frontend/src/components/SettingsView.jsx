@@ -683,7 +683,27 @@ function SettingsGroup({ title, summary, open, onToggle, children }) {
 }
 
 const AUTOMATION_BY_KEY = Object.fromEntries(AUTOMATION_ROWS.map((r) => [r.key, r]));
-const NOTIFICATION_KEYS = [...AUTOMATION_ROWS.map((r) => r.key), "automation_idle_nudge", "automation_habit_nudge", ...EVENT_ROWS.map((r) => r.key)];
+const NOTIFICATION_KEYS = [...AUTOMATION_ROWS.map((r) => r.key), "automation_idle_nudge", "automation_habit_nudge", "automation_comeback_nudge", ...EVENT_ROWS.map((r) => r.key)];
+
+// Whether the come-back reminders work, once a few have had their chance.
+function ComebackScore() {
+  const [score, setScore] = useState(null);
+  useEffect(() => {
+    let live = true;
+    getHabitPeaks(null)
+      .then((d) => live && setScore(d.comeback || null))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!score?.sent) return null;
+  return (
+    <p className="fd-set-row__desc">
+      You came back within a day after {score.returned} of {score.sent} {score.sent === 1 ? "reminder" : "reminders"}.
+    </p>
+  );
+}
 
 // Read-only view of what the "your usual times" nudges have learned, so
 // the feature isn't a black box and "why didn't it nudge me?" has an
@@ -1050,6 +1070,17 @@ export default function SettingsView({
                 <HabitPeaks tagId={settings?.habit_nudge_tag_id || null} />
               </>
             )}
+            <Row
+              title="Bring me back"
+              desc="A reminder after 2 quiet days, again around day 5 and day 12, then once a week for a month. Then it stops."
+            >
+              <Toggle
+                checked={settings?.automation_comeback_nudge !== false}
+                onChange={(v) => onUpdateSetting("automation_comeback_nudge", v)}
+                label="Bring me back after quiet days"
+              />
+            </Row>
+            {settings?.automation_comeback_nudge !== false && <ComebackScore />}
           </SettingsGroup>
 
           <SettingsGroup title="Time to refocus" summary={refocusSummary} open={isOpen("n-refocus")} onToggle={() => toggle("n-refocus")}>

@@ -2,6 +2,7 @@ import { asyncRouter } from "../lib/asyncRouter.js";
 import { pool } from "../db.js";
 import { computePeakHours, LOOKBACK_WEEKS, MIN_HITS } from "../lib/habitModel.js";
 import { fetchHabitHistory } from "../lib/habitData.js";
+import { COMEBACK_ANSWER_HOURS } from "../lib/comeback.js";
 import { slotPosterior, EXPLORE_UNTIL } from "../lib/nudgeBandit.js";
 
 export const habitRouter = asyncRouter();
@@ -48,8 +49,18 @@ habitRouter.get("/habit/peaks", async (req, res) => {
     `SELECT count(*)::int AS n FROM habit_nudges WHERE user_id = $1 AND skipped AND sent_at > now() - interval '30 days'`,
     [req.userId]
   );
+  // Come-back reminders that reached a device and have had their day.
+  const { rows: back } = await pool.query(
+    `SELECT count(*)::int AS sent, count(*) FILTER (WHERE EXISTS (
+              SELECT 1 FROM sessions s WHERE s.user_id = n.user_id
+                AND s.started_at BETWEEN n.sent_at AND n.sent_at + make_interval(hours => $2)))::int AS returned
+     FROM habit_nudges n
+     WHERE n.user_id = $1 AND n.kind = 'comeback' AND n.delivered_to > 0 AND n.sent_at < now() - make_interval(hours => $2)`,
+    [req.userId, COMEBACK_ANSWER_HOURS]
+  );
   const now = new Date();
   res.json({
+    comeback: back[0],
     lookbackWeeks: LOOKBACK_WEEKS,
     minHits: MIN_HITS,
     nudgesJudged: outcomes.length,

@@ -1,5 +1,17 @@
 # FocusDial upgrade: what changed
 
+## Round 12: coming back, and a forecast that isn't blank (push only)
+
+- **Come-back reminder** (`lib/comeback.js`, migration 024): after 2 quiet days,
+  then about day 5 and 12, then weekly for a month, then none. Sent at the hour you
+  most often start, inside your active hours, never on the rest day. Switch and
+  score in Settings, "Your usual times".
+- **Today shows a card after 2 quiet days** (`components/ComebackCard.jsx`): start
+  25 minutes, or add past work.
+- **Fixed: the forecast vanished without a word** once no hour was reliably better.
+  It now shows when you usually work (`forecast.js buildRhythm`), with every busy
+  stretch, and says that's what it is.
+
 ## Round 11: odds for today, the week and deadlines (push only)
 
 - **Today** has a new card (`dayOdds.js`, `components/TodayOdds.jsx`): the likely

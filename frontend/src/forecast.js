@@ -20,7 +20,7 @@
 
 import { qualityVector, predict, usableQualityModel, buildTagMedians, isDeepWork, knowsNoBetter } from "./learning.js";
 import { NEUTRAL_FACTOR_SCORE } from "./priorityWeights.js";
-import { durationSeconds } from "./analytics.js";
+import { durationSeconds, splitSessionByLocalHour } from "./analytics.js";
 import { formatHour, usesHour12 } from "./format.js";
 
 // Below this the model is too young to say anything about hours.
@@ -165,6 +165,48 @@ export function buildForecast(model, { sessions = [], date = new Date(), startHo
   return { state: "ready", points, shape, peak, dip, confidence, typical };
 }
 
+// When the quality model can't tell hours apart, the card shows something that
+// is known for certain instead: when this person usually works. Minutes logged
+// in each hour on an average day, recent weeks counting most.
+export const RHYTHM_MIN_DAYS = 10;
+const RHYTHM_HALF_LIFE_DAYS = 30;
+// Hours holding less than this share of the work don't stretch the chart.
+const RHYTHM_MIN_SHARE = 0.03;
+const RHYTHM_NEAR_TOP = 0.65;
+
+export function buildRhythm(sessions, { date = new Date(), startHour = 9, endHour = 21 } = {}) {
+  const minutes = new Array(24).fill(0);
+  const days = new Set();
+  for (const s of sessions) {
+    if (!s.ended_at) continue;
+    const started = new Date(s.started_at);
+    const w = 0.5 ** (Math.max(0, date - started) / 86400000 / RHYTHM_HALF_LIFE_DAYS);
+    for (const part of splitSessionByLocalHour(s)) minutes[part.hour] += (part.seconds / 60) * w;
+    days.add(started.toDateString());
+  }
+  const total = minutes.reduce((a, b) => a + b, 0);
+  if (days.size < RHYTHM_MIN_DAYS || total <= 0) return null;
+  const busy = minutes.map((m, h) => (m / total >= RHYTHM_MIN_SHARE ? h : null)).filter((h) => h != null);
+  const from = Math.min(startHour, ...busy);
+  const to = Math.max(endHour, ...busy.map((h) => h + 1));
+  // Everyone's day has its own number of busy stretches: up to three windows,
+  // each nearly as busy as the busiest, none touching.
+  const load = (h) => minutes[h] + minutes[h + 1];
+  const windows = [];
+  for (const h of Array.from({ length: 23 }, (_, i) => i).sort((x, y) => load(y) - load(x))) {
+    if (windows.length === 3 || load(h) < load(windows[0]?.start ?? h) * RHYTHM_NEAR_TOP) break;
+    if (windows.every((w) => Math.abs(w.start - h) > WINDOW_HOURS)) windows.push({ start: h, end: h + WINDOW_HOURS });
+  }
+  windows.sort((x, y) => x.start - y.start);
+  const top = Math.max(...minutes);
+  // Each hour's bar sits at its middle, so work from 9 to 10 peaks at 9:30.
+  const shape = [];
+  for (let h = from; h < to; h++) shape.push({ hour: h + 0.5, v: minutes[h] / top });
+  shape.unshift({ hour: from, v: shape[0].v });
+  shape.push({ hour: to, v: shape[shape.length - 1].v });
+  return { windows, shape, startHour: from, endHour: to, days: days.size };
+}
+
 // A smooth SVG path through points [[x, y], ...] (quadratic segments through
 // the midpoints, so it never overshoots).
 export function smoothPath(pts) {
@@ -231,6 +273,12 @@ export function flatMessage(fc) {
   if (fc.reason === "no-better") return "No hour is reliably better for you yet, so there's no best time to point at.";
   const pts = Math.round((fc.spread ?? 0) * 100);
   return `No hour stands out yet: your best and worst hours differ by ${pts < 1 ? "under 1 point" : pts === 1 ? "1 point" : `${pts} points`}.`;
+}
+
+/** "6 to 8 AM, 10 AM to 12 PM and 9 to 11 PM" */
+export function windowsText(windows) {
+  const t = windows.map((w) => windowLabel(w.start, w.end));
+  return t.length > 1 ? `${t.slice(0, -1).join(", ")} and ${t[t.length - 1]}` : t[0];
 }
 
 // "9 to 11 AM", "11 AM to 1 PM", "9 PM to 12 AM": hours are 0-24.

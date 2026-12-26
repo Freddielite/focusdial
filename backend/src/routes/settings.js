@@ -19,6 +19,7 @@ const BOOLEAN_FIELDS = [
   "automation_risk_reminders",
   "automation_idle_nudge",
   "automation_habit_nudge",
+  "automation_comeback_nudge",
   "notify_session_completed",
   "notify_deadline_completed",
   "notify_budget_reached",

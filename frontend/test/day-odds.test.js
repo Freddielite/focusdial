@@ -150,3 +150,16 @@ test("a length you rarely reach isn't a target, and stopping early isn't a miss"
   const score = { finish: { calls: [{ sessionId: 1, startedAt: NOW, expected: true, happened: false, right: false }] } };
   assert.deepEqual(recentGuesses(score, 5, { focus: {}, finish: null }), [], "old finish guesses aren't listed");
 });
+
+test("usual hours: what the forecast card shows when no hour is reliably better", async () => {
+  const { buildRhythm, windowsText } = await import("../src/forecast.js");
+  const s = Array.from({ length: 20 }, (_, i) => [at(i + 1, 6, 50), at(i + 1, 20, 110), ...(i === 3 ? [at(i + 1, 2, 5)] : [])]).flat();
+  const r = buildRhythm(s, { date: NOW });
+  assert.deepEqual(r.windows, [{ start: 20, end: 22 }], "the morning is under two thirds as busy");
+  assert.equal(r.startHour, 6, "widened to the early hour, not to one stray night");
+  assert.equal(r.endHour, 22);
+  assert.equal(Math.max(...r.shape.map((p) => p.v)), 1);
+  const two = buildRhythm(Array.from({ length: 20 }, (_, i) => [at(i + 1, 6, 100), at(i + 1, 21, 110)]).flat(), { date: NOW });
+  assert.equal(windowsText(two.windows), "6 to 8 AM and 9 to 11 PM");
+  assert.equal(buildRhythm(s.slice(0, 8), { date: NOW }), null, "too few days");
+});

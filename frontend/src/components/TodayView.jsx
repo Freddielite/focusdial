@@ -10,6 +10,7 @@ import NextUpCard from "./NextUpCard.jsx";
 import TodayTimeline from "./TodayTimeline.jsx";
 import DayDial from "./DayDial.jsx";
 import TodayOdds from "./TodayOdds.jsx";
+import ComebackCard, { quietDaysNow } from "./ComebackCard.jsx";
 import { buildDayPlan } from "../dayPlan.js";
 import { startSession } from "../offline.js";
 import { postLearningEvent } from "../api.js";
@@ -164,11 +165,26 @@ export default function TodayView({
       setStartingId(null);
     }
   }
+  // Back after a few quiet days, often from the reminder: the two things worth
+  // doing, right at the top.
+  const quiet = hasRunningSession ? 0 : quietDaysNow(history, planInputs.now);
   const bestHours = learned ? learned.peakWindow : profile?.peakWindow || null;
 
   return (
     <div className="fd-view fd-view--today">
       <HeroCard summary={summary} startTimeAnomaly={summary.startTimeAnomaly} userName={userName} />
+
+      {quiet >= 2 && todaySessions.length === 0 && !backfillOpen && (
+        <ComebackCard
+          days={quiet}
+          busy={!!startingId}
+          onStart={() => startBlock({ id: "comeback", tagId: next?.tagId || last?.tag_id || null, taskId: null, startMinutes: 25 })}
+          onLog={() => {
+            setBackfillOpen(true);
+            setTimeout(() => document.querySelector(".fd-page:not(.fd-page--side) .fd-manual-form")?.scrollIntoView({ behavior: "smooth", block: "center" }), 350);
+          }}
+        />
+      )}
 
       <DayDial
         segments={segments}

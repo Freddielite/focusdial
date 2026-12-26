@@ -13,6 +13,7 @@ export function _setNudgeRngForTests(fn) {
 }
 import { shiftToLocal, localToUtc, localDateISO, localHour, localWeekKey, nextOccurrenceLocal } from "../lib/time.js";
 import { computePeakHours } from "../lib/habitModel.js";
+import { comebackDue, comebackHour, comebackMessage, quietDays } from "../lib/comeback.js";
 import { fetchHabitHistory } from "../lib/habitData.js";
 import { activeDaySet, activeHistoryDayKeys, yesterdayKey } from "../lib/breaks.js";
 import { safeEqual } from "../lib/crypto.js";
@@ -523,6 +524,51 @@ export async function checkHabitNudge(userId, tz, settings, now = new Date()) {
   return true;
 }
 
+// --- Coming back -----------------------------------------------------
+// The one reminder for someone who has gone quiet: after 2 days without a
+// session, then ever less often, then never (lib/comeback.js). At the hour
+// they've most often started at, inside active hours, never on the rest day.
+export async function checkComeback(userId, tz, settings, now = new Date()) {
+  const nowLocal = shiftToLocal(now, tz);
+  const hour = localHour(nowLocal);
+  const start = settings.active_hours_start ?? 9;
+  const end = settings.active_hours_end ?? 21;
+  if (hour < start || hour >= end) return false;
+  const restDay = settings.rest_day_of_week ?? null;
+  if (restDay !== null && nowLocal.getUTCDay() === restDay) return false;
+
+  const { rows } = await pool.query(
+    `SELECT max(COALESCE(ended_at, 'infinity')) = 'infinity' AS running, max(ended_at) AS last_end FROM sessions WHERE user_id = $1`,
+    [userId]
+  );
+  if (!rows[0].last_end || rows[0].running) return false;
+  const lastEnd = rows[0].last_end;
+  const quiet = quietDays(lastEnd, now, tz, restDay);
+  const { rows: nudges } = await pool.query(`SELECT kind, sent_at FROM habit_nudges WHERE user_id = $1 AND sent_at > $2 AND NOT skipped`, [userId, lastEnd]);
+  const stage = comebackDue(quiet, nudges.filter((n) => n.kind === "comeback").map((n) => n.sent_at), now);
+  if (stage === null) return false;
+  // Another nudge only just went out: wait for a later tick.
+  if (nudges.some((n) => now.getTime() - new Date(n.sent_at).getTime() < HABIT_QUIET_MINUTES * 60000)) return false;
+
+  const history = await fetchHabitHistory(userId, null, now, { tz, skipBreaks: settings.skip_breaks !== false });
+  if (hour < comebackHour(history.sessions, tz, start, end)) return false;
+
+  // One a day at most, whatever the clock or overlapping ticks do: the hour is
+  // left at 0 so the unique key covers the whole day.
+  const todayKey = localDateISO(nowLocal);
+  const claim = await pool.query(
+    `INSERT INTO habit_nudges (user_id, kind, local_date, local_hour, sent_at) VALUES ($1, 'comeback', $2, 0, $3)
+     ON CONFLICT (user_id, kind, local_date, local_hour) DO NOTHING RETURNING id`,
+    [userId, todayKey, now]
+  );
+  if (claim.rowCount === 0) return false;
+  // Said in plain days, the rest day included.
+  const message = comebackMessage(stage, quietDays(lastEnd, now, tz));
+  const result = await sendPushToUser(userId, { title: message.title, body: greet(settings.display_name, message.body), tag: "comeback", url: "/?tab=today" });
+  await pool.query(`UPDATE habit_nudges SET delivered_to = $2 WHERE id = $1`, [claim.rows[0].id, result.sent || 0]);
+  return true;
+}
+
 function formatDurationShort(totalSeconds) {
   const h = Math.floor(totalSeconds / 3600);
   const m = Math.floor((totalSeconds % 3600) / 60);
@@ -902,6 +948,11 @@ async function runTick(res) {
         const runawayNudged = settings.automation_runaway_timer
           ? await checkRunawayTimer(userId, settings.display_name)
           : false;
+        // Before the two below: someone gone quiet gets this one, and they
+        // stay out of its way for 90 minutes.
+        const comebackNudged = settings.automation_comeback_nudge
+          ? await checkComeback(userId, tz, settings)
+          : false;
         // Runs before the generic idle nudge, which stays quiet for 90
         // minutes after a "your usual time" nudge so they never stack.
         const habitNudged = settings.automation_habit_nudge
@@ -926,6 +977,7 @@ async function runTick(res) {
           paceChanges,
           streakNudged,
           runawayNudged,
+          comebackNudged,
           habitNudged,
           idleNudged,
           digestSent,

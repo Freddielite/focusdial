@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import { formatDuration } from "../format.js";
-import { smoothPath, windowLabel, flatMessage } from "../forecast.js";
+import { smoothPath, windowLabel, windowsText, flatMessage } from "../forecast.js";
 import Collapse from "./Collapse.jsx";
 import { useFocusForecast, ForecastDetails } from "./FocusForecast.jsx";
 
@@ -46,6 +46,12 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
   }
   const forecast = useFocusForecast({ model, history, sessions: sorted, startH, endH, usualPeak: peakWindow });
   const fc = forecast.today;
+  const rhythm = forecast.rhythm;
+  // The usual-hours chart covers the hours you really work, early or late.
+  if (rhythm) {
+    startH = rhythm.startHour;
+    endH = rhythm.endHour;
+  }
   const dayStart = new Date();
   dayStart.setHours(startH, 0, 0, 0);
   const spanMs = (endH - startH) * 3600000;
@@ -139,15 +145,24 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
           <span className="fd-today-line__chev" aria-hidden="true">{forecastOpen ? "▴" : "▾"}</span>
         </button>
       )}
-      {fc.state === "learning" && !peakWindow && <p className="fd-today-line__hint">Still learning your best hours. Rate a few more sessions.</p>}
-      {fc.state === "flat" && !peakWindow && <p className="fd-today-line__hint">{flatMessage(fc)}</p>}
+      {rhythm && (
+        <button type="button" className="fd-today-line__forecast" aria-expanded={forecastOpen} onClick={() => setForecastOpen((o) => !o)}>
+          <span>
+            <b>You usually work</b> {windowsText(rhythm.windows)}
+          </span>
+          <span className="fd-today-line__chev" aria-hidden="true">{forecastOpen ? "▴" : "▾"}</span>
+        </button>
+      )}
+      {!rhythm && fc.state !== "ready" && (
+        <p className="fd-today-line__hint">{fc.state === "learning" ? "Still learning your best hours. Rate a few more sessions." : flatMessage(fc)}</p>
+      )}
 
       <AnimatePresence initial={false}>
-        {fc.state === "ready" && forecastOpen && (
+        {(fc.state === "ready" || rhythm) && forecastOpen && (
           <Collapse key="forecast" className="fd-today-line__open">
             <div>
               <div className="fd-today-line__graph">
-                <ForecastChart fc={fc} startH={startH} span={span} nowPct={nowPct} />
+                <ForecastChart shape={rhythm ? rhythm.shape : fc.shape} peaks={rhythm ? rhythm.windows : [fc.peak]} dip={rhythm ? null : fc.dip} startH={startH} span={span} nowPct={nowPct} />
                 {stripEl}
               </div>
               <div className="fd-today-line__ticks" aria-hidden="true">
@@ -158,7 +173,13 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
                 ))}
               </div>
             </div>
-            <ForecastDetails today={fc} nextPeak={forecast.nextPeak} sessionCount={forecast.sessionCount} tags={tags} reminders={reminders} onReminderCreated={onReminderCreated} />
+            {rhythm ? (
+              <p className="fd-forecast__fine">
+                Minutes you usually log in each hour, from {rhythm.days} days. {fc.state === "flat" ? `${flatMessage(fc)} So this shows when you work, not when you work best.` : "This shows when you work. Rate more sessions to learn when you work best."}
+              </p>
+            ) : (
+              <ForecastDetails today={fc} nextPeak={forecast.nextPeak} sessionCount={forecast.sessionCount} tags={tags} reminders={reminders} onReminderCreated={onReminderCreated} />
+            )}
           </Collapse>
         )}
       </AnimatePresence>
@@ -208,22 +229,27 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
 const CHART_TOP = 90; // y (of 100) of the day's lowest hour
 const CHART_RISE = 68; // how far up the best hour goes
 
-function ForecastChart({ fc, startH, span, nowPct }) {
+function ForecastChart({ shape, peaks, dip, startH, span, nowPct }) {
   const X = (h) => ((h - startH) / span) * 100;
   const Y = (v) => CHART_TOP - v * CHART_RISE;
-  const pts = fc.shape.map((p) => [X(p.hour), Y(p.v)]);
+  const pts = shape.map((p) => [X(p.hour), Y(p.v)]);
   const line = smoothPath(pts);
-  const inPeak = fc.shape.filter((p) => p.hour >= fc.peak.start && p.hour <= fc.peak.end);
+  // The dot marks the best hour; the usual-hours chart has no such claim.
+  const inPeak = dip ? shape.filter((p) => p.hour >= peaks[0].start && p.hour <= peaks[0].end) : [];
   const best = inPeak.length ? inPeak.reduce((a, b) => (b.v > a.v ? b : a)) : null;
   const band = (w) => ({ left: `${X(w.start)}%`, width: `${X(w.end) - X(w.start)}%` });
   return (
     <div className="fd-fc-chart" aria-hidden="true">
-      <span className="fd-fc-band fd-fc-band--peak" style={band(fc.peak)}>
-        <em>Peak</em>
-      </span>
-      <span className="fd-fc-band fd-fc-band--dip" style={band(fc.dip)}>
-        <em>Dip</em>
-      </span>
+      {peaks.map((p) => (
+        <span key={p.start} className="fd-fc-band fd-fc-band--peak" style={band(p)}>
+          {dip && <em>Peak</em>}
+        </span>
+      ))}
+      {dip && (
+        <span className="fd-fc-band fd-fc-band--dip" style={band(dip)}>
+          <em>Dip</em>
+        </span>
+      )}
       <svg className="fd-fc-curve" viewBox="0 0 100 100" preserveAspectRatio="none">
         <defs>
           <linearGradient id="fd-fc-fill" x1="0" y1="0" x2="0" y2="1">

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createReminder } from "../api.js";
 import { formatHour } from "../format.js";
 import { reminderFor } from "../insightLead.js";
-import { buildForecast, windowLabel, nextPeakStart, peakAdvice, dipAdvice } from "../forecast.js";
+import { buildForecast, buildRhythm, windowLabel, nextPeakStart, peakAdvice, dipAdvice } from "../forecast.js";
 
 // The Focus Forecast lives inside the "Today so far" card (TodayTimeline):
 // the model's hour-by-hour curve is a soft shape behind the day's strip, with
@@ -34,7 +34,13 @@ export function useFocusForecast({ model, history = [], sessions = [], startH, e
   }, [model, all, startH, endH, day, usualPeak?.startHour]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const nextPeak = useMemo(() => nextPeakStart(now, forecast.today, forecast.tomorrow), [now, forecast]);
-  return { today: forecast.today, nextPeak, sessionCount: all.filter((s) => s.ended_at).length };
+  // No hours to point at: when you usually work, instead of nothing.
+  const showRhythm = forecast.today.state !== "ready";
+  const rhythm = useMemo(
+    () => (showRhythm ? buildRhythm(all, { date: new Date(), startHour: startH, endHour: endH }) : null),
+    [showRhythm, all, startH, endH, day] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  return { today: forecast.today, rhythm, nextPeak, sessionCount: all.filter((s) => s.ended_at).length };
 }
 
 // Advice for the peak and the dip, and a button that sets a reminder for the

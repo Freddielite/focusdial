@@ -48,6 +48,7 @@ const CATEGORY_SQL = {
       automation_risk_reminders = true,
       automation_idle_nudge = true,
       automation_habit_nudge = true,
+      automation_comeback_nudge = true,
       habit_nudge_tag_id = NULL,
       idle_nudge_minutes = 180,
       active_hours_start = 9,

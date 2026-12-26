@@ -4581,7 +4581,7 @@ browser and installed-web-app versions.
   small stubs for androidx and Capacitor. The Gradle build and a phone test are
   still to do.
 
-**Migration numbers:** see "Migrations by name" below; the next free number is 024.
+**Migration numbers:** see "Migrations by name" below; the next free number is 025.
 **`CREATE TABLE IF NOT EXISTS` doesn't check columns:** the live database had a
 different `day_plans`, so 013 and 020 "ran" and changed nothing. 023 fixed it;
 the old rows are in `day_plans_before_023`. Plans were only saved from then on.
@@ -4693,6 +4693,24 @@ owner has no active deadlines but does have a 15h weekly budget.
   planned sessions, stopping early teaches nothing.
 - **Not verified on a phone.** Seen in Chrome at phone size with the owner's data.
 
+## Coming back (Dec 26, 2026, sixth round)
+
+- **Why:** the owner forgot the app for seven weeks. The idle nudge gives up after
+  14 quiet days, "usual times" after 28, and neither existed then.
+- **`checkComeback`** (cron.js) runs before the other nudges. Its rows in
+  `habit_nudges` have kind `comeback` and hour 0, so the unique key means one a day.
+  The ones sent since the last session say which comes next; a session resets it.
+- **More than 45 days quiet when the first would go out:** none is sent, so old
+  accounts aren't all woken by this release.
+- **No buttons on the notification itself.** On Android that needs native code and a
+  new APK; tapping opens Today, where the card has both actions.
+- **Active hours still apply** (default 9 to 21). The owner often starts before 8 AM
+  or after 9 PM and was told to widen them in Settings.
+- **`buildRhythm`** claims only when work happens, never that it goes better then.
+- **Agreed next:** no new features for 3 to 4 weeks. Then compare how often the 4h
+  goal is met with 11 of 62 days (days starting at 4 AM) before all this, and look
+  at the live scores on You.
+
 ## Proposed: more machine learning (Dec 26, 2026) - STEPS 1 AND 2 BUILT
 
 A plan Claude proposed when the owner asked for intelligence "close to AI or
@@ -4735,4 +4753,4 @@ Suggested order; none of it has a running cost:
    fallback. Speed in the Android WebView is unknown; try that before the rest.
 
 **Rules for all of it:** every finding on You stays correctable, nothing is
-claimed below its minimum data, and new tables start at migration 024.
+claimed below its minimum data, and new tables start at migration 025.

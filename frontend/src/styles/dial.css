@@ -1454,3 +1454,35 @@
   line-height: 1.45;
   color: var(--parchment);
 }
+
+/* ---------- Back after quiet days (ComebackCard.jsx) ---------- */
+.fd-comeback {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fd-comeback__lead {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 30px;
+  line-height: 1.1;
+  color: var(--parchment);
+}
+
+.fd-comeback__lead em {
+  color: var(--orange);
+}
+
+.fd-comeback__body {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--parchment-dim);
+}
+
+.fd-comeback__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
