@@ -1,3 +1,6 @@
+import { extendSession, isNetworkError, pauseSession, unpauseSession } from "../api.js";
+import { clearNativeBreak, getNativeBreak, showNativeBreak } from "../native.js";
+import { isLocalId } from "../offline.js";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { haptic, spring } from "../motion.js";
@@ -70,6 +73,7 @@ export default function TimerPanel({
   todaySeconds = 0,
   todaySessionCount = 0,
   peakHour = null,
+  peakLabel = "best hours",
   onToggleBackfill,
   // The running session App already knows about. This panel unmounts
   // whenever you leave Today; starting from null on the way back showed
@@ -87,6 +91,9 @@ export default function TimerPanel({
   // out matching it, so the two never suggest different things.
   next = null,
   getSessionImpact = null,
+  // The last session, if it was ended by Pause and can be picked up again.
+  paused = null,
+  onSessionUpdated,
 }) {
   const [running, setRunning] = useState(initialRunning); // the running session row, or null
   // Mirrors `running` for callbacks registered once at mount (the 60s
@@ -403,7 +410,32 @@ export default function TimerPanel({
   // Android app: Stop (or a rating) tapped on the native session
   // notification while the app is open.
   useEffect(() => {
-    return onSessionStoppedFromNotification(() => refreshRunning());
+    return onSessionStoppedFromNotification(() => {
+      refreshRunning();
+      adoptNativeBreak();
+      // Stopped, paused or extended outside the page: reload what it changed.
+      onDataChangedRef.current?.();
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const onDataChangedRef = useRef(onDataChanged);
+  onDataChangedRef.current = onDataChanged;
+  // A break started from the notification, picked up when the app opens.
+  function adoptNativeBreak() {
+    getNativeBreak().then((b) => {
+      if (!b || runningRef.current || readBreak()) return;
+      breakChimedRef.current = false;
+      writeBreak(b);
+      setBreakState({ ...b, tagId: null });
+      setBreakNow(Date.now());
+    });
+  }
+  useEffect(() => {
+    adoptNativeBreak();
+    const onShow = () => !document.hidden && adoptNativeBreak();
+    document.addEventListener("visibilitychange", onShow);
+    return () => document.removeEventListener("visibilitychange", onShow);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -692,6 +724,68 @@ export default function TimerPanel({
     }
   }
 
+  // ---- +10 min, Pause, Resume ----
+  // Both need the server (a pause has to end the session there), so without a
+  // connection they say so; Stop & save still works offline.
+  const canAdjust = !!running && running.id != null && !isLocalId(running.id);
+  async function adjust(fn, failure) {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setError(isNetworkError(err) ? "That needs a connection. Stop & save works offline." : err.message || failure);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const handleExtend = () =>
+    adjust(async () => {
+      const s = await extendSession(running.id, 10);
+      chimedRef.current.delete(s.id); // chime again at the new end
+      setTimeUp(false);
+      reportRunning(s);
+      showRunningSessionNotification(s);
+      haptic("medium");
+    }, "Couldn't add time.");
+  const handlePause = () =>
+    adjust(async () => {
+      const s = await pauseSession(running.id, { note: note.trim() || null, quality });
+      reportRunning(null);
+      setRoomOpen(false);
+      setElapsed(0);
+      setNote("");
+      setQuality(null);
+      setSelectedTask("");
+      setUserPickedTag(false);
+      setEditing(false);
+      setTimeUp(false);
+      clearRunningSessionNotification();
+      stopSoundscape();
+      haptic("medium");
+      onSessionCompleted(s);
+    }, "Couldn't pause.");
+  const handleResume = () =>
+    adjust(async () => {
+      primeAudio();
+      const s = await startSession(paused.tag_id || null, paused.note || null, paused.task_id || null, deviceName, paused.paused_left ?? null, {
+        tag_name: paused.tag_name,
+        tag_color: paused.tag_color,
+        task_title: paused.task_title,
+      });
+      endBreak();
+      minimizedSessionId = null;
+      setSelectedTag(s.tag_id || "");
+      setSelectedTask(s.task_id || "");
+      setNote(s.note || "");
+      if (prefs.sound !== "off") startSoundscape(prefs.sound);
+      reportRunning(s);
+      showRunningSessionNotification(s);
+      setRoomOpen(true);
+      haptic("medium");
+    }, "Couldn't resume.");
+  const handleForgetPause = () => adjust(async () => onSessionUpdated?.(await unpauseSession(paused.id)), "Couldn't do that.");
+
   function beginWrap() {
     if (!running || running.id == null) return;
     setEditing(false);
@@ -716,12 +810,14 @@ export default function TimerPanel({
   // ---- Breaks ----
   function beginBreak(minutes, tagId) {
     const b = { endsAt: Date.now() + minutes * 60000, minutes, tagId };
+    showNativeBreak(b);
     breakChimedRef.current = false;
     writeBreak(b);
     setBreakState(b);
     setBreakNow(Date.now());
   }
   function endBreak() {
+    clearNativeBreak();
     writeBreak(null);
     setBreakState(null);
   }
@@ -749,6 +845,8 @@ export default function TimerPanel({
   useEffect(() => {
     if (!running || running.id == null || !targetMinutes) return;
     const targetSec = targetMinutes * 60;
+    // Given more time (here or from the notification): not up any more.
+    if (elapsed < targetSec) setTimeUp(false);
     if (elapsed < targetSec || chimedRef.current.has(running.id)) return;
     chimedRef.current.add(running.id);
     // Found already past the plan on load (reopened the app much later):
@@ -871,6 +969,27 @@ export default function TimerPanel({
             <span className="fd-session-card__clock">{formatClock((plannedMinutes || 0) * 60)}</span>
           </div>
           {conflictBanner}
+          <AnimatePresence initial={false}>
+            {paused && (
+              <Collapse key="paused" className="fd-break fd-paused" role="status">
+                <div className="fd-break__text">
+                  <span className="fd-break__label">Paused</span>
+                  <span className="fd-break__clock">
+                    {paused.task_title || paused.note || paused.tag_name || "Focus session"}
+                    {paused.paused_left ? `, ${paused.paused_left}m left` : ""}
+                  </span>
+                </div>
+                <div className="fd-break__actions">
+                  <button type="button" className="fd-break__go" onClick={handleResume} disabled={busy}>
+                    <PlayGlyph /> Resume
+                  </button>
+                  <button type="button" className="fd-break__skip" onClick={handleForgetPause} disabled={busy} aria-label="Finish, don't resume">
+                    ✕
+                  </button>
+                </div>
+              </Collapse>
+            )}
+          </AnimatePresence>
           <AnimatePresence initial={false}>
             {breakState && (
               <Collapse
@@ -1098,6 +1217,7 @@ export default function TimerPanel({
         beforeThisSeconds={todaySeconds - elapsed}
         sessionOrdinal={todaySessionCount}
         peakHour={peakHour}
+        peakLabel={peakLabel}
         wrap={wrap}
         todayAfterSeconds={wrap?.todayAfter ?? todaySeconds}
         quality={quality}
@@ -1120,6 +1240,8 @@ export default function TimerPanel({
         busy={busy}
         onMinimize={minimizeRoom}
         onStop={beginWrap}
+        onExtend={canAdjust ? handleExtend : null}
+        onPause={canAdjust ? handlePause : null}
         onDone={() => commitWrap()}
         onBackToTimer={() => setWrap(null)}
       />

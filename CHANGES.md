@@ -1,5 +1,36 @@
 # FocusDial upgrade: what changed
 
+## Round 8: plans that look back, a week ahead, and the dial outside the app (push + new APK)
+
+- **Evening review** (`dayReview.js`, `components/DayReview.jsx`): "Reflect on
+  today" draws the plan as an outline around what really happened, says what
+  became of each block, and moves unfinished tasks to tomorrow (with Undo).
+- **Day plans are saved** (migration 013 `day_plans`, `routes/dayPlans.js`): the
+  first plan Today shows for 12 seconds, or the one confirmed in "Plan my day".
+- **The plan learns** (`learnPlanHabits`): from 6 planned days on, it stops at
+  the number of blocks you finish and at the hour plans stop happening. Shown
+  on You, correctable ("That's not right").
+- **Next seven days** on Plan (`weekPlan.js`, `components/WeekPlanCard.jsx`):
+  deadlines and budgets spread over the week by your usual day. Drag sideways,
+  or tap and use the arrows. Moves are saved and steer the day plan.
+- **+10 min, Pause, Resume** (`/sessions/:id/extend`, `/pause`, `/unpause`): a
+  pause ends the session, Resume starts one for what was left.
+- **Share this week** (`weekCard.js`, `components/ShareWeek.jsx`).
+- **Android (new APK, untested on a device):** day dial widget
+  (`FocusDialWidget.java`); +10 min / Pause / Stop on the running notification;
+  Start break / +10 min / Stop on "time's up"; paused and break notifications
+  with their own alerts; `ShareImagePlugin.java`.
+- **Fixed: "Remind me at..." came back after reopening the app** and could set
+  the reminder twice. It now checks the reminders you already have (Insights
+  and the forecast).
+- **Fixed: "best hours" that weren't.** The window is chosen mostly by time
+  worked; it's called best only if sessions there are rated at least as well as
+  the rest. Otherwise it's "main hours".
+- **Fixed: session history left out which task each session was for,** so
+  "Estimate accuracy" stayed empty and the plan forgot time already spent on a
+  task after a reload.
+- The plan no longer starts before your active hours begin.
+
 ## Round 7: the day dial, one plan, one answer (web only: push, no APK)
 
 - **Day dial on Today** (`components/DayDial.jsx`, `styles/dial.css`): a

@@ -314,6 +314,46 @@ export async function clearNativeSessionNotification() {
   }
 }
 
+// The break countdown as its own notification (SessionNotifier.showBreak).
+// Shared both ways: a break started from the notification shows in the app.
+// APKs from before Dec 26 2026 have no such methods; every call just fails
+// quietly there.
+export async function showNativeBreak({ endsAt, minutes }) {
+  if (!isNativeSessionNotificationAvailable()) return;
+  try {
+    await SessionNotification.showBreak({ endsAt: endsAt + 0.5, minutes });
+  } catch {
+    // older app: the in-app countdown still runs
+  }
+}
+export async function clearNativeBreak() {
+  if (!isNativeSessionNotificationAvailable()) return;
+  try {
+    await SessionNotification.clearBreak();
+  } catch {
+    // ignore
+  }
+}
+/** { endsAt, minutes } while a break is running natively, else null. */
+export async function getNativeBreak() {
+  if (!isNativeSessionNotificationAvailable()) return null;
+  try {
+    const b = await SessionNotification.getBreak();
+    return b?.endsAt > Date.now() ? { endsAt: Math.floor(b.endsAt), minutes: b.minutes || 5 } : null;
+  } catch {
+    return null;
+  }
+}
+
+// Sharing a picture (the weekly card): a WebView has no share sheet of its
+// own, so ShareImagePlugin opens Android's.
+const ShareImage = registerPlugin("ShareImage");
+export const shareImageSupported = () => pluginAvailable("ShareImage");
+export async function shareImageNative(base64, fileName) {
+  suppressLockBriefly();
+  await ShareImage.share({ data: base64, fileName });
+}
+
 // Fires when Stop or a rating was tapped on the notification. Returns an
 // unsubscribe function.
 export function onNativeSessionStopped(fn) {
@@ -768,14 +808,14 @@ export async function getHomeWidgetStatus() {
   if (!pluginAvailable("HomeWidget")) return { supported: false };
   try {
     const s = await HomeWidget.status();
-    return { supported: true, widgets: s.widgets || 0, canPinWidget: !!s.canPinWidget, canAddTile: !!s.canAddTile, tileAdded: !!s.tileAdded };
+    return { supported: true, widgets: s.widgets || 0, dialWidgets: s.dialWidgets ?? null, canPinWidget: !!s.canPinWidget, canAddTile: !!s.canAddTile, tileAdded: !!s.tileAdded };
   } catch {
     return { supported: false };
   }
 }
-export async function pinHomeWidget() {
+export async function pinHomeWidget(kind = "focus") {
   suppressLockBriefly();
-  await HomeWidget.pinWidget();
+  await HomeWidget.pinWidget({ kind });
 }
 export async function addQuickSettingsTile() {
   suppressLockBriefly();

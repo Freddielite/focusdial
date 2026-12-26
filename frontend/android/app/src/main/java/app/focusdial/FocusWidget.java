@@ -37,6 +37,8 @@ public class FocusWidget extends AppWidgetProvider {
 
     /** Redraws every FocusDial widget on the home screen. Safe to call any time. */
     static void refresh(Context ctx) {
+        // Everything that changes this widget changes the dial too.
+        FocusDialWidget.refresh(ctx);
         try {
             AppWidgetManager m = AppWidgetManager.getInstance(ctx);
             int[] ids = m.getAppWidgetIds(new ComponentName(ctx, FocusWidget.class));

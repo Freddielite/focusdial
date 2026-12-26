@@ -854,3 +854,346 @@
 .fd-nowrap {
   white-space: nowrap;
 }
+
+/* ---------- Focus room: +10 min and Pause ---------- */
+.fd-room__pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  width: 100%;
+  margin: var(--room-gap, 14px) 0;
+}
+
+.fd-room__pair button {
+  min-height: 48px;
+  border: 1.5px solid var(--room-line, rgba(242, 238, 230, 0.2));
+  border-radius: 999px;
+  background: none;
+  color: #f2eee6;
+  font: 600 16px/1 var(--font-body);
+  cursor: pointer;
+}
+
+.fd-room__pair button:active {
+  background: rgba(242, 238, 230, 0.1);
+}
+
+/* ---------- Evening review ---------- */
+.fd-review {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.fd-review__top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 16px;
+}
+
+.fd-review__dial {
+  position: relative;
+  width: min(100%, 250px);
+}
+
+.fd-review__dial svg {
+  display: block;
+  width: 100%;
+}
+
+.fd-review__plan {
+  fill: none;
+  stroke: var(--c);
+  stroke-width: 6;
+  opacity: 0.75;
+}
+
+.fd-review__did {
+  fill: none;
+  stroke: var(--c);
+  stroke-width: 24;
+}
+
+.fd-review__hub {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 13px;
+  color: var(--on-ink-dim);
+}
+
+.fd-review__hub strong {
+  font: 800 30px/1 var(--font-display);
+  letter-spacing: -0.03em;
+  color: var(--on-ink);
+}
+
+.fd-dd__legend i.fd-review__key-plan {
+  height: 4px;
+  opacity: 0.75;
+}
+
+.fd-review__line {
+  margin: 0;
+  font-size: 15px;
+  text-align: center;
+  color: var(--on-ink);
+}
+
+.fd-review__empty,
+.fd-review__note {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--parchment-dim);
+}
+
+.fd-review__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fd-review__list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  border-top: 1px solid var(--line);
+}
+
+.fd-review__mark {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--chip);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--parchment-dim);
+}
+
+.fd-review__list .is-done .fd-review__mark {
+  background: var(--green-soft);
+  color: var(--green-ink);
+}
+
+.fd-review__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  font-size: 13.5px;
+  color: var(--parchment-dim);
+}
+
+.fd-review__text strong {
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--parchment);
+}
+
+.fd-review__move,
+.fd-review__all {
+  flex-shrink: 0;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--parchment);
+  font: 600 14px/1 var(--font-body);
+  cursor: pointer;
+}
+
+/* ---------- Plan: the next seven days ---------- */
+.fd-week {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 16px 16px;
+}
+
+.fd-week .fd-dark-card__head {
+  margin: 0 6px 4px;
+}
+
+.fd-week__reset {
+  border: 0;
+  padding: 8px 0;
+  background: none;
+  color: var(--on-ink-dim);
+  font: 600 14px/1 var(--font-body);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.fd-week__grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.fd-week__col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  transition: opacity 160ms;
+}
+
+.fd-week__col.is-off {
+  opacity: 0.3;
+}
+
+.fd-week__slot {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  width: 100%;
+  border-radius: 12px;
+}
+
+.fd-week__col.is-target .fd-week__slot {
+  background: var(--ink-2);
+}
+
+.fd-week__cap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  border: 1.5px dashed color-mix(in srgb, var(--on-ink) 45%, transparent);
+  border-radius: 12px;
+  pointer-events: none;
+}
+
+.fd-week__stack {
+  position: relative;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 2px;
+  width: 100%;
+  transition: height 300ms var(--ease-spring);
+}
+
+.fd-week__item {
+  flex: 1 1 0;
+  min-height: 12px;
+  border-radius: 9px;
+  background: var(--c);
+  cursor: grab;
+  /* Up and down still scrolls the page; sideways is ours. */
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.fd-week__item.is-budget {
+  background: repeating-linear-gradient(135deg, var(--c) 0 5px, color-mix(in srgb, var(--c) 45%, var(--ink)) 5px 10px);
+}
+
+.fd-week__item.is-on,
+.fd-week__item:focus-visible {
+  outline: 2.5px solid var(--on-ink);
+  outline-offset: 1px;
+}
+
+.fd-week__item.is-dragging {
+  position: relative;
+  z-index: 5;
+  cursor: grabbing;
+}
+
+.fd-week__total {
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--on-ink);
+}
+
+.fd-week__total.is-over {
+  color: var(--orange);
+}
+
+.fd-week__day {
+  font-size: 12px;
+  color: var(--on-ink-dim);
+}
+
+.fd-week__day.is-today {
+  font-weight: 700;
+  color: var(--orange);
+}
+
+.fd-dd__legend i.fd-week__key-budget {
+  background: repeating-linear-gradient(135deg, var(--c) 0 3px, color-mix(in srgb, var(--c) 45%, var(--ink)) 3px 6px);
+}
+
+.fd-dd__legend i.fd-week__key-cap {
+  box-sizing: border-box;
+  height: 10px;
+  background: none;
+  border: 1.5px dashed var(--on-ink-dim);
+}
+
+.fd-week__steps {
+  display: flex;
+  gap: 6px;
+}
+
+.fd-week__steps button {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--on-ink) 12%, transparent);
+  color: var(--on-ink);
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.fd-week__steps button:disabled {
+  opacity: 0.35;
+}
+
+/* ---------- Share this week ---------- */
+.fd-share-week__btn {
+  margin-top: 12px;
+  min-height: 42px;
+  border: 0;
+  cursor: pointer;
+}
+
+.fd-share-week {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.fd-share-week__card {
+  display: block;
+  width: min(100%, 48dvh);
+  height: auto;
+  margin: 0 auto;
+  border-radius: 20px;
+}
+
+.fd-share-week__note {
+  margin: 0;
+  font-size: 14px;
+  text-align: center;
+  color: var(--parchment-dim);
+}

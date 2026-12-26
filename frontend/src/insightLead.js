@@ -42,6 +42,19 @@ export function qualityByWindow(sessions, peak, now = new Date()) {
   return { inPct: (side.in.good / side.in.n) * 100, outPct: (side.out.good / side.out.n) * 100 };
 }
 
+export const WINDOW_REMINDER = "Focus window:";
+
+/** The pending reminder for this window opening, if one was already set (here
+ *  or from the forecast), so the button doesn't come back and set another. */
+export function reminderFor(reminders = [], when) {
+  if (!when) return null;
+  return (
+    reminders.find(
+      (r) => r.status === "pending" && /^(Focus window|Your best hours|Protect your peak):/.test(r.title) && Math.abs(new Date(r.remind_at) - when) < 60000
+    ) || null
+  );
+}
+
 /** The next time the window opens, at least 15 minutes from now. */
 export function nextWindowStart(peak, now = new Date()) {
   const d = new Date(now);
@@ -63,7 +76,8 @@ export function pickInsightLead({ history = [], deadlines = [], peakWindow = nul
     .sort((a, b) => (a.status === b.status ? a.dueAt - b.dueAt : a.status === "overdue" ? -1 : 1))[0];
   if (risky) return { kind: "deadline", deadline: risky, others: deadlines.filter((d) => d !== risky && (d.status === "overdue" || d.status === "behind")).length };
 
-  if (peakWindow) {
+  // Only when those hours really go better; missing merely busy ones is fine.
+  if (peakWindow?.best) {
     const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
     const week = shareInWindow(history.filter((s) => new Date(s.started_at) >= monday), peakWindow);
     if (week.totalSeconds >= MIN_WEEK_SECONDS && week.share < peakWindow.share * 0.6 && peakWindow.share - week.share >= 0.08) {

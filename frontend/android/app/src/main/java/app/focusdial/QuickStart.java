@@ -21,6 +21,8 @@ final class QuickStart {
     long todaySeconds;
     String dayKey; // the phone's local date todaySeconds is for, "2026-12-19"
     String nextUpTitle;
+    long goalSeconds;
+    String dial; // JSON for FocusDialWidget: { segments: [[from, to, colour, planned]], peak }
 
     private QuickStart() {}
 
@@ -35,6 +37,8 @@ final class QuickStart {
         q.todaySeconds = p.getLong("todaySeconds", 0);
         q.dayKey = p.getString("dayKey", null);
         q.nextUpTitle = p.getString("nextUpTitle", null);
+        q.goalSeconds = p.getLong("goalSeconds", 0);
+        q.dial = p.getString("dial", null);
         return q;
     }
 
@@ -48,6 +52,8 @@ final class QuickStart {
             .putLong("todaySeconds", todaySeconds)
             .putString("dayKey", dayKey)
             .putString("nextUpTitle", nextUpTitle)
+            .putLong("goalSeconds", goalSeconds)
+            .putString("dial", dial)
             .apply();
     }
 

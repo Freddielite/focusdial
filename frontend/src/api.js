@@ -391,3 +391,14 @@ export const postLearningEvent = (event) => apiFetch("/learning/events", { metho
 export const correctFinding = (key, signature) =>
   apiFetch("/learning/corrections", { method: "POST", body: JSON.stringify({ key, signature: signature ?? null }) });
 export const undoCorrection = (key) => apiFetch(`/learning/corrections/${encodeURIComponent(key)}`, { method: "DELETE" });
+
+// Saved day plans and week moves (backend routes/dayPlans.js).
+export const listDayPlans = () => apiFetch("/day-plans");
+export const saveDayPlan = (day, blocks, replace = false) =>
+  apiFetch(`/day-plans/${day}`, { method: "PUT", body: JSON.stringify({ blocks, replace }) });
+export const saveDayPins = (day, pins) => apiFetch(`/day-plans/${day}/pins`, { method: "PUT", body: JSON.stringify({ pins }) });
+
+// The running session: more time, or a pause (ends it, resumable).
+export const extendSession = (id, minutes = 10) => apiFetch(`/sessions/${id}/extend`, { method: "POST", body: JSON.stringify({ minutes }) });
+export const pauseSession = (id, payload = {}) => apiFetch(`/sessions/${id}/pause`, { method: "POST", body: JSON.stringify(payload) });
+export const unpauseSession = (id) => apiFetch(`/sessions/${id}/unpause`, { method: "POST", body: "{}" });

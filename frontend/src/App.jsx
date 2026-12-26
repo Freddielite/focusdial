@@ -38,6 +38,9 @@ import {
   getSettings,
   getQualityModel,
   getLearning,
+  listDayPlans,
+  saveDayPlan,
+  saveDayPins,
   correctFinding,
   undoCorrection,
   updateSettings,
@@ -55,6 +58,10 @@ import { setSuggestedLength } from "./sessionPrefs.js";
 import { isNetworkError, API_BASE_URL } from "./api.js";
 import { effectivePlannedMinutes, readSessionPrefs } from "./sessionPrefs.js";
 import { computeSessionImpact } from "./sessionImpact.js";
+import { learnPlanHabits, matchBlocks, mergePlan, toSavedBlocks } from "./dayReview.js";
+import { buildWeekPlan } from "./weekPlan.js";
+import { buildDayPlan } from "./dayPlan.js";
+import { minuteOfDay } from "./dialGeometry.js";
 import {
   initBackGesture,
   syncHomeWidget,
@@ -377,6 +384,12 @@ export default function App({ user, onLogout, onUserUpdated }) {
 
   // Puts one loaded data set on screen (fresh from the server, or the
   // saved copy from offline.js, with any unsynced actions laid over it).
+  // Saved plans and week moves, one row per day (backend routes/dayPlans.js).
+  const [dayPlans, setDayPlans] = useState([]);
+  function upsertDayPlan(row) {
+    if (row?.day) setDayPlans((prev) => [...prev.filter((p) => p.day !== row.day), row].sort((a, b) => (a.day < b.day ? -1 : 1)));
+  }
+
   function applyData(d) {
     setTags(d.tags);
     setAllTags(d.allTags);
@@ -392,6 +405,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
     setQualityModel(usableQualityModel(d.qualityModel?.model));
     setCompletionModel(usableCompletionModel(d.qualityModel?.completionModel));
     if (d.learning) setLearning(d.learning);
+    if (d.dayPlans) setDayPlans(d.dayPlans);
   }
 
   // Offline / instant open (offline.js): whether what's on screen is the
@@ -436,6 +450,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
           busyData,
           qualityModelData,
           learningData,
+          dayPlanData,
         ] = await Promise.all([
           listTags(),
           listTags(true),
@@ -459,6 +474,9 @@ export default function App({ user, onLogout, onUserUpdated }) {
           getQualityModel().catch(() => ({ model: null })),
           // Same: nothing learned yet just means default behaviour.
           getLearning().catch(() => null),
+          // Past plans and week moves: without them the plan still works, it
+          // just has nothing to look back on.
+          listDayPlans().catch(() => null),
         ]);
         const data = {
           tags: tagData,
@@ -473,6 +491,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
           busy: busyData,
           qualityModel: qualityModelData,
           learning: learningData,
+          dayPlans: dayPlanData,
         };
         freshRef.current = true;
         // What the server said, as the next saved copy; on screen, with
@@ -988,6 +1007,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
     completionModel,
     peakWindow: rankingPeak,
     onReaction: setLearning,
+    planHabits: null, // filled in below, once past plans are read
     onCorrect: handleCorrect,
     onUndoCorrection: handleUndoCorrection,
   };
@@ -1027,34 +1047,6 @@ export default function App({ user, onLogout, onUserUpdated }) {
   useEffect(() => {
     setSuggestedLength(defaultLength);
   }, [defaultLength]);
-
-  // The home-screen widget and Quick Settings tile (native.js): today's
-  // total, what's next, and what a one-tap Start should use (the tag of
-  // your last session, today's length). Sent only when it changes;
-  // rounded to the minute so a running timer doesn't resend every second.
-  const lastTagId = useMemo(() => {
-    for (let i = history.length - 1; i >= 0; i--) if (history[i].tag_id) return history[i].tag_id;
-    return null;
-  }, [history]);
-  const nextUpTitle = priorityRanking.ranked[0]?.task?.title || null;
-  const todayMinuteBucket = Math.floor(summary.todaySeconds / 60) * 60;
-  useEffect(() => {
-    if (!loaded) return;
-    const tag = allTags.find((t) => t.id === lastTagId) || null;
-    syncHomeWidget(
-      {
-        signedIn: true,
-        tagId: tag?.id || null,
-        tagName: tag?.name || null,
-        plannedMinutes: defaultLength || effectivePlannedMinutes() || null,
-        todaySeconds: todayMinuteBucket,
-        dayKey: localDayKey(new Date()),
-        nextUpTitle,
-      },
-      API_BASE_URL
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, lastTagId, allTags, defaultLength, todayMinuteBucket, nextUpTitle, dayKey]);
 
   // The models refit a few seconds after sessions change (backend
   // lib/modelTraining.js). Pick up the new fit shortly after, so what the
@@ -1112,6 +1104,80 @@ export default function App({ user, onLogout, onUserUpdated }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nowTick, summary.todaySeconds, settings.daily_focus_goal_seconds]);
 
+  // ---- Plans that look back (dayReview.js) and ahead (weekPlan.js) ----
+  const todayPlan = useMemo(() => dayPlans.find((p) => p.day === localDayKey(new Date(nowTick))) || null, [dayPlans, nowTick]);
+  // What past plans say about how much to plan; corrected findings are left out.
+  const planHabits = useMemo(() => {
+    const h = learnPlanHabits(dayPlans, history, new Date());
+    return {
+      load: h.load && !isCorrected(corrections, "planLoad", signatureFor.planLoad(h.load)) ? h.load : null,
+      late: h.late && !isCorrected(corrections, "planLate", signatureFor.planLate(h.late)) ? h.late : null,
+      raw: h,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dayPlans, history, corrections, dayKey]);
+  learned.planHabits = planHabits.raw;
+  const todaySessionsForPlan = useMemo(() => {
+    const key = new Date(nowTick).toDateString();
+    return liveSessions.filter((s) => new Date(s.started_at).toDateString() === key);
+  }, [liveSessions, nowTick]);
+  const loggedTodayByTag = useMemo(() => {
+    const m = new Map();
+    const midnight = startOfToday().getTime();
+    for (const s of liveSessions) {
+      const sec = (new Date(s.ended_at).getTime() - Math.max(midnight, new Date(s.started_at).getTime())) / 1000;
+      if (s.tag_id && sec > 0) m.set(s.tag_id, (m.get(s.tag_id) || 0) + sec);
+    }
+    return m;
+  }, [liveSessions]);
+  const pinsByDay = useMemo(() => Object.fromEntries(dayPlans.filter((p) => p.pins && Object.keys(p.pins).length).map((p) => [p.day, p.pins])), [dayPlans]);
+  const weekPlan = useMemo(
+    () =>
+      buildWeekPlan({
+        deadlines: deadlinesWithProgress,
+        budgets: budgetsWithProgress,
+        avgDailyHours: summary.avgDailyFocusSeconds / 3600,
+        weekdayHours,
+        restDayOfWeek: settings.rest_day_of_week ?? null,
+        todayLoggedSeconds: summary.todaySeconds,
+        loggedTodayByTag,
+        pinsByDay,
+        now: new Date(nowTick),
+      }),
+    [deadlinesWithProgress, budgetsWithProgress, summary.avgDailyFocusSeconds, weekdayHours, settings.rest_day_of_week, summary.todaySeconds, loggedTodayByTag, pinsByDay, nowTick]
+  );
+  const hasWeekPins = weekPlan.days.some((d) => pinsByDay[d.key] && Object.keys(pinsByDay[d.key]).length > 0);
+  // Moves show at once and are saved behind; a failed save puts them back.
+  async function applyPins(changes) {
+    const before = dayPlans;
+    const rows = Object.entries(changes).map(([day, patch]) => {
+      const old = dayPlans.find((p) => p.day === day);
+      return { ...(old || { day, blocks: [], planned_at: null }), pins: patch === null ? {} : { ...(old?.pins || {}), ...patch } };
+    });
+    rows.forEach(upsertDayPlan);
+    try {
+      await Promise.all(rows.map((r) => saveDayPins(r.day, r.pins)));
+    } catch {
+      setDayPlans(before);
+      toast({ title: "Couldn't save that move", body: "Check your connection and try again.", tone: "danger" });
+    }
+  }
+  const clearWeekPins = () => applyPins(Object.fromEntries(weekPlan.days.filter((d) => pinsByDay[d.key]).map((d) => [d.key, null])));
+
+  // The day's plan is kept once Today has shown it for a little while (the
+  // first one stands), or when it's confirmed in the morning sheet, which
+  // replaces what hasn't started yet.
+  async function rememberPlan(blocks, confirmed = false) {
+    if (!blocks.length || (!confirmed && todayPlan?.planned_at)) return;
+    const now = new Date();
+    const next = toSavedBlocks(blocks);
+    try {
+      upsertDayPlan(await saveDayPlan(localDayKey(now), confirmed ? mergePlan(todayPlan?.blocks, next, now) : next, confirmed));
+    } catch {
+      // Offline or refused: there's just no look back for today.
+    }
+  }
+
   // Everything the day plan (dayPlan.js) is built from. The order of the
   // tasks is added where it's shown, because Next up can rotate it.
   const planInputs = useMemo(() => {
@@ -1119,12 +1185,9 @@ export default function App({ user, onLogout, onUserUpdated }) {
     for (const s of history) {
       if (s.task_id) loggedByTask.set(s.task_id, (loggedByTask.get(s.task_id) || 0) + (new Date(s.ended_at) - new Date(s.started_at)) / 1000);
     }
-    const loggedTodayByTag = new Map();
-    const midnight = startOfToday().getTime();
-    for (const s of liveSessions) {
-      const sec = (new Date(s.ended_at).getTime() - Math.max(midnight, new Date(s.started_at).getTime())) / 1000;
-      if (s.tag_id && sec > 0) loggedTodayByTag.set(s.tag_id, (loggedTodayByTag.get(s.tag_id) || 0) + sec);
-    }
+    // Blocks already finished today count toward the learned limit.
+    const done = todayPlan?.blocks?.length ? matchBlocks(todayPlan.blocks, todaySessionsForPlan) : null;
+    const blocksDoneToday = done ? todayPlan.blocks.filter((b, i) => done.logged[i] >= b.minutes * 48).length : 0;
     const prefs = readSessionPrefs();
     return {
       deadlines: deadlinesWithProgress,
@@ -1137,13 +1200,63 @@ export default function App({ user, onLogout, onUserUpdated }) {
       dailyGoalSeconds: settings.daily_focus_goal_seconds,
       busyBlocks: todayBusyBlocks || [],
       now: new Date(Math.max(nowTick, Date.now() - 60000)),
+      dayStartHour: settings.active_hours_start ?? 9,
       dayEndHour: settings.active_hours_end ?? 21,
+      maxBlocks: planHabits.load?.max ?? null,
+      lateHour: planHabits.late?.hour ?? null,
+      blocksDone: planHabits.load ? blocksDoneToday : 0,
+      todayShares: new Map((weekPlan.days[0]?.items || []).filter((i) => i.kind === "deadline").map((i) => [i.id, i.minutes])),
       peakWindow: rankingPeak,
       preferredMinutes: prefs.lengthPicked ? prefs.plannedMinutes : null,
       openEnded: prefs.lengthPicked && !prefs.plannedMinutes,
       running: runningSession,
     };
-  }, [history, liveSessions, deadlinesWithProgress, allTags, priorityRanking.tagTypicalSeconds, priorityRanking.tagEstimateStats, summary.todaySeconds, settings.daily_focus_goal_seconds, settings.active_hours_end, todayBusyBlocks, nowTick, rankingPeak, runningSession]);
+  }, [history, liveSessions, deadlinesWithProgress, allTags, priorityRanking.tagTypicalSeconds, priorityRanking.tagEstimateStats, summary.todaySeconds, settings.daily_focus_goal_seconds, settings.active_hours_end, todayBusyBlocks, nowTick, rankingPeak, runningSession, settings.active_hours_start, planHabits, weekPlan, loggedTodayByTag, todayPlan, todaySessionsForPlan]);
+
+  // The home-screen widget and Quick Settings tile (native.js): today's
+  // total, what's next, and what a one-tap Start should use (the tag of
+  // your last session, today's length). Sent only when it changes;
+  // rounded to the minute so a running timer doesn't resend every second.
+  const lastTagId = useMemo(() => {
+    for (let i = history.length - 1; i >= 0; i--) if (history[i].tag_id) return history[i].tag_id;
+    return null;
+  }, [history]);
+  const nextUpTitle = priorityRanking.ranked[0]?.task?.title || null;
+  const todayMinuteBucket = Math.floor(summary.todaySeconds / 60) * 60;
+  // The day dial widget: [from minute, to minute, colour, 1 if planned], as
+  // a string so it's only resent when a block really moves.
+  const widgetDial = useMemo(() => {
+    const plan = buildDayPlan({ ...planInputs, ranked: priorityRanking.ranked });
+    const seg = (a, b, c, p) => [Math.round(minuteOfDay(a, planInputs.now)), Math.round(minuteOfDay(b, planInputs.now)), c || "#a39b8e", p];
+    return JSON.stringify({
+      segments: [
+        ...plan.blocks.map((b) => seg(b.start, b.end, b.color, 1)),
+        ...todaySessionsForPlan
+          .filter((s) => s.id !== runningSession?.id)
+          .map((s) => seg(new Date(s.started_at).getTime(), new Date(s.ended_at).getTime(), s.tag_color, 0)),
+      ],
+      peak: rankingPeak ? [rankingPeak.startHour, rankingPeak.endHour] : null,
+    });
+  }, [planInputs, priorityRanking.ranked, todaySessionsForPlan, runningSession, rankingPeak]);
+  useEffect(() => {
+    if (!loaded) return;
+    const tag = allTags.find((t) => t.id === lastTagId) || null;
+    syncHomeWidget(
+      {
+        signedIn: true,
+        tagId: tag?.id || null,
+        tagName: tag?.name || null,
+        plannedMinutes: defaultLength || effectivePlannedMinutes() || null,
+        todaySeconds: todayMinuteBucket,
+        dayKey: localDayKey(new Date()),
+        nextUpTitle,
+        goalSeconds: settings.daily_focus_goal_seconds || 0,
+        dial: widgetDial,
+      },
+      API_BASE_URL
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, lastTagId, allTags, defaultLength, todayMinuteBucket, nextUpTitle, dayKey, widgetDial, settings.daily_focus_goal_seconds]);
 
   // What the session being saved moved (sessionImpact.js), for the wrap-up.
   const getSessionImpact = (session, endedAtMs) => {
@@ -1806,6 +1919,10 @@ export default function App({ user, onLogout, onUserUpdated }) {
                     priorityRanking={priorityRanking}
                     planInputs={planInputs}
                     getSessionImpact={getSessionImpact}
+                    onPlanShown={rememberPlan}
+                    planSaved={!!todayPlan?.planned_at}
+                    reminders={reminders}
+                    onReminderCreated={refreshReminders}
                     onOpenDailyPlan={setDailyRitualMode}
                     suggestion={suggestion}
                     hasRunningSession={!!runningSession}
@@ -1844,6 +1961,8 @@ export default function App({ user, onLogout, onUserUpdated }) {
                     deadlines={deadlinesWithProgress}
                     lengthInUse={effectivePlannedMinutes()}
                     onNavigate={setActiveTab}
+                    reminders={reminders}
+                    onReminderCreated={refreshReminders}
                   />
                 )}
                 {activeTab === "deadlines" && (
@@ -1871,6 +1990,10 @@ export default function App({ user, onLogout, onUserUpdated }) {
                     key="plan"
                     budgets={budgetsWithProgress}
                     weekCommitment={weekCommitment}
+                    weekPlan={weekPlan}
+                    hasWeekPins={hasWeekPins}
+                    onMoveWork={applyPins}
+                    onResetWeek={clearWeekPins}
                     reminders={reminders}
                     tags={tags}
                     onDataChanged={loadAll}
@@ -1944,6 +2067,11 @@ export default function App({ user, onLogout, onUserUpdated }) {
             busyBlocks={todayBusyBlocks}
             planInputs={planInputs}
             ranked={priorityRanking.ranked}
+            savedPlan={todayPlan}
+            openTasks={tasks}
+            tags={allTags}
+            onConfirmPlan={(blocks) => rememberPlan(blocks, true)}
+            onDataChanged={refreshTasks}
             onSessionStarted={handleSessionStarted}
           />
         )}

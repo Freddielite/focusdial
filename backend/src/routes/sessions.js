@@ -229,6 +229,71 @@ sessionsRouter.post("/sessions/:id/pulled-away", async (req, res) => {
   res.json(rows[0]);
 });
 
+const WITH_NAMES = `SELECT updated.*, t.name AS tag_name, t.color AS tag_color, tk.title AS task_title
+       FROM updated
+       LEFT JOIN tags t ON t.id = updated.tag_id
+       LEFT JOIN tasks tk ON tk.id = updated.task_id`;
+
+// "+10 min": more time for the running session. Past the planned end, the
+// minutes count from now, so ten more really is ten more. An open-ended
+// session gets a planned end that many minutes from now. POST (not PATCH)
+// because the Android notification button calls it from native code.
+sessionsRouter.post("/sessions/:id/extend", async (req, res) => {
+  const minutes = req.body?.minutes ?? 10;
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 120) {
+    return res.status(400).json({ error: "minutes must be a whole number from 1 to 120" });
+  }
+  const { rows } = await pool.query(
+    `WITH next AS (
+       SELECT id, LEAST(600, GREATEST(COALESCE(planned_minutes, 0), CEIL(EXTRACT(EPOCH FROM now() - started_at) / 60))::int + $3::int) AS planned
+       FROM sessions WHERE id = $1 AND user_id = $2 AND ended_at IS NULL
+     ), updated AS (
+       UPDATE sessions s SET
+         extended_minutes = CASE WHEN s.planned_minutes IS NULL THEN 0 ELSE s.extended_minutes + next.planned - s.planned_minutes END,
+         planned_minutes = next.planned, updated_at = now()
+       FROM next WHERE s.id = next.id RETURNING s.*
+     ) ${WITH_NAMES}`,
+    [req.params.id, req.userId, minutes]
+  );
+  if (rows.length === 0) return res.status(404).json({ error: "no running session with that id" });
+  res.json(rows[0]);
+});
+
+// Pause ends the session where it is, so time away is never counted, and
+// remembers how much of the plan was left. Resuming starts a new session for
+// that long (the app does it with /sessions/start). The part before the pause
+// loses its planned length: stopping there was a pause, not giving up.
+sessionsRouter.post("/sessions/:id/pause", async (req, res) => {
+  const { note, quality } = req.body || {};
+  const { rows } = await pool.query(
+    `WITH updated AS (
+       UPDATE sessions SET
+         ended_at = GREATEST(started_at + interval '1 second', now()),
+         paused_at = now(),
+         paused_left = CASE WHEN planned_minutes IS NULL THEN NULL
+                            ELSE GREATEST(5, planned_minutes - FLOOR(EXTRACT(EPOCH FROM now() - started_at) / 60)::int) END,
+         planned_minutes = NULL, extended_minutes = 0,
+         note = COALESCE($3, note), quality = COALESCE($4, quality), updated_at = now()
+       WHERE id = $1 AND user_id = $2 AND ended_at IS NULL RETURNING *
+     ) ${WITH_NAMES}`,
+    [req.params.id, req.userId, note || null, quality || null]
+  );
+  if (rows.length === 0) return res.status(404).json({ error: "no running session with that id" });
+  res.json(rows[0]);
+});
+
+// "I'm done": forget that this session can be resumed.
+sessionsRouter.post("/sessions/:id/unpause", async (req, res) => {
+  const { rows } = await pool.query(
+    `WITH updated AS (
+       UPDATE sessions SET paused_at = NULL, paused_left = NULL, updated_at = now() WHERE id = $1 AND user_id = $2 RETURNING *
+     ) ${WITH_NAMES}`,
+    [req.params.id, req.userId]
+  );
+  if (rows.length === 0) return res.status(404).json({ error: "session not found" });
+  res.json(rows[0]);
+});
+
 // Manual backfill entry - a fully-formed session with both timestamps
 // already known, as opposed to the start/stop pair above which only
 // knows the end time once you call /stop.
@@ -301,7 +366,8 @@ sessionsRouter.post("/sessions", async (req, res) => {
 sessionsRouter.get("/sessions/history", async (req, res) => {
   try {
     const { rows } = await pool.query(
-      `SELECT s.id, s.tag_id, s.started_at, s.ended_at, s.source, s.quality, s.note, s.planned_minutes, s.pulled_away,
+      `SELECT s.id, s.tag_id, s.task_id, s.started_at, s.ended_at, s.source, s.quality, s.note, s.planned_minutes, s.extended_minutes, s.pulled_away,
+              s.paused_at, s.paused_left,
               t.name AS tag_name, t.color AS tag_color, tk.title AS task_title
        FROM sessions s LEFT JOIN tags t ON t.id = s.tag_id LEFT JOIN tasks tk ON tk.id = s.task_id
        WHERE s.user_id = $1 AND s.ended_at IS NOT NULL

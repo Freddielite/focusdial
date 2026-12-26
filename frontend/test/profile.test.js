@@ -90,3 +90,16 @@ test("a brand-new user gets nothing made up", () => {
   assert.equal(empty.estimates, null);
   assert.deepEqual(empty.warnings, []);
 });
+
+test("the window is only called best when sessions there are rated at least as well", async () => {
+  const { computePeakWindow } = await import("../src/profile.js");
+  const now = new Date(2026, 11, 26, 12);
+  const mk = (d, h, q) => ({ started_at: new Date(2026, 11, d, h).toISOString(), ended_at: new Date(2026, 11, d, h, 55).toISOString(), quality: q });
+  const days = Array.from({ length: 20 }, (_, i) => i + 1);
+  // Two hours every evening, one better-rated hour every morning.
+  const busy = days.flatMap((d) => [mk(d, 20, d % 5 ? "focused" : "distracted"), mk(d, 21, "focused"), mk(d, 10, "focused")]);
+  const w = computePeakWindow(busy, now);
+  assert.equal(w.startHour, 20);
+  assert.equal(w.best, false);
+  assert.equal(computePeakWindow(busy.map((s) => (new Date(s.started_at).getHours() === 10 ? { ...s, quality: "neutral" } : s)), now).best, true);
+});

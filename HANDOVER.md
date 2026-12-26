@@ -4557,3 +4557,26 @@ browser and installed-web-app versions.
 - `capacity.js` is unchanged, so it still matches the backend copy. What-if maths
   is in `whatIf.js`.
 - **Not verified on a phone:** all checks were in desktop Chrome at phone sizes.
+
+## Plans that look back (Dec 26, 2026, second round)
+
+- **What is stored:** `day_plans` keeps one row per local day: `blocks` (the plan
+  as made) and `pins` (work moved on the week view, `deadline:<id>` or
+  `budget:<id>` -> minutes). The live plan is still computed in the browser.
+  PUT without `replace` never overwrites a saved plan.
+- **Matching** (`dayReview.js matchBlocks`): a session counts for its task's
+  block, else for blocks of the same tag in order, else as unplanned.
+- **Learning** needs 6 days with plans, looks back 28, and only cuts when under
+  75% is kept. Limits wear off by themselves because the window moves on.
+- **Pause is an ended session** with `paused_at` / `paused_left`, on purpose:
+  every total in the app is `ended_at - started_at`, so no break time can leak in.
+  "Paused" in the UI = the newest session has `paused_at` under 6 hours ago.
+- **`extended_minutes`** is included in `planned_minutes`; models and
+  follow-through subtract it.
+- **Native:** `SessionActionReceiver` handles EXTEND / PAUSE / RESUME / BREAK /
+  SKIP_BREAK. Any start clears a break and a pause (`SessionNotifier.startTimer`).
+  Breaks sync both ways through `showBreak` / `clearBreak` / `getBreak`.
+- **How the Java was checked:** no Android SDK or Google Maven where this was
+  written, so it was type-checked with javac against android-34's android.jar and
+  small stubs for androidx and Capacitor. The Gradle build and a phone test are
+  still to do.

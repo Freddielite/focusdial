@@ -5,7 +5,7 @@ import { startSession } from "../offline.js";
 import { useDeviceName } from "../hooks/useDeviceName.js";
 import { spring, haptic } from "../motion.js";
 import { PRIORITY_WEIGHTS } from "../priorityWeights.js";
-import { formatHourRange, formatTimeOfDay } from "../format.js";
+import { formatHourRange, formatTimeOfDay, windowName } from "../format.js";
 import Collapse from "./Collapse.jsx";
 
 // One answer to "what should I do now?". Replaces four cards that used
@@ -31,7 +31,7 @@ const FACTOR_TEXT = {
   effortFit: () => "Fits the time this kind of task usually takes",
   energyFit: () => "You usually do this kind of work at this hour",
   predictedQuality: () => "Sessions like this tend to go well for you now",
-  peakFit: (_t, peak) => (peak ? `It's your peak focus window (${formatHourRange(peak.startHour, peak.endHour)})` : "Good time for this kind of work"),
+  peakFit: (_t, peak) => (peak ? `It's in your ${windowName(peak)} (${formatHourRange(peak.startHour, peak.endHour)})` : "Good time for this kind of work"),
 };
 
 function whyList(entry, peak, weights = PRIORITY_WEIGHTS) {
@@ -236,7 +236,7 @@ export default function NextUpCard({
                 {b.title}
                 <span className="fd-nextup__then-meta">
                   {b.minutes}m{b.partial ? " of it" : ""}
-                  {b.inPeak ? ", in your best hours" : ""}
+                  {b.inPeak ? `, in your ${windowName(peakWindow)}` : ""}
                 </span>
               </span>
               <button

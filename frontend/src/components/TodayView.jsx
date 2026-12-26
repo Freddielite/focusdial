@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import HeroCard from "./HeroCard.jsx";
 import { takeAppAction, onAppActionPosted } from "../appActions.js";
@@ -15,6 +15,7 @@ import { postLearningEvent } from "../api.js";
 import { useDeviceName } from "../hooks/useDeviceName.js";
 import { useToast } from "./Toast.jsx";
 import { haptic } from "../motion.js";
+import { windowName } from "../format.js";
 import Sheet from "./Sheet.jsx";
 
 // Today answers, in order: how is my day going and what's left of it (the
@@ -24,6 +25,8 @@ import Sheet from "./Sheet.jsx";
 // the bottom of this tab (search, four filters, ten rows per page) and
 // made it about four and a half phone screens long; it now opens in a
 // sheet from "All sessions".
+
+const PAUSE_KEEPS_MS = 6 * 3600000;
 
 export default function TodayView({
   tags,
@@ -43,6 +46,10 @@ export default function TodayView({
   suggestion,
   planInputs,
   getSessionImpact,
+  onPlanShown,
+  planSaved = false,
+  reminders = [],
+  onReminderCreated,
   onOpenDailyPlan,
   hasRunningSession,
   todaySessions = [],
@@ -91,6 +98,17 @@ export default function TodayView({
     return [...r.slice(k), ...r.slice(0, k)];
   }, [priorityRanking.ranked, skip]);
   const plan = useMemo(() => buildDayPlan({ ...planInputs, ranked: order }), [planInputs, order]);
+  // Keep the first plan of the day once it's been on screen for a while, so
+  // the evening review has something to compare with (App.jsx rememberPlan).
+  const planRef = useRef(plan);
+  planRef.current = plan;
+  const canKeep = !planSaved && plan.blocks.length > 0;
+  useEffect(() => {
+    if (!canKeep) return undefined;
+    const t = setTimeout(() => document.visibilityState === "visible" && onPlanShown?.(planRef.current.blocks), 12000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canKeep]);
   const first = plan.blocks[0] || null;
   const next = order[0]
     ? { title: order[0].task.title, tagId: order[0].task.tag_id || null, minutes: plan.sizes.get(order[0].task.id) || null }
@@ -108,6 +126,12 @@ export default function TodayView({
     const late = history.filter((s) => s.ended_at && new Date(s.started_at) < start && new Date(s.ended_at) > start);
     return [...late, ...todaySessions];
   }, [history, todaySessions, planInputs.now]);
+
+  // Paused: the newest session was ended by Pause, not long ago. Starting
+  // anything else makes that one the newest, which clears this by itself.
+  const last = history[history.length - 1];
+  const paused =
+    !hasRunningSession && last?.paused_at && planInputs.now.getTime() - new Date(last.paused_at).getTime() < PAUSE_KEEPS_MS ? last : null;
 
   const [deviceName] = useDeviceName();
   const toast = useToast();
@@ -160,7 +184,7 @@ export default function TodayView({
       />
 
       <div className="fd-today-grid">
-        <div className={`fd-today-grid__main ${hasRunningSession ? "is-running" : ""} ${next ? "has-next" : ""}`}>
+        <div className={`fd-today-grid__main ${hasRunningSession || paused ? "is-running" : ""} ${next ? "has-next" : ""}`}>
           {/* Next up (below in the markup, first on screen: see dial.css) has
               the one-tap Start; this card is for anything else. While a session runs this card shrinks to a
               compact "in focus" summary and the full-screen focus room
@@ -176,8 +200,11 @@ export default function TodayView({
             todaySeconds={summary.todaySeconds}
             todaySessionCount={todaySessionCount}
             peakHour={bestHours?.startHour ?? null}
+            peakLabel={windowName(bestHours)}
             next={next}
             getSessionImpact={getSessionImpact}
+            paused={paused}
+            onSessionUpdated={onSessionUpdated}
             onToggleBackfill={() => setBackfillOpen((v) => !v)}
             initialRunning={runningSession}
             sweetSpot={learned ? learned.sweetSpot : profile?.sweetSpot || null}
@@ -216,6 +243,8 @@ export default function TodayView({
 
       <TodayTimeline
         model={learned?.qualityModel || null}
+        reminders={reminders}
+        onReminderCreated={onReminderCreated}
         peakWindow={bestHours}
         history={history}
         sessions={todaySessions}

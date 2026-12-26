@@ -31,7 +31,10 @@ export async function loadUserTz(userId) {
 export async function retrainUserModels(userId, { tz, now = new Date() } = {}) {
   const zone = tz === undefined ? await loadUserTz(userId) : tz;
   const { rows: sessions } = await pool.query(
-    `SELECT id, tag_id, task_id, started_at, ended_at, quality, source, planned_minutes, pulled_away FROM sessions
+    `SELECT id, tag_id, task_id, started_at, ended_at, quality, source,
+            -- What was planned at the start: minutes added with "+10 min" don't
+            -- turn a finished block into an unfinished one.
+            planned_minutes - extended_minutes AS planned_minutes, pulled_away FROM sessions
      WHERE user_id = $1 AND ended_at IS NOT NULL
      ORDER BY started_at DESC LIMIT ${TRAIN_WINDOW_SESSIONS}`,
     [userId]

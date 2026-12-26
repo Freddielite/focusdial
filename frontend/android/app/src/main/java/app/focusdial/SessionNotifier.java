@@ -50,12 +50,17 @@ final class SessionNotifier {
     static final int RUNNING_ID = 4201;
     static final int RATING_ID = 4202;
     static final int TIMEUP_ID = 4203;
+    static final int BREAK_ID = 4204;
+    static final int PAUSED_ID = 4205;
     // "Time's up" gets its own loud channel: the session channel above is
     // silent on purpose. It uses the alarm audio usage so it still sounds
     // while Do Not Disturb (which a focus session can switch on) is on.
     static final String END_CHANNEL_ID = "focus_session_end";
 
     private static final String PREFS = "focusdial_session";
+    // A running break, and a paused session that can be resumed.
+    private static final String BREAK_PREFS = "focusdial_break";
+    private static final String PAUSED_PREFS = "focusdial_paused";
 
     private SessionNotifier() {}
 
@@ -177,7 +182,9 @@ final class SessionNotifier {
             .setAutoCancel(true)
             .setTimeoutAfter(10 * 60 * 1000L)
             .setContentIntent(openApp(ctx))
-            .addAction(0, "Stop session", action(ctx, SessionActionReceiver.ACTION_STOP, s.id, null, s.apiBase));
+            .addAction(0, "Start break", action(ctx, SessionActionReceiver.ACTION_BREAK, s.id, null, s.apiBase))
+            .addAction(0, "+10 min", action(ctx, SessionActionReceiver.ACTION_EXTEND, s.id, null, s.apiBase))
+            .addAction(0, "Stop", action(ctx, SessionActionReceiver.ACTION_STOP, s.id, null, s.apiBase));
         notify(ctx, TIMEUP_ID, b);
     }
 
@@ -258,9 +265,112 @@ final class SessionNotifier {
             .setContentIntent(openApp(ctx))
             .setDeleteIntent(action(ctx, SessionActionReceiver.ACTION_DISMISSED, s.id, null, null));
         if (withStop) {
+            // Android shows at most three. A session started offline has only
+            // Stop: the server doesn't know it yet, so it can't be changed.
+            if (!isLocal(s)) {
+                b.addAction(0, "+10 min", action(ctx, SessionActionReceiver.ACTION_EXTEND, s.id, null, s.apiBase));
+                b.addAction(0, "Pause", action(ctx, SessionActionReceiver.ACTION_PAUSE, s.id, null, s.apiBase));
+            }
             b.addAction(0, "Stop", action(ctx, SessionActionReceiver.ACTION_STOP, s.id, null, s.apiBase));
         }
         return b.build();
+    }
+
+    static boolean isLocal(Session s) {
+        return s.id != null && s.id.startsWith("local-");
+    }
+
+    // ---------- breaks ----------
+
+    /** 5, 10 or 15 minutes, sized to the session like the app does. */
+    static int breakMinutesFor(long sessionSeconds) {
+        long m = sessionSeconds / 60;
+        return m >= 75 ? 15 : m >= 35 ? 10 : 5;
+    }
+
+    /** When the running break ends, or 0. */
+    static long breakEndsAt(Context ctx) {
+        return ctx.getSharedPreferences(BREAK_PREFS, Context.MODE_PRIVATE).getLong("endsAt", 0);
+    }
+
+    static int breakMinutes(Context ctx) {
+        return ctx.getSharedPreferences(BREAK_PREFS, Context.MODE_PRIVATE).getInt("minutes", 0);
+    }
+
+    /** A countdown drawn by Android, and an alert when it's over. */
+    static void showBreak(Context ctx, long endsAt, int minutes) {
+        ctx.getSharedPreferences(BREAK_PREFS, Context.MODE_PRIVATE).edit().putLong("endsAt", endsAt).putInt("minutes", minutes).apply();
+        SessionEndAlarm.scheduleBreakEnd(ctx, endsAt);
+        ensureChannel(ctx);
+        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_focusdial)
+            .setColor(ContextCompat.getColor(ctx, R.color.notification_accent))
+            .setContentTitle("On a break")
+            .setContentText(minutes + " minutes. Step away from the screen.")
+            .setWhen(endsAt)
+            .setShowWhen(true)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setTimeoutAfter(Math.max(1000, endsAt - System.currentTimeMillis()))
+            .setContentIntent(openApp(ctx))
+            .addAction(0, "Skip break", action(ctx, SessionActionReceiver.ACTION_SKIP_BREAK, "break", null, null));
+        notify(ctx, BREAK_ID, b);
+    }
+
+    static void endBreak(Context ctx) {
+        ctx.getSharedPreferences(BREAK_PREFS, Context.MODE_PRIVATE).edit().clear().apply();
+        SessionEndAlarm.cancelBreakEnd(ctx);
+        NotificationManagerCompat.from(ctx).cancel(BREAK_ID);
+    }
+
+    static void showBreakOver(Context ctx) {
+        ensureEndChannel(ctx);
+        QuickStart q = QuickStart.load(ctx);
+        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, END_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_focusdial)
+            .setColor(ContextCompat.getColor(ctx, R.color.notification_accent))
+            .setContentTitle("Break's over")
+            .setContentText(q.nextUpTitle != null ? "Next up: " + q.nextUpTitle : "Ready for the next block?")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setTimeoutAfter(10 * 60 * 1000L)
+            .setContentIntent(openApp(ctx));
+        notify(ctx, BREAK_ID, b);
+    }
+
+    // ---------- paused ----------
+
+    /** Paused from the notification: what Resume should start again. */
+    static void showPaused(Context ctx, String sessionId, String resumeJson, String name, int minutesLeft, String apiBase) {
+        ctx.getSharedPreferences(PAUSED_PREFS, Context.MODE_PRIVATE).edit()
+            .putString("id", sessionId).putString("json", resumeJson).putString("apiBase", apiBase).apply();
+        ensureChannel(ctx);
+        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_focusdial)
+            .setColor(ContextCompat.getColor(ctx, R.color.notification_accent))
+            .setContentTitle("Paused" + (name != null && !name.isEmpty() ? " · " + name : ""))
+            .setContentText(minutesLeft > 0 ? minutesLeft + "m left. Time away isn't counted." : "Time away isn't counted.")
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setTimeoutAfter(6 * 3600_000L)
+            .setContentIntent(openApp(ctx))
+            .addAction(0, "Resume", action(ctx, SessionActionReceiver.ACTION_RESUME, sessionId, null, apiBase));
+        notify(ctx, PAUSED_ID, b);
+    }
+
+    /** { json, apiBase } of the paused session, or null if it isn't this one. */
+    static String[] pausedFor(Context ctx, String sessionId) {
+        SharedPreferences p = ctx.getSharedPreferences(PAUSED_PREFS, Context.MODE_PRIVATE);
+        String json = p.getString("json", null);
+        if (json == null || !sessionId.equals(p.getString("id", null))) return null;
+        return new String[] {json, p.getString("apiBase", null)};
+    }
+
+    static void clearPaused(Context ctx) {
+        ctx.getSharedPreferences(PAUSED_PREFS, Context.MODE_PRIVATE).edit().clear().apply();
+        NotificationManagerCompat.from(ctx).cancel(PAUSED_ID);
     }
 
     // ---------- Android 16 Live Update ----------
@@ -312,6 +422,11 @@ final class SessionNotifier {
                 .setContentIntent(openApp(ctx))
                 .setDeleteIntent(action(ctx, SessionActionReceiver.ACTION_DISMISSED, s.id, null, null));
             if (withStop) {
+                if (!isLocal(s)) {
+                    Icon icon = Icon.createWithResource(ctx, R.drawable.ic_stat_focusdial);
+                    b.addAction(new Notification.Action.Builder(icon, "+10 min", action(ctx, SessionActionReceiver.ACTION_EXTEND, s.id, null, s.apiBase)).build());
+                    b.addAction(new Notification.Action.Builder(icon, "Pause", action(ctx, SessionActionReceiver.ACTION_PAUSE, s.id, null, s.apiBase)).build());
+                }
                 PendingIntent stop = action(ctx, SessionActionReceiver.ACTION_STOP, s.id, null, s.apiBase);
                 b.addAction(new Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_stat_focusdial), "Stop", stop).build());
             }
@@ -381,6 +496,9 @@ final class SessionNotifier {
      * the foreground; if Android refuses, falls back to a plain notification.
      */
     static void startTimer(Context ctx, Session s) {
+        // Back to work: a break or a pause is over.
+        endBreak(ctx);
+        clearPaused(ctx);
         // Wake the phone at the planned end, app open or not.
         SessionEndAlarm.schedule(ctx, s);
         try {
@@ -388,6 +506,10 @@ final class SessionNotifier {
         } catch (Exception e) {
             showRunning(ctx, s, null, true);
         }
+    }
+
+    static void dismissTimeUp(Context ctx) {
+        NotificationManagerCompat.from(ctx).cancel(TIMEUP_ID);
     }
 
     private static RemoteViews sessionView(Context ctx, int layout, String title, String line, long base) {

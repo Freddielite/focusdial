@@ -181,9 +181,22 @@ export function computePeakWindow(sessions, now) {
       bestStart = h;
     }
   }
+  // It's chosen by time worked, nudged by ratings, so it can be where you
+  // focus most without being where you focus best. Say which.
+  const inside = (s) => {
+    const h = new Date(s.started_at).getHours();
+    return h === bestStart || h === (bestStart + 1) % 24;
+  };
+  const rate = (l) => l.filter((s) => s.quality === "focused").length / l.length;
+  const inRated = recent.filter((s) => s.quality && inside(s));
+  const outRated = recent.filter((s) => s.quality && !inside(s));
+  const comparable = inRated.length >= 4 && outRated.length >= 4;
   return {
     startHour: bestStart,
     endHour: (bestStart + 2) % 24,
+    best: comparable && rate(inRated) >= rate(outRated),
+    inPct: comparable ? rate(inRated) * 100 : null,
+    outPct: comparable ? rate(outRated) * 100 : null,
     share: bestSum / total,
     basis: rated / recent.length >= 0.3 ? "ratings" : "time",
     sessions: recent.length,
@@ -255,8 +268,8 @@ export function estimateMultiplier(estimates, tagId) {
 // ---------------------------------------------------------------------
 export function computeFollowThrough(sessions, deadlineTrackRecord, now) {
   const since = now.getTime() - 60 * DAY_MS;
-  const planned = sessions.filter((s) => s.planned_minutes && new Date(s.started_at).getTime() >= since);
-  const finished = planned.filter((s) => durationSeconds(s) >= s.planned_minutes * 60 * 0.9).length;
+  const planned = sessions.filter((s) => s.planned_minutes - (s.extended_minutes || 0) > 0 && new Date(s.started_at).getTime() >= since);
+  const finished = planned.filter((s) => durationSeconds(s) >= (s.planned_minutes - (s.extended_minutes || 0)) * 60 * 0.9).length;
   return {
     planned: planned.length >= 5 ? { rate: finished / planned.length, n: planned.length } : null,
     deadlines:
@@ -512,7 +525,7 @@ function buildWeeklyNote(p) {
     findings.push(`At your usual pace you'll finish this week around ${hoursText(p.forecast.weekEndHours)}.`);
   if (findings.length < 3 && p.changes[0]) findings.push(p.changes[0].text + ".");
   if (findings.length < 3 && p.peakWindow)
-    findings.push(`Your strongest stretch is ${formatHourRange(p.peakWindow.startHour, p.peakWindow.endHour)}.`);
+    findings.push(`${p.peakWindow.best ? "Your strongest stretch is" : "You focus most"} ${formatHourRange(p.peakWindow.startHour, p.peakWindow.endHour)}.`);
   if (findings.length < 3 && p.sweetSpot?.basis === "ratings")
     findings.push(`Your focus holds best in sessions of about ${p.sweetSpot.minutes} minutes.`);
 
@@ -522,7 +535,7 @@ function buildWeeklyNote(p) {
     suggestion = "Aim for steadier days: your usual pace, every day, rather than one long push.";
   else if (p.estimates?.worst && p.estimates.worst.ratio > 1)
     suggestion = `Pad ${p.estimates.worst.name} estimates by about ${Math.round((p.estimates.worst.ratio - 1) * 100)}%.`;
-  else if (p.peakWindow)
+  else if (p.peakWindow?.best)
     suggestion = `Protect ${formatHourRange(p.peakWindow.startHour, p.peakWindow.endHour)} for your hardest task.`;
   else if (p.sweetSpot) suggestion = `Try ${p.sweetSpot.minutes}-minute blocks with a short break between.`;
 

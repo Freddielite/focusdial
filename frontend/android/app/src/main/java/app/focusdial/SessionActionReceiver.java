@@ -18,6 +18,10 @@ import org.json.JSONObject;
  * - ACTION_STOP: POST /api/sessions/:id/stop, then swap the timer for a
  *   "How focused were you?" notification.
  * - ACTION_RATE: POST /api/sessions/:id/quality.
+ * - ACTION_EXTEND: POST /api/sessions/:id/extend, ten more minutes.
+ * - ACTION_PAUSE / ACTION_RESUME: POST /api/sessions/:id/pause ends the
+ *   session where it is; Resume starts a new one for what was left.
+ * - ACTION_BREAK: stop, then a break countdown (ACTION_SKIP_BREAK ends it).
  * - ACTION_DISMISSED: the timer was swiped away (possible on Android 14+)
  *   while the session still runs, so put it straight back.
  *
@@ -29,6 +33,11 @@ public class SessionActionReceiver extends BroadcastReceiver {
     static final String ACTION_START = "app.focusdial.session.START";
     static final String ACTION_STOP = "app.focusdial.session.STOP";
     static final String ACTION_RATE = "app.focusdial.session.RATE";
+    static final String ACTION_EXTEND = "app.focusdial.session.EXTEND";
+    static final String ACTION_PAUSE = "app.focusdial.session.PAUSE";
+    static final String ACTION_RESUME = "app.focusdial.session.RESUME";
+    static final String ACTION_BREAK = "app.focusdial.session.BREAK";
+    static final String ACTION_SKIP_BREAK = "app.focusdial.session.SKIP_BREAK";
     static final String ACTION_DISMISSED = "app.focusdial.session.DISMISSED";
     static final String EXTRA_SESSION_ID = "sessionId";
     static final String EXTRA_QUALITY = "quality";
@@ -53,7 +62,17 @@ public class SessionActionReceiver extends BroadcastReceiver {
             return;
         }
         if (ACTION_STOP.equals(action)) {
-            stop(ctx, sessionId, intent.getStringExtra(EXTRA_API_BASE));
+            stop(ctx, sessionId, intent.getStringExtra(EXTRA_API_BASE), false);
+        } else if (ACTION_BREAK.equals(action)) {
+            stop(ctx, sessionId, intent.getStringExtra(EXTRA_API_BASE), true);
+        } else if (ACTION_EXTEND.equals(action)) {
+            change(ctx, sessionId, true);
+        } else if (ACTION_PAUSE.equals(action)) {
+            change(ctx, sessionId, false);
+        } else if (ACTION_RESUME.equals(action)) {
+            resume(ctx, sessionId);
+        } else if (ACTION_SKIP_BREAK.equals(action)) {
+            SessionNotifier.endBreak(ctx);
         } else if (ACTION_RATE.equals(action)) {
             rate(ctx, sessionId, intent.getStringExtra(EXTRA_QUALITY), intent.getStringExtra(EXTRA_API_BASE));
         }
@@ -77,7 +96,78 @@ public class SessionActionReceiver extends BroadcastReceiver {
         }).start();
     }
 
-    private void stop(Context ctx, String sessionId, String apiBaseExtra) {
+    /** +10 min (extend) or Pause: both change the running session on the server. */
+    private void change(Context ctx, String sessionId, boolean extend) {
+        SessionNotifier.Session s = SessionNotifier.load(ctx);
+        if (s == null || !sessionId.equals(s.id) || s.apiBase == null || SessionNotifier.isLocal(s)) return;
+        SessionNotifier.showRunning(ctx, s, extend ? "Adding 10 minutes…" : "Pausing…", false);
+        String cookie = SessionApi.cookieFor(s.apiBase);
+        PendingResult pending = goAsync();
+        new Thread(() -> {
+            try {
+                SessionApi.Response r = SessionApi.post(s.apiBase + "/sessions/" + sessionId + (extend ? "/extend" : "/pause"),
+                    extend ? "{\"minutes\":10}" : "{}", cookie);
+                if (r.code == 200 && extend) {
+                    SessionNotifier.Session next = SessionApi.fromJson(r.json(), s.apiBase);
+                    SessionNotifier.save(ctx, next);
+                    SessionNotifier.dismissTimeUp(ctx);
+                    SessionEndAlarm.schedule(ctx, next);
+                    SessionNotifier.showRunning(ctx, next, null, true);
+                    emitStopped(sessionId);
+                } else if (r.code == 200) {
+                    JSONObject j = r.json();
+                    int left = j.isNull("paused_left") ? 0 : j.optInt("paused_left", 0);
+                    JSONObject again = new JSONObject();
+                    again.put("tag_id", j.isNull("tag_id") ? JSONObject.NULL : j.optString("tag_id"));
+                    again.put("task_id", j.isNull("task_id") ? JSONObject.NULL : j.optString("task_id"));
+                    again.put("note", j.isNull("note") ? JSONObject.NULL : j.optString("note"));
+                    again.put("planned_minutes", left > 0 ? left : JSONObject.NULL);
+                    SessionNotifier.forget(ctx);
+                    SessionNotifier.cancelRunning(ctx);
+                    SessionNotifier.showPaused(ctx, sessionId, again.toString(), s.taskTitle != null ? s.taskTitle : s.tagName, left, s.apiBase);
+                    emitStopped(sessionId);
+                } else if (r.code == 404) {
+                    // Stopped somewhere else already.
+                    SessionNotifier.forget(ctx);
+                    SessionNotifier.cancelRunning(ctx);
+                    emitStopped(sessionId);
+                } else {
+                    SessionNotifier.showRunning(ctx, s, r.code == 401 ? "You're signed out. Open the app." : "That didn't work. Try again.", true);
+                }
+            } catch (Exception e) {
+                SessionNotifier.showRunning(ctx, s, "No connection. Still running.", true);
+            } finally {
+                FocusWidget.refresh(ctx);
+                FocusTileService.refresh(ctx);
+                pending.finish();
+            }
+        }).start();
+    }
+
+    private void resume(Context ctx, String sessionId) {
+        String[] paused = SessionNotifier.pausedFor(ctx, sessionId);
+        if (paused == null || paused[1] == null || SessionNotifier.load(ctx) != null) {
+            SessionNotifier.clearPaused(ctx);
+            return;
+        }
+        PendingResult pending = goAsync();
+        new Thread(() -> {
+            try {
+                // On success the timer replaces the paused notification.
+                SessionApi.Result r = SessionApi.startWith(ctx, paused[1], new JSONObject(paused[0]));
+                if (r.ok) emitStopped(sessionId);
+                else SessionNotifier.showRatingResult(ctx, "Couldn't resume", r.message, false);
+            } catch (Exception e) {
+                SessionNotifier.showRatingResult(ctx, "Couldn't resume", "Open FocusDial to carry on.", false);
+            } finally {
+                FocusWidget.refresh(ctx);
+                FocusTileService.refresh(ctx);
+                pending.finish();
+            }
+        }).start();
+    }
+
+    private void stop(Context ctx, String sessionId, String apiBaseExtra, boolean thenBreak) {
         SessionNotifier.Session s = SessionNotifier.load(ctx);
         if (s == null || !sessionId.equals(s.id)) {
             // Already stopped (from the app or another tap): nothing to do.
@@ -109,6 +199,10 @@ public class SessionActionReceiver extends BroadcastReceiver {
                     SessionNotifier.forget(ctx);
                     SessionNotifier.cancelRunning(ctx);
                     SessionNotifier.showRatingPrompt(ctx, sessionId, apiBase, seconds, tag, quality);
+                    if (thenBreak) {
+                        int minutes = SessionNotifier.breakMinutesFor(seconds);
+                        SessionNotifier.showBreak(ctx, System.currentTimeMillis() + minutes * 60_000L, minutes);
+                    }
                     emitStopped(sessionId);
                 } else if (r.code == 404) {
                     // Stopped somewhere else already.

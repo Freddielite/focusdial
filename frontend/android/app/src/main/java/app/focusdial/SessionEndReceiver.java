@@ -8,6 +8,13 @@ import android.content.Intent;
 public class SessionEndReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context ctx, Intent intent) {
+        if (intent != null && SessionEndAlarm.ACTION_BREAK_END.equals(intent.getAction())) {
+            boolean onBreak = SessionNotifier.breakEndsAt(ctx) > 0;
+            SessionNotifier.endBreak(ctx);
+            // On screen, the app's own chime and card already say it.
+            if (onBreak && !MainActivity.isInForeground()) SessionNotifier.showBreakOver(ctx);
+            return;
+        }
         if (intent == null || !SessionEndAlarm.ACTION_END.equals(intent.getAction())) return;
         String id = intent.getStringExtra(SessionEndAlarm.EXTRA_SESSION_ID);
         SessionNotifier.Session s = SessionNotifier.load(ctx);

@@ -1,7 +1,7 @@
 import { cloneElement } from "react";
 import { motion } from "framer-motion";
 import { spring, haptic } from "../motion.js";
-import { formatDuration, formatHourRange } from "../format.js";
+import { formatDuration, formatHour, formatHourRange } from "../format.js";
 import { WEEKDAYS, rhythmShiftText } from "../profile.js";
 import { isCorrected, signatureFor, describeRankingShift } from "../learning.js";
 
@@ -92,6 +92,8 @@ const CORRECTED_LABEL = {
   followThrough: "your follow-through",
   rhythmShift: "a change in your rhythm",
   lengthToday: "today's session length",
+  planLoad: "how many blocks you finish",
+  planLate: "when your plans stop happening",
 };
 
 export default function YouView({ profile, userName, learned = null }) {
@@ -160,6 +162,40 @@ export default function YouView({ profile, userName, learned = null }) {
     );
   }
 
+  const habits = learned?.planHabits || null;
+  if (habits?.load && shows("planLoad", habits.load)) {
+    const l = habits.load;
+    learning.push(
+      <Note
+        key="plan-load"
+        statement={
+          <>
+            You finish about <em>{l.kept < 1 ? "one block" : `${l.kept.toFixed(1).replace(/\.0$/, "")} blocks`}</em> a day, not {Math.round(l.planned)}.
+          </>
+        }
+        evidence={`From ${l.days} planned days in the last four weeks. Your day plan now stops at ${l.max}, so finishing it is realistic.`}
+        confidence={l.days >= 14 ? "high" : l.days >= 9 ? "medium" : "low"}
+        onCorrect={correct("planLoad", l)}
+      />
+    );
+  }
+  if (habits?.late && shows("planLate", habits.late)) {
+    const l = habits.late;
+    learning.push(
+      <Note
+        key="plan-late"
+        statement={
+          <>
+            Plans after <em>{formatHour(l.hour)}</em> rarely happen.
+          </>
+        }
+        evidence={`${l.kept} of ${l.planned} blocks planned from then on got done. Your day plan now ends there.`}
+        confidence={l.planned >= 12 ? "high" : l.planned >= 8 ? "medium" : "low"}
+        onCorrect={correct("planLate", l)}
+      />
+    );
+  }
+
   const ranking = describeRankingShift(learned?.nextup);
   if (ranking && (ranking.more.length || ranking.less.length)) {
     const more = ranking.more.slice(0, 2).map((r) => FACTOR_LABEL[r.key]);
@@ -219,7 +255,7 @@ export default function YouView({ profile, userName, learned = null }) {
         key="peak"
         onCorrect={correct("peakWindow", peakWindow)}
         statement={
-          peakWindow.basis === "ratings" ? (
+          peakWindow.best ? (
             <>
               You do your best work <em>{window2(peakWindow)}</em>.
             </>
@@ -229,9 +265,13 @@ export default function YouView({ profile, userName, learned = null }) {
             </>
           )
         }
-        evidence={`${pct(peakWindow.share)} of your ${peakWindow.basis === "ratings" ? "well-rated " : ""}focus time falls in those two hours · ${
+        evidence={`${pct(peakWindow.share)} of your ${peakWindow.best ? "well-rated " : ""}focus time falls in those two hours · ${
           peakWindow.sinceShift ? "since your rhythm changed" : "last 90 days"
-        }, ${peakWindow.sessions} sessions`}
+        }, ${peakWindow.sessions} sessions${
+          peakWindow.inPct != null && !peakWindow.best
+            ? ` · ${Math.round(peakWindow.inPct)}% of sessions started then feel focused, ${Math.round(peakWindow.outPct)}% at other times`
+            : ""
+        }`}
         confidence={peakWindow.confidence}
       />
     );
@@ -338,7 +378,7 @@ export default function YouView({ profile, userName, learned = null }) {
 
   if ((followThrough.planned || followThrough.deadlines) && shows("followThrough", followThrough)) {
     const parts = [];
-    if (followThrough.planned) parts.push(`finish ${pct(followThrough.planned.rate)} of the blocks you plan`);
+    if (followThrough.planned) parts.push(`finish ${pct(followThrough.planned.rate)} of the sessions you set a length for`);
     if (followThrough.deadlines) parts.push(`meet ${pct(followThrough.deadlines.rate)} of your deadlines`);
     notes.push(
       <Note

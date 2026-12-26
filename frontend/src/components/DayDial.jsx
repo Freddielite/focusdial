@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { formatDuration, formatHour, formatHourRange, formatTimeOfDay } from "../format.js";
+import { formatDuration, formatHour, formatHourRange, formatTimeOfDay, windowName } from "../format.js";
 import { prefersReducedMotion, haptic } from "../motion.js";
+import { arcPath, DAY_MIN, minuteOfDay, point as pointAt } from "../dialGeometry.js";
 import { BigDuration, FlameIcon } from "./HeroCard.jsx";
 
 // Today as a 24-hour dial, midnight at the top: what you did (solid, in the
@@ -19,23 +20,13 @@ const R = 126;
 const WIDTH = 26;
 const PEAK_R = 149;
 const LABEL_R = 160;
-const DAY_MIN = 1440;
 // A 5-minute session is a sliver at this scale; never draw thinner.
 const MIN_ARC = 7;
 
 let introPlayed = false;
 
-function point(minute, r) {
-  const a = (minute / DAY_MIN) * 2 * Math.PI - Math.PI / 2;
-  return [C + r * Math.cos(a), C + r * Math.sin(a)];
-}
-
-function arc(from, to, r) {
-  const end = Math.min(to, from + DAY_MIN - 0.5);
-  const [x1, y1] = point(from, r);
-  const [x2, y2] = point(end, r);
-  return `M${x1.toFixed(2)} ${y1.toFixed(2)} A${r} ${r} 0 ${end - from > DAY_MIN / 2 ? 1 : 0} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`;
-}
+const point = (minute, r) => pointAt(minute, r, C);
+const arc = (from, to, r) => arcPath(from, to, r, C);
 
 function Arc({ from, to, color, className, label, selected, onSelect, order }) {
   const mid = (from + to) / 2;
@@ -70,6 +61,8 @@ function planLine(plan, hasGoal, running, goalMet) {
   if (plan.reason === "day-over") return running ? "Nothing more fits today after this." : "Nothing more fits before the end of your day.";
   if (plan.reason === "nothing-to-plan") return "Add a task and it gets a place on the dial.";
   const n = plan.blocks.length;
+  // Kept to what you usually finish (dayReview.js learnPlanHabits).
+  if (plan.heldTo) return `${n} block${n === 1 ? "" : "s"}, done around ${formatTimeOfDay(plan.finishAt)}. That's about what you finish in a day.`;
   const head = `${n} block${n === 1 ? "" : "s"} to go, done around ${formatTimeOfDay(plan.finishAt)}`;
   if (!hasGoal) return `${head}.`;
   return plan.goalReached
@@ -108,15 +101,7 @@ export default function DayDial({
   }, []);
   const [picked, setPicked] = useState(null); // "s:<id>" | "p:<id>" | null
 
-  const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  // Wall-clock minutes, so a daylight-saving day still lines up with the
-  // hour labels.
-  const minuteOf = (ms) => {
-    if (ms <= dayStart) return 0;
-    const d = new Date(ms);
-    if (d.getDate() !== now.getDate()) return DAY_MIN;
-    return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60;
-  };
+  const minuteOf = (ms) => minuteOfDay(ms, now);
   const nowMin = now.getHours() * 60 + now.getMinutes();
 
   const done = useMemo(
@@ -246,7 +231,7 @@ export default function DayDial({
         <span><i className="is-done" />Done</span>
         {plan.blocks.length > 0 && <span><i className="is-plan" />Planned</span>}
         {busyBlocks.length > 0 && <span><i className="is-busy" />Calendar</span>}
-        {peakWindow && <span><i className="is-peak" />Best hours {formatHourRange(peakWindow.startHour, peakWindow.endHour)}</span>}
+        {peakWindow && <span><i className="is-peak" />{peakWindow.best ? "Best" : "Main"} hours {formatHourRange(peakWindow.startHour, peakWindow.endHour)}</span>}
       </div>
 
       <div className="fd-dd__row" aria-live="polite">
@@ -258,7 +243,7 @@ export default function DayDial({
               <span>
                 {formatTimeOfDay(pickedBlock.start)}–{formatTimeOfDay(pickedBlock.end)}
                 {pickedBlock.partial ? ", part of it" : ""}
-                {pickedBlock.inPeak ? ", in your best hours" : ""}
+                {pickedBlock.inPeak ? `, in your ${windowName(peakWindow)}` : ""}
               </span>
             </span>
             {!running && (

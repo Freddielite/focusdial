@@ -1,3 +1,4 @@
+import { windowName } from "./format.js";
 import { endOfLocalDate, parseLocalDate } from "./format.js";
 // The priority engine: turns tasks + session history into a single
 // ranked "what to do next" list (Feature 1), an estimate-accuracy hint
@@ -365,7 +366,7 @@ function buildReason(task, scores, now, peakWindow = null) {
   }
   if (scores.peakFit >= 0.9 && peakWindow) {
     const fmt = (h) => new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: "numeric" });
-    clauses.push(`it's your peak focus window (${fmt(peakWindow.startHour)}–${fmt(peakWindow.endHour)})`);
+    clauses.push(`it's in your ${windowName(peakWindow)} (${fmt(peakWindow.startHour)}–${fmt(peakWindow.endHour)})`);
   }
   if (scores.effortFit >= REASON_BAR && task.estimate_minutes) {
     clauses.push("fits the time this usually takes");

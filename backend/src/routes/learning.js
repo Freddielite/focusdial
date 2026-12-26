@@ -16,7 +16,7 @@ import { applyEvent, cleanScores, normalizeState, MAX_ALTERNATIVES } from "../li
 export const learningRouter = asyncRouter();
 
 // Findings on the You page that can be corrected (frontend YouView.jsx).
-export const CORRECTABLE = new Set(["peakWindow", "sweetSpot", "weekday", "estimates", "followThrough", "rhythmShift", "lengthToday"]);
+export const CORRECTABLE = new Set(["peakWindow", "sweetSpot", "weekday", "estimates", "followThrough", "rhythmShift", "lengthToday", "planLoad", "planLate"]);
 // Reactions per rolling hour before further ones are refused: far above
 // real use, low enough that a stuck client can't skew the model.
 export const EVENTS_PER_HOUR = 120;

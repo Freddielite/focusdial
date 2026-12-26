@@ -226,6 +226,7 @@ accountRouter.get("/account/export", async (req, res) => {
     // What the app learned about how you work, and what it learned it from.
     learned_models: (await q(`SELECT model, completion_model, trained_at FROM quality_models WHERE user_id = $1`))[0] || null,
     learned_preferences: (await q(`SELECT nextup, corrections, updated_at FROM user_models WHERE user_id = $1`))[0] || null,
+    day_plans: await q(`SELECT to_char(day, 'YYYY-MM-DD') AS day, blocks, planned_at, pins FROM day_plans WHERE user_id = $1 ORDER BY day`),
     learning_events: await q(`SELECT kind, payload, created_at FROM learning_events WHERE user_id = $1 ORDER BY created_at`),
   };
   res.setHeader("Content-Disposition", `attachment; filename="focusdial-account-${new Date().toISOString().slice(0, 10)}.json"`);

@@ -87,15 +87,25 @@ export function buildDayPlan({
   dailyGoalSeconds = null,
   busyBlocks = [],
   now = new Date(),
+  dayStartHour = 0,
   dayEndHour = 21,
+  // Learned from past plans (dayReview.js): how many blocks you really
+  // finish, and the hour from which planned blocks rarely happen.
+  maxBlocks = null,
+  lateHour = null,
+  // Minutes for each deadline today from the week view (weekPlan.js), if the
+  // week has been laid out: Map deadline id -> minutes still to do today.
+  todayShares = null,
   peakWindow = null,
   preferredMinutes = null,
   openEnded = false,
   running = null,
+  blocksDone = 0,
 }) {
   const nowMs = now.getTime();
   const dayEnd = new Date(now);
   dayEnd.setHours(dayEndHour > 0 ? dayEndHour : 24, 0, 0, 0);
+  if (lateHour != null && now.getHours() < lateHour && lateHour < (dayEndHour || 24)) dayEnd.setHours(lateHour, 0, 0, 0);
   const hasGoal = dailyGoalSeconds > 0;
 
   // A running session comes first: plan from when it should end.
@@ -106,16 +116,19 @@ export function buildDayPlan({
     runningLeft = running.planned_minutes ? Math.max(0, running.planned_minutes - elapsedMin) : 0;
     from = nowMs + (runningLeft + breakAfter(running.planned_minutes || elapsedMin)) * 60000;
   }
+  // Opened before your day starts: plan from when it does.
+  if (!running) from = Math.max(from, new Date(now).setHours(dayStartHour, 0, 0, 0));
   const base = todaySeconds + runningLeft * 60;
   // How long each task should run if started, planned today or not (the goal
   // may be met already): taskId -> minutes, null = open-ended.
   const sizes = new Map();
-  const result = (blocks, reason) => {
+  const result = (blocks, reason, heldTo = null) => {
     const planned = blocks.reduce((sum, b) => sum + b.minutes * 60, 0);
     const projectedSeconds = base + planned;
     return {
       blocks,
       sizes,
+      heldTo, // the learned block limit, when it cut the plan short
       reason, // null, "goal-met", "day-over" or "nothing-to-plan"
       dayEnd: dayEnd.getTime(),
       finishAt: blocks.length ? blocks[blocks.length - 1].end : null,
@@ -158,7 +171,7 @@ export function buildDayPlan({
   const taskTags = new Set(candidates.map((c) => c.tagId).filter(Boolean));
   for (const d of deadlines) {
     if (d.status === "done" || d.status === "archived" || !d.tag_id || taskTags.has(d.tag_id) || !(d.remainingHours > 0)) continue;
-    const share = Math.min(d.remainingHours, d.ownHoursPerDayNeeded ?? d.remainingHours) * 60 - (loggedTodayByTag.get(d.tag_id) || 0) / 60;
+    const share = todayShares ? todayShares.get(d.id) || 0 : Math.min(d.remainingHours, d.ownHoursPerDayNeeded ?? d.remainingHours) * 60 - (loggedTodayByTag.get(d.tag_id) || 0) / 60;
     if (share < MIN_BLOCK_MINUTES) continue; // today's share is already in
     candidates.push({
       id: `deadline-${d.id}`,
@@ -186,7 +199,9 @@ export function buildDayPlan({
     return start.getTime() > ms && start.getTime() < dayEnd.getTime();
   };
 
-  const max = hasGoal ? MAX_BLOCKS_WITH_GOAL : MAX_BLOCKS_NO_GOAL;
+  const usualMax = hasGoal ? MAX_BLOCKS_WITH_GOAL : MAX_BLOCKS_NO_GOAL;
+  // The limit is for the whole day, so blocks already behind you count.
+  const max = maxBlocks != null ? Math.min(usualMax, Math.max(1, maxBlocks - blocksDone)) : usualMax;
   let need = hasGoal ? (dailyGoalSeconds - base) / 60 : Infinity;
   const left = [...candidates];
   const blocks = [];
@@ -228,5 +243,6 @@ export function buildDayPlan({
       cursor = ceilFive(cursor + (minutes + breakAfter(minutes)) * 60000);
     }
   }
-  return result(blocks, blocks.length ? null : "day-over");
+  const cut = max < usualMax && blocks.length === max && left.length > 0 && need >= MIN_BLOCK_MINUTES;
+  return result(blocks, blocks.length ? null : "day-over", cut ? max : null);
 }

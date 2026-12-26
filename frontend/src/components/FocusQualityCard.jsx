@@ -1,4 +1,4 @@
-import { formatHourRange } from "../format.js";
+import { formatHourRange, windowName } from "../format.js";
 
 function trendTone(deltaPct) {
   if (deltaPct == null) return "dim";
@@ -43,7 +43,7 @@ export default function FocusQualityCard({ quality, window = null }) {
           )}
           {window && (
             <div className="fd-quality-panel__best-hour">
-              In your best hours, <strong>{formatHourRange(window.peak.startHour, window.peak.endHour)}</strong>, {Math.round(window.inPct)}% are
+              In your {windowName(window.peak)}, <strong>{formatHourRange(window.peak.startHour, window.peak.endHour)}</strong>, {Math.round(window.inPct)}% are
               focused, vs {Math.round(window.outPct)}% at other times.
             </div>
           )}

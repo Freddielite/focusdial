@@ -28,7 +28,7 @@ function hourText(h) {
   return d.toLocaleTimeString(undefined, { hour: "numeric" }).replace(":00", "");
 }
 
-export default function TodayTimeline({ sessions = [], tags = [], runningId = null, activeStart = 9, activeEnd = 21, onOpenLog, model = null, history = [], peakWindow = null }) {
+export default function TodayTimeline({ sessions = [], tags = [], runningId = null, activeStart = 9, activeEnd = 21, onOpenLog, model = null, history = [], peakWindow = null, reminders = [], onReminderCreated }) {
   const [forecastOpen, setForecastOpen] = useState(false);
   const colorFor = (s) => s.tag_color || tags.find((t) => t.id === s.tag_id)?.color || "var(--parchment-dim)";
   const nameFor = (s) => s.tag_name || tags.find((t) => t.id === s.tag_id)?.name || "Untagged";
@@ -134,7 +134,7 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
       {fc.state === "ready" && (
         <button type="button" className="fd-today-line__forecast" aria-expanded={forecastOpen} onClick={() => setForecastOpen((o) => !o)}>
           <span>
-            <b>Best</b> {windowLabel(fc.peak.start, fc.peak.end)} <i aria-hidden="true">·</i> <b className="is-dip">Dip</b> {windowLabel(fc.dip.start, fc.dip.end)}
+            <b>{peakWindow && !peakWindow.best ? "Most focus" : "Best"}</b> {windowLabel(fc.peak.start, fc.peak.end)} <i aria-hidden="true">·</i> <b className="is-dip">Dip</b> {windowLabel(fc.dip.start, fc.dip.end)}
           </span>
           <span className="fd-today-line__chev" aria-hidden="true">{forecastOpen ? "▴" : "▾"}</span>
         </button>
@@ -158,7 +158,7 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
                 ))}
               </div>
             </div>
-            <ForecastDetails today={fc} nextPeak={forecast.nextPeak} sessionCount={forecast.sessionCount} tags={tags} />
+            <ForecastDetails today={fc} nextPeak={forecast.nextPeak} sessionCount={forecast.sessionCount} tags={tags} reminders={reminders} onReminderCreated={onReminderCreated} />
           </Collapse>
         )}
       </AnimatePresence>

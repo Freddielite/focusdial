@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { createReminder } from "../api.js";
 import { formatDuration, formatHour, formatHourRange } from "../format.js";
-import { nextWindowStart } from "../insightLead.js";
+import { nextWindowStart, reminderFor, WINDOW_REMINDER } from "../insightLead.js";
 import { writeSessionPrefs } from "../sessionPrefs.js";
 import { haptic } from "../motion.js";
 
@@ -33,20 +33,29 @@ function words(lead) {
       };
     default:
       return {
-        title: <>You&apos;re at your best <em className="fd-nowrap">{formatHourRange(lead.peak.startHour, lead.peak.endHour)}.</em></>,
+        title: lead.peak.best ? (
+          <>You&apos;re at your best <em className="fd-nowrap">{formatHourRange(lead.peak.startHour, lead.peak.endHour)}.</em></>
+        ) : (
+          <>You focus most <em className="fd-nowrap">{formatHourRange(lead.peak.startHour, lead.peak.endHour)}.</em></>
+        ),
         body: lead.quality
-          ? `${pct(lead.quality.inPct)} of sessions started then feel focused, against ${pct(lead.quality.outPct)} at other times.`
+          ? lead.quality.inPct >= lead.quality.outPct
+            ? `${pct(lead.quality.inPct)} of sessions started then feel focused, against ${pct(lead.quality.outPct)} at other times.`
+            : `Sessions at other times go a little better, though: ${pct(lead.quality.outPct)} feel focused, against ${pct(lead.quality.inPct)} then.`
           : "More of your focus lands there than in any other two hours.",
       };
   }
 }
 
-export default function InsightLead({ lead, onNavigate }) {
+export default function InsightLead({ lead, onNavigate, reminders = [], onReminderCreated }) {
   const [state, setState] = useState({ status: "idle", text: "" });
   if (!lead) return null;
   const w = words(lead);
   const when = lead.peak ? nextWindowStart(lead.peak) : null;
   const day = when && when.toDateString() === new Date().toDateString() ? "today" : "tomorrow";
+
+  // Already set (this visit or an earlier one): say so instead of offering it.
+  const already = when && state.status !== "done" ? reminderFor(reminders, when) : null;
 
   async function act() {
     if (lead.kind === "deadline") {
@@ -62,11 +71,12 @@ export default function InsightLead({ lead, onNavigate }) {
     setState({ status: "busy", text: "" });
     try {
       await createReminder({
-        title: `Your best hours: ${formatHourRange(lead.peak.startHour, lead.peak.endHour)}`,
+        title: `${WINDOW_REMINDER} ${formatHourRange(lead.peak.startHour, lead.peak.endHour)}`,
         note: "Start your most important task now.",
         remind_at: when.toISOString(),
       });
       haptic("success");
+      onReminderCreated?.();
       setState({ status: "done", text: `Reminder set for ${formatHour(lead.peak.startHour)} ${day}.` });
     } catch {
       setState({ status: "error", text: "Couldn't set the reminder. Try again in a moment." });
@@ -77,11 +87,12 @@ export default function InsightLead({ lead, onNavigate }) {
     <section className="fd-dark-card fd-lead" aria-label="Most useful right now">
       <h2 className="fd-lead__title">{w.title}</h2>
       <p className="fd-lead__body">{w.body}</p>
-      {state.status !== "done" && (
+      {state.status !== "done" && !already && (
         <button type="button" className="fd-lead__btn" onClick={act} disabled={state.status === "busy"}>
           {w.action || (state.status === "busy" ? "Setting it…" : `Remind me at ${formatHour(lead.peak.startHour)} ${day}`)}
         </button>
       )}
+      {already && <p className="fd-lead__note">Reminder set for {formatHour(lead.peak.startHour)} {day}.</p>}
       {state.text && <p className="fd-lead__note" role="status">{state.text}</p>}
     </section>
   );

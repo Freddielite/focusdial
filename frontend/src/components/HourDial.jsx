@@ -29,7 +29,7 @@ export default function HourDial({ hourly, bestHour, peak = null, quality = null
     <section className="fd-dark-card fd-dial-panel">
       <div className="fd-dark-card__head">
         <h2 className="fd-section-title fd-section-title--on-ink">
-          <em>Your</em> best hours
+          <em>Your</em> {peak?.best ? "best hours" : "hours"}
         </h2>
         <span className="fd-dark-card__aside">all time</span>
       </div>
@@ -98,7 +98,7 @@ export default function HourDial({ hourly, bestHour, peak = null, quality = null
         {!hasData
           ? "Log a few sessions to see when you focus best."
           : peak
-            ? `${range} is your strongest stretch.${quality ? ` ${Math.round(quality.inPct)}% of sessions started then feel focused, against ${Math.round(quality.outPct)}% at other times.` : ""}`
+            ? `${peak.best ? `${range} is your strongest stretch.` : `You focus most ${range}.`}${quality ? ` ${Math.round(quality.inPct)}% of sessions started then feel focused, against ${Math.round(quality.outPct)}% at other times.` : ""}`
             : `Most of your focus so far lands around ${range}.`}
       </p>
     </section>

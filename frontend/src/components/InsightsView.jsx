@@ -3,6 +3,7 @@ import { formatDuration, formatHour, formatHourRange } from "../format.js";
 import { pickInsightLead, qualityByWindow } from "../insightLead.js";
 import InsightLead from "./InsightLead.jsx";
 import Fold from "./Fold.jsx";
+import ShareWeek from "./ShareWeek.jsx";
 import YouView from "./YouView.jsx";
 import HourDial from "./HourDial.jsx";
 import CalendarHeatmap from "./CalendarHeatmap.jsx";
@@ -112,6 +113,8 @@ export default function InsightsView({
   deadlines = [],
   lengthInUse = null,
   onNavigate,
+  reminders = [],
+  onReminderCreated,
 }) {
   const [period, setPeriod] = useState("week");
   // Which groups are open. All closed at first: the screen opens on the
@@ -167,6 +170,7 @@ export default function InsightsView({
         <div className="fd-insights-hero__total">{formatDuration(review.totalSeconds)}</div>
         <div className="fd-insights-hero__label">logged this {periodWord} so far, {formatDuration(summary.allTimeSeconds)} all time</div>
         <DeltaPill deltaPct={review.deltaPct} previousSeconds={previousSeconds} periodWord={periodWord} />
+        {period === "week" && weeklyReview.totalSeconds > 0 && <ShareWeek history={history} streakDays={summary.streakDays} />}
         {period === "week" && profile?.forecast?.weekEndHours > 0 && (
           <p className="fd-insights-hero__forecast">
             At your usual pace, about <strong>{formatDuration(profile.forecast.weekEndHours * 3600)}</strong> by Sunday.
@@ -207,14 +211,14 @@ export default function InsightsView({
         />
       </div>
 
-      <InsightLead key={lead?.kind} lead={lead} onNavigate={onNavigate} />
+      <InsightLead key={lead?.kind} lead={lead} onNavigate={onNavigate} reminders={reminders} onReminderCreated={onReminderCreated} />
 
       <div className="fd-folds">
         <Fold
           title="When"
           summary={
             peak
-              ? `Best ${formatHourRange(peak.startHour, peak.endHour)}, busiest on ${dayName(summary.bestWeekday)}`
+              ? `${peak.best ? "Best" : "Mostly"} ${formatHourRange(peak.startHour, peak.endHour)}, busiest on ${dayName(summary.bestWeekday)}`
               : summary.bestHour.seconds > 0
                 ? `Mostly around ${formatHour(summary.bestHour.hour)}`
                 : "Your hours and days"

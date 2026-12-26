@@ -138,6 +138,7 @@ export default function FocusRoom({
   beforeThisSeconds,
   sessionOrdinal,
   peakHour,
+  peakLabel = "best hours",
   // wrap-up
   wrap,
   todayAfterSeconds,
@@ -164,6 +165,8 @@ export default function FocusRoom({
   // actions
   onMinimize,
   onStop,
+  onExtend = null,
+  onPause = null,
   onDone,
   onBackToTimer,
 }) {
@@ -460,11 +463,21 @@ export default function FocusRoom({
                   </div>
                   <div className="fd-room__stat">
                     <span className="fd-room__stat-value">{peakHour != null ? formatHour(peakHour) : "—"}</span>
-                    <span className="fd-room__stat-label">your peak starts</span>
+                    <span className="fd-room__stat-label">{peakLabel}</span>
                   </div>
                 </div>
 
                 {error && <div className="fd-room__error">{error}</div>}
+                {(onExtend || onPause) && (
+                  <div className="fd-room__pair">
+                    <button type="button" onClick={onExtend} disabled={busy}>
+                      +10 min
+                    </button>
+                    <button type="button" onClick={onPause} disabled={busy}>
+                      Pause
+                    </button>
+                  </div>
+                )}
                 <button type="button" className="fd-room__primary fd-room__primary--group" onClick={onStop} disabled={busy}>
                   <StopGlyph />
                   Stop &amp; save

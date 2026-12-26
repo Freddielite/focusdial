@@ -111,13 +111,14 @@ final class SessionApi {
         return System.currentTimeMillis();
     }
 
-    private static SessionNotifier.Session fromJson(JSONObject j, String apiBase) {
+    static SessionNotifier.Session fromJson(JSONObject j, String apiBase) {
         SessionNotifier.Session s = new SessionNotifier.Session();
         s.id = j.optString("id", null);
         s.startedAt = parseIso(j.optString("started_at", null));
         s.tagName = j.isNull("tag_name") ? null : j.optString("tag_name", null);
         s.taskTitle = j.isNull("task_title") ? null : j.optString("task_title", null);
         s.quality = j.isNull("quality") ? null : j.optString("quality", null);
+        s.plannedMinutes = j.isNull("planned_minutes") ? 0 : Math.max(0, j.optInt("planned_minutes", 0));
         s.apiBase = apiBase;
         return s;
     }
@@ -140,13 +141,24 @@ final class SessionApi {
             body.put("tag_id", q.tagId == null ? JSONObject.NULL : q.tagId);
             body.put("planned_minutes", q.plannedMinutes > 0 ? q.plannedMinutes : JSONObject.NULL);
             body.put("device_name", Build.MODEL == null ? "Android" : Build.MODEL);
-            Response r = post(q.apiBase + "/sessions/start", body.toString(), cookieFor(q.apiBase));
+            return startWith(ctx, q.apiBase, body);
+        } catch (Exception e) {
+            res.message = "No connection. Open FocusDial to start one offline.";
+        }
+        return res;
+    }
+
+    /** Starts a session from a ready request body (also Resume after a pause). */
+    static Result startWith(Context ctx, String apiBase, JSONObject body) {
+        Result res = new Result();
+        try {
+            Response r = post(apiBase + "/sessions/start", body.toString(), cookieFor(apiBase));
             JSONObject j = r.json();
             JSONObject row = null;
             if (r.code == 201) row = j;
             else if (r.code == 409) row = j.optJSONObject("running");
             if (row != null && row.optString("id", null) != null) {
-                SessionNotifier.Session s = fromJson(row, q.apiBase);
+                SessionNotifier.Session s = fromJson(row, apiBase);
                 SessionNotifier.save(ctx, s);
                 FocusDnd.onSessionRunning(ctx, s.id);
                 SessionNotifier.startTimer(ctx, s);

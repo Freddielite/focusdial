@@ -2,28 +2,28 @@
 // announcing (the date works); keep it to a few short, plain lines - the
 // full history lives in CHANGES.md.
 export const WHATS_NEW = {
-  id: "2026-12-26",
+  id: "2026-12-26-b",
   title: "What's new",
   items: [
     {
-      title: "Your day on a dial",
-      body: "Today opens with a 24-hour dial: what you've done, what's planned next, your best hours and where you are now. Tap a block to see it or start it.",
+      title: "Look back at your plan",
+      body: "\"Reflect on today\" shows what you planned next to what you did, and moves unfinished tasks to tomorrow in one tap.",
     },
     {
-      title: "A plan with real times",
-      body: "Your top tasks are placed into the time left today, around your calendar and breaks. Skip one or run over and the rest moves.",
+      title: "Plans that learn from you",
+      body: "After a week or so, your day plan stops at what you really finish, and before the hour things stop happening. You can correct it on Insights, You.",
     },
     {
-      title: "See what a session moved",
-      body: "Stop & save now shows the deadline, budget and goal it counted toward, before and after.",
+      title: "The next seven days",
+      body: "Plan spreads your deadlines and budgets over the week by how much you usually do each day. Drag work sideways to move it.",
     },
     {
-      title: "What if you changed the plan?",
-      body: "On Deadlines, drag hours a day or a due date and watch every deadline's status answer.",
+      title: "+10 min, Pause and Resume",
+      body: "In the focus room, and on the session notification in the updated Android app. Time away is never counted.",
     },
     {
-      title: "A shorter Insights",
-      body: "One finding with one thing to do about it, then When, What and How well.",
+      title: "Share your week",
+      body: "A picture of your week's dials, from Insights. The updated Android app also has the day dial as a home-screen widget.",
     },
   ],
 };

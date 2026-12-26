@@ -1396,7 +1396,9 @@ export function computeInsightOfTheDay({ summary, budgetsProgress = [], deadline
     const activityText = tagThen && tagThen.count >= 3 ? tagThen.name : "your most demanding work";
     candidates.push({
       tone: "neutral",
-      message: `Your best hours are ${formatHourRange(peakWindow.startHour, peakWindow.endHour)}. Worth protecting for ${activityText}.`,
+      message: peakWindow.best
+        ? `Your best hours are ${formatHourRange(peakWindow.startHour, peakWindow.endHour)}. Worth protecting for ${activityText}.`
+        : `You focus most ${formatHourRange(peakWindow.startHour, peakWindow.endHour)}. A good slot for ${activityText}.`,
     });
   }
 

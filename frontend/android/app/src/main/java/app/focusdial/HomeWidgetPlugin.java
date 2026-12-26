@@ -18,10 +18,10 @@ import com.getcapacitor.annotation.CapacitorPlugin;
  * app (src/native.js syncHomeWidget). JS:
  *
  *   update({ apiBase, signedIn, tagId?, tagName?, plannedMinutes?,
- *            todaySeconds, dayKey, nextUpTitle? })
+ *            todaySeconds, dayKey, nextUpTitle?, goalSeconds?, dial? })
  *   clear()   on sign-out
- *   status()  -> { widgets, canPinWidget, canAddTile, tileAdded }
- *   pinWidget()  Android's own "Add to home screen?" dialog (8+)
+ *   status()  -> { widgets, dialWidgets, canPinWidget, canAddTile, tileAdded }
+ *   pinWidget({ kind: "focus" | "dial" })  Android's own "Add to home screen?" dialog (8+)
  *   addTile()    Android's own "Add tile?" dialog (13+) -> { result }
  */
 @CapacitorPlugin(name = "HomeWidget")
@@ -48,6 +48,9 @@ public class HomeWidgetPlugin extends Plugin {
         q.todaySeconds = today instanceof Number ? ((Number) today).longValue() : 0;
         q.dayKey = emptyToNull(call.getString("dayKey"));
         q.nextUpTitle = emptyToNull(call.getString("nextUpTitle"));
+        Object goal = call.getData().opt("goalSeconds");
+        q.goalSeconds = goal instanceof Number ? ((Number) goal).longValue() : 0;
+        q.dial = emptyToNull(call.getString("dial"));
         q.save(ctx);
         FocusWidget.refresh(ctx);
         FocusTileService.refresh(ctx);
@@ -75,6 +78,7 @@ public class HomeWidgetPlugin extends Plugin {
         }
         JSObject ret = new JSObject();
         ret.put("widgets", count);
+        ret.put("dialWidgets", FocusDialWidget.count(getContext()));
         ret.put("canPinWidget", canPinWidget());
         ret.put("canAddTile", Build.VERSION.SDK_INT >= 33);
         ret.put("tileAdded", FocusTileService.isAdded(getContext()));
@@ -98,7 +102,8 @@ public class HomeWidgetPlugin extends Plugin {
         }
         try {
             AppWidgetManager.getInstance(getContext())
-                .requestPinAppWidget(new ComponentName(getContext(), FocusWidget.class), null, null);
+                .requestPinAppWidget(
+                    new ComponentName(getContext(), "dial".equals(call.getString("kind")) ? FocusDialWidget.class : FocusWidget.class), null, null);
             call.resolve();
         } catch (Exception e) {
             call.reject("unsupported");

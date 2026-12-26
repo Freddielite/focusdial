@@ -8,6 +8,8 @@
     <string name="default_notification_channel_id" translatable="false">focusdial</string>
     <!-- Home-screen widget (FocusWidget) -->
     <string name="widget_description">Today\'s focus time, what\'s next, and one-tap Start and Stop</string>
+    <string name="widget_dial_name">FocusDial day dial</string>
+    <string name="widget_dial_description">Your day on a 24-hour dial: done, planned and now</string>
     <string name="widget_today_empty">Today 0m</string>
     <string name="widget_ready">Ready when you are</string>
     <string name="widget_start">Start focus</string>

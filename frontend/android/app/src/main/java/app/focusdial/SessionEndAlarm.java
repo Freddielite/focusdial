@@ -50,6 +50,37 @@ final class SessionEndAlarm {
         }
     }
 
+    // ---------- the end of a break ----------
+
+    static final String ACTION_BREAK_END = "app.focusdial.session.BREAK_END";
+    private static final int BREAK_REQUEST_CODE = 4204;
+
+    private static PendingIntent breakPending(Context ctx) {
+        Intent i = new Intent(ctx, SessionEndReceiver.class).setAction(ACTION_BREAK_END);
+        return PendingIntent.getBroadcast(ctx, BREAK_REQUEST_CODE, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    static void scheduleBreakEnd(Context ctx, long at) {
+        try {
+            AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+            if (am == null || at <= System.currentTimeMillis()) return;
+            PendingIntent pi = breakPending(ctx);
+            if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+            else am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+        } catch (Throwable ignored) {
+            // a break without its alert is still a break
+        }
+    }
+
+    static void cancelBreakEnd(Context ctx) {
+        try {
+            AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+            if (am != null) am.cancel(breakPending(ctx));
+        } catch (Throwable ignored) {
+            // nothing armed
+        }
+    }
+
     /** Disarms the alert (session stopped or replaced). */
     static void cancel(Context ctx) {
         try {

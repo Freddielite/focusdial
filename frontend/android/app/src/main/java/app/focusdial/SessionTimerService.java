@@ -36,6 +36,8 @@ public class SessionTimerService extends Service {
             if (Build.VERSION.SDK_INT >= 36 && s.plannedMinutes > 0) {
                 SessionNotifier.showRunning(SessionTimerService.this, s, null, true);
             }
+            // The dial widget grows with the session.
+            FocusDialWidget.refresh(SessionTimerService.this);
             handler.postDelayed(this, TICK_MS);
         }
     };
@@ -60,7 +62,7 @@ public class SessionTimerService extends Service {
         // Gentle distraction blocking watches only while this service lives.
         DistractionGuard.start(getApplicationContext());
         handler.removeCallbacks(tick);
-        if (Build.VERSION.SDK_INT >= 36 && s.plannedMinutes > 0) handler.postDelayed(tick, TICK_MS);
+        handler.postDelayed(tick, TICK_MS);
         // If Android ever kills it, bring it back from the saved session (a
         // null intent then; the session comes from SharedPreferences anyway).
         return START_STICKY;

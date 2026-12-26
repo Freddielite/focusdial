@@ -1,6 +1,7 @@
 import { formatDuration } from "../format.js";
 import BudgetsView from "./BudgetsView.jsx";
 import RemindersView from "./RemindersView.jsx";
+import WeekPlanCard from "./WeekPlanCard.jsx";
 
 // "Plan": weekly time budgets and reminders on one screen - both answer
 // "where should my hours go this week", and used to be two tabs.
@@ -64,7 +65,7 @@ function WeekCommitmentCard({ c }) {
   );
 }
 
-export default function PlanView({ budgets, weekCommitment = null, reminders, tags, onDataChanged, onManageBudgets }) {
+export default function PlanView({ budgets, weekPlan = null, hasWeekPins = false, onMoveWork, onResetWeek, weekCommitment = null, reminders, tags, onDataChanged, onManageBudgets }) {
   return (
     <div className="fd-view fd-view--plan">
       <div className="fd-screen-head">
@@ -83,6 +84,8 @@ export default function PlanView({ budgets, weekCommitment = null, reminders, ta
       </h1>
 
       {weekCommitment?.overcommitted && <WeekCommitmentCard c={weekCommitment} />}
+
+      {weekPlan && <WeekPlanCard plan={weekPlan} hasPins={hasWeekPins} onMove={onMoveWork} onReset={onResetWeek} />}
 
       <BudgetsView budgets={budgets} onManageBudgets={onManageBudgets} />
 

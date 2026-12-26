@@ -67,10 +67,10 @@ export default function PhoneSettings({ Row, Toggle }) {
     }
   }
 
-  async function addWidget() {
+  async function addWidget(kind) {
     setNote("");
     try {
-      await pinHomeWidget();
+      await pinHomeWidget(kind);
     } catch {
       setNote("Long-press your home screen, tap Widgets, and find FocusDial.");
     }
@@ -89,11 +89,23 @@ export default function PhoneSettings({ Row, Toggle }) {
         {widget.widgets > 0 ? (
           <span className="fd-set-row__status">Added</span>
         ) : (
-          <button type="button" className="fd-link-btn" onClick={widget.canPinWidget ? addWidget : () => setNote("Long-press your home screen, tap Widgets, and find FocusDial.")}>
+          <button type="button" className="fd-link-btn" onClick={widget.canPinWidget ? () => addWidget("focus") : () => setNote("Long-press your home screen, tap Widgets, and find FocusDial.")}>
             Add
           </button>
         )}
       </Row>
+      {/* null = an app version from before the dial widget */}
+      {widget.dialWidgets != null && (
+        <Row title="Day dial widget" desc="Your day on a dial: what you've done, what's planned and where you are now.">
+          {widget.dialWidgets > 0 ? (
+            <span className="fd-set-row__status">Added</span>
+          ) : (
+            <button type="button" className="fd-link-btn" onClick={widget.canPinWidget ? () => addWidget("dial") : () => setNote("Long-press your home screen, tap Widgets, and find FocusDial.")}>
+              Add
+            </button>
+          )}
+        </Row>
+      )}
       <Row
         title="Quick Settings tile"
         desc={

@@ -83,6 +83,34 @@ public class SessionNotificationPlugin extends Plugin {
         call.resolve();
     }
 
+    /** showBreak({ endsAt (ms), minutes }): the break countdown as a notification. */
+    @PluginMethod
+    public void showBreak(PluginCall call) {
+        Object endsAt = call.getData().opt("endsAt");
+        Object minutes = call.getData().opt("minutes");
+        if (!(endsAt instanceof Number) || !(minutes instanceof Number)) {
+            call.reject("endsAt and minutes are required");
+            return;
+        }
+        SessionNotifier.showBreak(getContext(), ((Number) endsAt).longValue(), ((Number) minutes).intValue());
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void clearBreak(PluginCall call) {
+        SessionNotifier.endBreak(getContext());
+        call.resolve();
+    }
+
+    /** -> { endsAt, minutes }, zeros when there's no break. */
+    @PluginMethod
+    public void getBreak(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("endsAt", SessionNotifier.breakEndsAt(getContext()));
+        ret.put("minutes", SessionNotifier.breakMinutes(getContext()));
+        call.resolve(ret);
+    }
+
     static void emitStopped(String sessionId) {
         SessionNotificationPlugin p = instance;
         if (p == null) return;

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { createReminder } from "../api.js";
 import { formatHour } from "../format.js";
+import { reminderFor } from "../insightLead.js";
 import { buildForecast, windowLabel, nextPeakStart, peakAdvice, dipAdvice } from "../forecast.js";
 
 // The Focus Forecast lives inside the "Today so far" card (TodayTimeline):
@@ -38,13 +39,15 @@ export function useFocusForecast({ model, history = [], sessions = [], startH, e
 
 // Advice for the peak and the dip, and a button that sets a reminder for the
 // next peak. Shown under the strip when the summary line is open.
-export function ForecastDetails({ today, nextPeak, sessionCount, tags = [] }) {
+export function ForecastDetails({ today, nextPeak, sessionCount, tags = [], reminders = [], onReminderCreated }) {
   const [remind, setRemind] = useState({ status: "idle", text: "" });
   if (today.state !== "ready") return null;
 
   const topTag = tags.find((t) => t.id === today.typical.tagId)?.name || "your deep work";
   const outOf10 = Math.round(today.peak.p * 10);
   const when = nextPeak ? formatHour(nextPeak.window.start) : null;
+
+  const already = nextPeak && remind.status !== "done" ? reminderFor(reminders, nextPeak.when) : null;
 
   async function setReminder() {
     if (!nextPeak || remind.status === "busy") return;
@@ -55,6 +58,7 @@ export function ForecastDetails({ today, nextPeak, sessionCount, tags = [] }) {
         note: "Your forecast says this is your strongest window. Start your most important task.",
         remind_at: nextPeak.when.toISOString(),
       });
+      onReminderCreated?.();
       setRemind({ status: "done", text: `Reminder set for ${when} ${nextPeak.day}.` });
     } catch {
       setRemind({ status: "error", text: "Couldn't set the reminder. Try again in a moment." });
@@ -76,7 +80,8 @@ export function ForecastDetails({ today, nextPeak, sessionCount, tags = [] }) {
         <p>{dipAdvice(today.dip, today.peak)}</p>
       </div>
 
-      {nextPeak && remind.status !== "done" && (
+      {already && <p className="fd-forecast__note">Reminder set for {when} {nextPeak.day}.</p>}
+      {nextPeak && !already && remind.status !== "done" && (
         <button type="button" className="fd-btn fd-btn--start fd-forecast__cta" onClick={setReminder} disabled={remind.status === "busy"}>
           {remind.status === "busy" ? "Setting it..." : `Remind me at ${when} ${nextPeak.day}`}
         </button>

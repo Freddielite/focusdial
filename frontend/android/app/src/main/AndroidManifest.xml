@@ -62,6 +62,19 @@
                 android:resource="@xml/focus_widget_info" />
         </receiver>
 
+        <!-- The day dial on the home screen. -->
+        <receiver
+            android:name=".FocusDialWidget"
+            android:exported="true"
+            android:label="@string/widget_dial_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/focus_dial_widget_info" />
+        </receiver>
+
         <!-- Quick Settings "Focus" tile: start or stop from the shade. -->
         <service
             android:name=".FocusTileService"

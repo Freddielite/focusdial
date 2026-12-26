@@ -393,5 +393,7 @@ export const signatureFor = {
   estimates: (e) => (e ? String(e.worst?.name ?? "fine") : null),
   followThrough: () => "follow",
   rhythmShift: (r) => (r ? r.signature : null),
+  planLoad: (l) => (l ? String(l.max) : null),
+  planLate: (l) => (l ? String(l.hour) : null),
   lengthToday: (l) => (l ? `${l.dayKey}:${l.minutes}` : null),
 };

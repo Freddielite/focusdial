@@ -3,6 +3,8 @@ import { startSession } from "../offline.js";
 import { useDeviceName } from "../hooks/useDeviceName.js";
 import { formatDuration } from "../format.js";
 import { buildDayPlan } from "../dayPlan.js";
+import { reviewDay } from "../dayReview.js";
+import DayReview from "./DayReview.jsx";
 import Sheet from "./Sheet.jsx";
 
 function formatTime(iso) {
@@ -28,6 +30,11 @@ export default function DailyPlanModal({
   planInputs,
   ranked,
   onSessionStarted,
+  savedPlan = null,
+  openTasks = [],
+  tags = [],
+  onConfirmPlan,
+  onDataChanged,
 }) {
   const [deviceName] = useDeviceName();
   const [startingId, setStartingId] = useState(null);
@@ -36,6 +43,13 @@ export default function DailyPlanModal({
   // The same plan the day dial draws (dayPlan.js), with real times.
   const plan = useMemo(() => buildDayPlan({ ...planInputs, ranked: ranked || [] }), [planInputs, ranked]);
   const picks = plan.blocks;
+  // Frozen when the sheet opens, so carrying a task over doesn't rewrite the
+  // row it was on.
+  const [openAtStart] = useState(openTasks);
+  const review = useMemo(
+    () => reviewDay({ blocks: savedPlan?.blocks || [], sessions: todaySessions || [], openTasks: openAtStart, now: new Date() }),
+    [savedPlan, todaySessions, openAtStart]
+  );
 
   const todayQuality = useMemo(() => {
     const counts = { focused: 0, neutral: 0, distracted: 0 };
@@ -126,14 +140,17 @@ export default function DailyPlanModal({
           </>
         ) : (
           <>
+            <DayReview
+              review={review}
+              blocks={savedPlan?.blocks || []}
+              sessions={todaySessions || []}
+              tags={tags}
+              todaySeconds={todaySeconds}
+              dailyGoalSeconds={dailyGoalSeconds}
+              now={new Date()}
+              onDataChanged={onDataChanged}
+            />
             <div className="fd-daily-plan-modal__section">
-              <div className="fd-confirm-body">
-                {todaySessions.length === 0
-                  ? "No sessions logged today."
-                  : `${formatDuration(todaySeconds)} across ${todaySessions.length} session${
-                      todaySessions.length === 1 ? "" : "s"
-                    } today.`}
-              </div>
               {(todayQuality.focused || todayQuality.neutral || todayQuality.distracted) > 0 && (
                 <div className="fd-confirm-body">
                   {todayQuality.focused} focused · {todayQuality.neutral} neutral · {todayQuality.distracted}{" "}
@@ -145,7 +162,14 @@ export default function DailyPlanModal({
         )}
 
         <div className="fd-confirm-actions">
-          <button type="button" className="fd-btn fd-btn--start" onClick={onClose}>
+          <button
+            type="button"
+            className="fd-btn fd-btn--start"
+            onClick={() => {
+              if (mode === "morning") onConfirmPlan?.(picks);
+              onClose();
+            }}
+          >
             {mode === "morning" ? "Let's go" : "Done"}
           </button>
         </div>

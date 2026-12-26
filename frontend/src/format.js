@@ -111,6 +111,13 @@ export function formatHourRange(start, end) {
   return usesHour12() && a.slice(-2) === b.slice(-2) ? `${a.slice(0, -2)}–${b}` : `${a}–${b}`;
 }
 
+// What to call the shared two-hour window: only "best" when sessions there
+// really are rated at least as well as the rest of the day (profile.js
+// computePeakWindow `best`). Otherwise it's just when most work happens.
+export function windowName(peak) {
+  return peak?.best ? "best hours" : "main hours";
+}
+
 // "14:30" / "2:30 PM"
 export function formatTimeOfDay(ms) {
   return new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });

@@ -27,6 +27,7 @@ import { googleAuthRouter } from "./routes/googleAuth.js";
 import { qualityModelRouter } from "./routes/qualityModel.js";
 import { habitRouter } from "./routes/habit.js";
 import { learningRouter } from "./routes/learning.js";
+import { dayPlansRouter } from "./routes/dayPlans.js";
 
 export function allowedOrigins() {
   const raw = process.env.CORS_ORIGIN || "*";
@@ -160,6 +161,7 @@ export function createApp() {
     qualityModelRouter,
     habitRouter,
     learningRouter,
+    dayPlansRouter,
     googleAuthRouter,
   ]) {
     app.use("/api", router);
