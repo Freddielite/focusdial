@@ -17,8 +17,8 @@ import { localDateISO, localHour, shiftToLocal } from "./time.js";
 import { quietDays } from "./comeback.js";
 import { fetchTodaysBusyBlocks, getAuthedClient, googleConfigured } from "./google.js";
 import { QUALITY_MODEL_VERSION } from "./qualityModel.js";
-import { aimRecord, askable, chooseAim, dayWithRoom, findSlump, hourWeights, planBlocks, samePlan, splitBlocks, usualSession, wakeHour, whyReplan } from "../brain/shared/brainPlan.js";
-import { REMIND_AT, SUGGEST_AFTER, blockResults, chooseOption, hourWorth, messageResults, seeded, whatLearned } from "../brain/shared/brainLearn.js";
+import { aimRecord, askable, backOff, chooseAim, dayWithRoom, findSlump, hourWeights, planBlocks, samePlan, splitBlocks, usualSession, wakeHour, whyReplan } from "../brain/shared/brainPlan.js";
+import { REMIND_AT, SUGGEST_AFTER, blockResults, chooseOption, hourWorth, messageResults, whatLearned } from "../brain/shared/brainLearn.js";
 import { REVIEW_MIN_DAYS, dateKey, mondayOf, planWeek, reviewWeek, weekSlips } from "../brain/shared/brainWeek.js";
 import { chanceText, prepareDays, todayOdds } from "../brain/shared/dayOdds.js";
 import { computeDeadlineProgress, computeAvgDailyFocusSeconds } from "../brain/shared/analytics.js";
@@ -140,7 +140,7 @@ async function load(userId) {
 }
 
 // Everything the plan is made from. Runs inside inZone.
-function think({ userId, data, settings, busy, now, dayKey }) {
+function think({ data, settings, busy, now, dayKey }) {
   const history = data.sessions.filter((s) => s.ended_at);
   const running = data.sessions.find((s) => !s.ended_at) || null;
   const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -195,7 +195,7 @@ function think({ userId, data, settings, busy, now, dayKey }) {
   // Learned from its own results so far; "That's not right" sets aside what
   // came before it.
   const usualHours = hourWeights(days);
-  const results = blockResults(data.events, corrections.blockOdds?.at);
+  const results = blockResults(data.events, corrections.blockOdds?.at, live);
   const reminders = messageResults(data.events, live, "block", now, corrections.reminderTiming?.at);
   const more = messageResults(data.events, live, "more", now, corrections.oneMoreTiming?.at);
   const weekday = now.getDay();
@@ -216,8 +216,7 @@ function think({ userId, data, settings, busy, now, dayKey }) {
     goalMinutes,
     ranked: rank.ranked,
     inputs,
-    // One draw a day, so the plan doesn't jump about between two looks.
-    weights: hourWorth({ results, usualHours, weekday, now, rand: seeded(`${userId}:${dayKey}`) }),
+    weights: hourWorth({ results, usualHours, weekday, now }),
     reminders,
     more,
     learned: whatLearned({ results, usualHours, now, reminders, more, startHour: start, endHour: end }),
@@ -328,7 +327,7 @@ async function makePlan({ userId, day, settings, data, mind, now, tz, quietly, l
     userId,
     day,
     null,
-    { ...(mind.slump ? { slump: { recent: Math.round(mind.slump.recent), usual: Math.round(mind.slump.usual) } } : {}), ...(light ? { light: true } : {}), target: plan.aim.minutes, why: plan.why, blocks: plan.blocks, mark: mind.sessionMark, messages: [], messagedAt: loud ? now.toISOString() : null, madeAt: now.toISOString() },
+    { ...(mind.slump ? { slump: { recent: Math.round(mind.slump.recent), usual: Math.round(mind.slump.usual) } } : {}), ...(light ? { light: true } : {}), target: plan.aim.minutes, why: plan.why, blocks: plan.blocks, due: mind.dueToday.map((t) => t.id), mark: mind.sessionMark, messages: [], messagedAt: loud ? now.toISOString() : null, madeAt: now.toISOString() },
     plan.blocks
   );
   if (!brain) return null;
@@ -354,6 +353,12 @@ async function makePlan({ userId, day, settings, data, mind, now, tz, quietly, l
 async function adjust({ userId, day, brain, data, mind, busy, now, tz }) {
   if (mind.running) return brain; // never while someone is working
   const sessionChanged = brain.mark !== mind.sessionMark;
+  // The goal was lowered since: the aim comes down with it.
+  if (mind.goalMinutes && brain.target > mind.goalMinutes) {
+    const lower = await save(userId, day, brain, { ...brain, target: mind.goalMinutes });
+    if (!lower) return brain;
+    brain = lower;
+  }
   // Reached, and then a session was deleted or an added one undone.
   if (brain.reached && mind.done < brain.target * 0.95) {
     const again = await save(userId, day, brain, { ...brain, reached: false });
@@ -374,10 +379,12 @@ async function adjust({ userId, day, brain, data, mind, busy, now, tz }) {
     return next;
   }
   const result = inZone(tz, () => {
-    const why = whyReplan({ blocks: brain.blocks, aim: brain.target, done: mind.done, sessions: mind.todaySessions, openTasks: data.tasks, busy, dueToday: mind.dueToday, sessionChanged, now });
+    const why = whyReplan({ blocks: brain.blocks, aim: brain.target, done: mind.done, sessions: mind.todaySessions, openTasks: data.tasks, busy, dueToday: mind.dueToday, seenDue: brain.due, sessionChanged, now });
     if (!why) return null;
     const { pending, behind, done } = splitBlocks(brain.blocks, mind.todaySessions, data.tasks, now);
-    const fresh = planBlocks({ ranked: mind.ranked, inputs: mind.inputs, aim: brain.target, done: mind.done, weights: mind.weights, usual: mind.usual, blocksBehind: done });
+    // Changes in a row with nothing logged in between.
+    const misses = why.kind !== "late" ? 0 : brain.missed?.mark === mind.sessionMark ? brain.missed.n + 1 : 1;
+    const fresh = planBlocks({ notBefore: now.getTime() + backOff(misses) * MIN, ranked: mind.ranked, inputs: mind.inputs, aim: brain.target, done: mind.done, weights: mind.weights, usual: mind.usual, blocksBehind: done });
     const fits = mind.done + fresh.reduce((a, b) => a + b.minutes, 0);
     const target = fits < brain.target - 15 ? Math.max(10, Math.round(fits / 10) * 10) : brain.target;
     const old = pending.map((p) => p.block);
@@ -391,11 +398,11 @@ async function adjust({ userId, day, brain, data, mind, busy, now, tz }) {
     // `dropped`: missed, or finished before its time, and dealt with.
     // Missed in silence: perhaps it was done without the timer (ask(), below).
     const missed = [...pending.filter((p) => p.logged < 60 && new Date(p.block.start) <= now), ...behind.filter((p) => p.status === "missed" && !p.block.dropped)];
-    return { missed, resolved: [...behind.filter((p) => !p.block.dropped && new Date(p.block.start) <= now), ...missed.filter((m) => !behind.includes(m)).map((m) => ({ ...m, status: "missed" }))], why, changed, text, target: next || why.kind !== "late" ? target : brain.target, blocks: [...behind.map((p) => ({ ...p.block, ...(p.status === "missed" || new Date(p.block.start) > now ? { dropped: true } : {}) })), ...fresh] };
+    return { misses, missed, resolved: [...behind.filter((p) => !p.block.dropped && new Date(p.block.start) <= now), ...missed.filter((m) => !behind.includes(m)).map((m) => ({ ...m, status: "missed" }))], why, changed, text, target: next || why.kind !== "late" ? target : brain.target, blocks: [...behind.map((p) => ({ ...p.block, ...(p.status === "missed" || new Date(p.block.start) > now ? { dropped: true } : {}) })), ...fresh] };
   });
   if (!result) return sessionChanged ? (await save(userId, day, brain, { ...brain, mark: mind.sessionMark })) || brain : brain;
   const waiting = [...(brain.silent || []), ...result.missed.map((m) => m.block)].slice(-3);
-  const next = await save(userId, day, brain, { ...brain, target: result.target, blocks: result.blocks, mark: mind.sessionMark, silent: waiting });
+  const next = await save(userId, day, brain, { ...brain, target: result.target, blocks: result.blocks, mark: mind.sessionMark, silent: waiting, due: mind.dueToday.map((t) => t.id), missed: result.misses ? { n: result.misses, mark: mind.sessionMark } : null });
   if (!next) return brain;
   await recordBlocks(userId, day, now, tz, result.resolved, brain.blocks);
   if (result.changed) await writeLog(userId, day, now, { kind: "replan", text: result.text, why: REPLAN_WHY[result.why.kind](result.why) });
@@ -516,7 +523,7 @@ export async function answer(userId, settings, start, yes, now = new Date()) {
 }
 
 // ---- Evening ---------------------------------------------------------
-async function closeDay({ userId, day, settings, brain, data, mind, now, tz, late }) {
+async function closeDay({ userId, day, settings, brain, data, mind, now, tz, late, resting = false }) {
   const facts = inZone(tz, () => {
     const dayStart = new Date(`${day}T00:00:00`);
     const dayEnd = new Date(dayStart.getFullYear(), dayStart.getMonth(), dayStart.getDate() + 1);
@@ -562,7 +569,7 @@ async function closeDay({ userId, day, settings, brain, data, mind, now, tz, lat
   }
   // Sunday's message is the week's review; a rest day has none.
   const reviewed = !late && inZone(tz, () => now.getDay() === 0) && closedThisWeek(data, now, tz) + 1 >= REVIEW_MIN_DAYS;
-  if (!late && !brain.light && !reviewed) {
+  if (!late && !brain.light && !resting && !reviewed) {
     const body = facts.done > 0 ? `${facts.text}${facts.moved}` : `Nothing logged today. Worked without the timer? Add it now.${facts.moved}`;
     await tell(userId, settings, { title: "Your day is closed", body, tag: "brain-close" });
   }
@@ -580,11 +587,12 @@ function closedThisWeek(data, now, tz) {
 // Tuesday if that didn't happen. Kept in brain_log as it was told.
 async function review({ userId, day, settings, data, mind, now, tz, hour, source }) {
   const made = inZone(tz, () => {
+    if (mind.running) return null; // told when the session is over
     const dow = now.getDay();
     const closing = hour >= Math.min(mind.end, LATEST_CLOSE_HOUR);
     if (dow === 0 ? !closing : dow > 2 || hour < mind.start) return null;
     const today = data.plans.find((p) => p.day === day)?.brain;
-    if (dow === 0 && ((today && !today.closed && !today.paused) || mind.running)) return null; // closed first
+    if (dow === 0 && today && !today.closed && !today.paused) return null; // closed first
     const monday = mondayOf(now);
     if (dow !== 0) monday.setDate(monday.getDate() - 7);
     if (data.told.some((t) => t.kind === "review" && t.week === dateKey(monday))) return null;
@@ -623,7 +631,7 @@ export async function step(userId, settings, { now = new Date(), source = "cron"
   const needsCalendar = newDay && !todayBefore?.closed && !todayBefore?.paused;
   const end = settings.active_hours_end ?? 21;
   const busy = needsCalendar ? await calendarToday(userId, end, now) : [];
-  const mind = inZone(tz, () => think({ userId, data, settings, busy, now, dayKey: day }));
+  const mind = inZone(tz, () => think({ data, settings, busy, now, dayKey: day }));
   const learned = mind.learned;
   const week = mind.week;
   none = { ...none, learned, week };
@@ -640,7 +648,7 @@ export async function step(userId, settings, { now = new Date(), source = "cron"
     const open = data.plans.find((p) => p.day < day && p.brain && !p.brain.closed && !p.brain.paused && now - new Date(`${p.day}T00:00:00Z`) < 3 * 86400000);
     if (open && newDay) await closeDay({ ...common, day: open.day, brain: open.brain, late: true });
   }
-  if (newDay) await review({ ...common, day, hour, source });
+  if (newDay && !resting) await review({ ...common, day, hour, source });
   // A rest day is left alone until there's a session on it. Then it gets a small
   // plan, in the app only.
   const awake = resting && !mind.running && mind.history.some((s) => new Date(s.started_at) >= mind.midnight && new Date(s.ended_at) - new Date(s.started_at) >= REST_WAKE_MINUTES * MIN);
@@ -656,14 +664,14 @@ export async function step(userId, settings, { now = new Date(), source = "cron"
   }
   const rev = brain.rev;
   if (hour >= Math.min(end, LATEST_CLOSE_HOUR)) {
-    if (source === "cron" && !mind.running) brain = await closeDay({ ...common, day, brain, late: false });
+    if (source === "cron" && !mind.running) brain = await closeDay({ ...common, day, brain, late: false, resting });
   } else {
     brain = await adjust({ ...common, day, brain });
-    if (source === "cron" && !brain.light) {
+    if (source === "cron" && !brain.light && !resting && hour >= mind.start) {
       brain = await remind({ ...common, day, brain });
       brain = await suggest({ ...common, day, brain });
     }
-    brain = await ask({ ...common, day, brain }, source === "cron" && !brain.light);
+    brain = await ask({ ...common, day, brain }, source === "cron" && !brain.light && !resting && hour >= mind.start);
   }
   return { acted: brain.rev !== rev, brain, resting, learned, week };
 }

@@ -126,7 +126,7 @@ function Learned({ learned, corrections, actions }) {
       ),
       why:
         b.n >= b.need
-          ? `From ${b.n} blocks. New plans lean on this, and still try other hours now and then.${b.check ? (b.check.learned <= b.check.simple ? " It has been predicting better than your usual hours alone." : " So far your usual hours predict better, so plans use those.") : ""}`
+          ? `From ${b.n} blocks. New plans lean on this.${b.check ? (b.check.learned <= b.check.simple ? " It has been predicting better than your usual hours alone." : " So far your usual hours predict better, so plans use those.") : ""}`
           : `${b.n} of ${b.need} blocks so far.`,
     },
     {

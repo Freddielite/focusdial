@@ -34,6 +34,13 @@ export function matchBlocks(blocks, sessions) {
     if (have) spare.set(b.tag_id, have - take);
   });
   for (const rest of spare.values()) unplanned += rest;
+  // Plain focus time, with no task or tag: any other work is that.
+  blocks.forEach((b, i) => {
+    if (b.task_id || b.tag_id || b.kind !== "focus") return;
+    const take = Math.min(unplanned, Math.max(0, b.minutes * 60 - logged[i]));
+    logged[i] += take;
+    unplanned -= take;
+  });
   return { logged, unplanned };
 }
 

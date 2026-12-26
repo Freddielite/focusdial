@@ -1,5 +1,21 @@
 # FocusDial upgrade: what changed
 
+## Round 18: the brain, stress tested (push only)
+
+33 lives of 2 to 8 weeks (`backend/scripts/stress-brain.mjs`): steady, chaotic, ill,
+moving time zones, 40 overdue tasks, and the owner's real weeks. Fixed because of it:
+
+- **Hours are learned better.** A block counts as done at an hour only if there was work
+  *at that hour*. No more random tries, and old habits fade in 10 days, not 30.
+- **It stops chasing.** After blocks missed in a row it waits longer each time: at most
+  6 plan changes on a day nobody starts, instead of up to 20.
+- **More due than fits in a day** no longer remakes the plan at every look.
+- **Travel, or a new routine,** no longer shrinks the aim to almost nothing.
+- **Aims nobody reaches** come down further. A goal under 30 minutes is never topped.
+- **Work without a tag** counts for focus blocks without a tag.
+- **Messages:** none before your day starts, none on a day you've just made a rest day,
+  and the week's review waits until a session is over.
+
 ## Round 17: the brain plans the week (push only)
 
 - **The week is planned.** What's left of your weekly budgets is shared over the days

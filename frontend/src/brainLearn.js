@@ -1,7 +1,7 @@
 // How the brain learns by trial and error (HANDOVER "Learning from day one").
 // Pure, and shared with the server like brainPlan.js. Three things are learned,
-// all the same way: keep the odds of each option, mostly use what looks best,
-// sometimes try what's uncertain (Thompson sampling), and let old results fade.
+// all by keeping the odds of each option and letting old results fade. Message
+// times also try what's uncertain now and then (Thompson sampling); hours don't.
 //
 //   when blocks get done     -> where the next blocks go
 //   when to remind           -> before a block, on time, or a little after
@@ -13,7 +13,8 @@
 
 const DAY_MS = 86400000;
 const MIN = 60000;
-export const HALF_LIFE_DAYS = 45;
+const HALF_LIFE_DAYS = 45; // messages: few of them
+const BLOCK_HALF_LIFE_DAYS = 21;
 // What is believed at the start is worth this many results.
 const PRIOR = 4;
 const HOUR_SPREAD = 1.25; // results at 10 say something about 11, little about 14
@@ -35,7 +36,7 @@ export const MIN_MESSAGES_TO_SAY = 12;
 export const MIN_BLOCKS_TO_JUDGE = 40;
 
 const weekend = (d) => d === 0 || d === 6;
-const fade = (at, now) => 0.5 ** (Math.max(0, now - new Date(at)) / DAY_MS / HALF_LIFE_DAYS);
+const fade = (at, now, half) => 0.5 ** (Math.max(0, now - new Date(at)) / DAY_MS / half);
 
 // ---------------------------------------------------------------------
 // Chance
@@ -71,12 +72,38 @@ export function drawBeta(a, b, rand) {
 // ---------------------------------------------------------------------
 // Blocks
 // ---------------------------------------------------------------------
+// Work this close to a block's time is work at that time.
+const AROUND = 30;
+
+/** Was there work at a block's own time? 1 yes, 0.5 some, 0 none. On anything:
+ *  this is about the hour, not about the tag. spans: [[from, to]] in ms. */
+export function workedAt(start, minutes, spans) {
+  const from = start - AROUND * MIN;
+  const to = start + (minutes + AROUND) * MIN;
+  let sum = 0;
+  for (const [a, b] of spans) sum += Math.max(0, Math.min(b, to) - Math.max(a, from));
+  return sum >= minutes * 0.6 * MIN ? 1 : sum >= Math.min(10, minutes / 2) * MIN ? 0.5 : 0;
+}
+
 // events: brain_events rows. since: what came before was set aside ("That's not
-// right"). -> [{ at, hour, weekday, y, w }], oldest first
-export function blockResults(events, since = null) {
+// right"). sessions: judge by what was logged at the block's own time. `status`
+// can't tell: it says whether the planned work got done at all that day, so a
+// session at 8 would speak for a block at 10. Such a block is left out: its hour
+// was never tried. -> [{ at, hour, weekday, y, w }], oldest first
+export function blockResults(events, since = null, sessions = null) {
+  const spans = sessions?.filter((s) => s.ended_at).map((s) => [new Date(s.started_at).getTime(), new Date(s.ended_at).getTime()]);
   const rows = events
     .filter((e) => e.kind === "block" && (!since || new Date(e.at) > new Date(since)))
-    .map((e) => ({ at: e.key, day: e.day, hour: e.data.hour + (e.data.minutes || 0) / 120, weekday: e.data.weekday, y: e.data.status === "done" ? 1 : e.data.status === "part" ? 0.5 : 0, w: 1 }))
+    .map((e) => {
+      const told = e.data.status === "done" ? 1 : e.data.status === "part" ? 0.5 : 0;
+      let y = told;
+      if (spans) {
+        y = workedAt(new Date(e.key).getTime(), e.data.minutes || 45, spans);
+        if (y === 0 && told > 0) return null;
+      }
+      return { at: e.key, day: e.day, hour: e.data.hour + (e.data.minutes || 0) / 120, weekday: e.data.weekday, y, w: 1 };
+    })
+    .filter(Boolean)
     .sort((a, b) => new Date(a.at) - new Date(b.at));
   const days = new Map();
   for (const r of rows) days.set(r.day, [...(days.get(r.day) || []), r]);
@@ -97,7 +124,7 @@ export function hourOdds(results, usualHours, weekday, now) {
     for (const r of results) {
       const far = Math.abs(r.hour - (h + 0.5));
       if (far > 4) continue;
-      const w = r.w * fade(r.at, now) * Math.exp(-0.5 * (far / HOUR_SPREAD) ** 2) * (weekend(r.weekday) === weekend(weekday) ? 1 : OTHER_KIND_OF_DAY);
+      const w = r.w * fade(r.at, now, BLOCK_HALF_LIFE_DAYS) * Math.exp(-0.5 * (far / HOUR_SPREAD) ** 2) * (weekend(r.weekday) === weekend(weekday) ? 1 : OTHER_KIND_OF_DAY);
       a += w * r.y;
       b += w * (1 - r.y);
       n += w;
@@ -107,36 +134,42 @@ export function hourOdds(results, usualHours, weekday, now) {
 }
 
 /** Replays every block with only what was known before it: how far off were the
- *  learned odds, and the simple rule? Lower is better. */
+ *  learned odds, and the usual hours? Lower is better. The usual hours are first
+ *  brought to the same overall level: that some blocks fail everywhere is no
+ *  credit to having learned which hours do. */
 export function judgeOdds(results, usualHours) {
   let learned = 0;
   let simple = 0;
   let W = 0;
+  let gap = 0;
   results.forEach((r, i) => {
     const h = Math.min(23, Math.max(0, Math.floor(r.hour)));
     const p = hourOdds(results.slice(0, i).filter((x) => x.at < r.at), usualHours, r.weekday, new Date(r.at))[h].mean;
+    const q = startingOdds(usualHours[h]);
     learned += r.w * (p - r.y) ** 2;
-    simple += r.w * (startingOdds(usualHours[h]) - r.y) ** 2;
+    simple += r.w * (Math.min(1, Math.max(0, q + gap / (W + PRIOR))) - r.y) ** 2;
+    gap += r.w * (r.y - q);
     W += r.w;
   });
   return { n: results.length, learned: W ? learned / W : 0, simple: W ? simple / W : 0 };
 }
 
 /**
- * What placeBlocks should take each hour to be worth today, 0 to 1. Each hour's
- * odds are drawn, not just read off, so an hour with few results gets its
- * chance. If the learning has had time and is worse than the simple rule, the
- * simple rule it is.
+ * What placeBlocks should take each hour to be worth today, 0 to 1: the odds as
+ * they stand. It used to draw them at random now and then, to try hours it knew
+ * little about. On the owner's own weeks that picked worse hours than no learning
+ * at all (scripts/stress-brain.mjs, HANDOVER "Stress test"), and days differ enough
+ * by themselves. If the learning has had time and is worse than the usual hours,
+ * the usual hours it is.
  */
-export function hourWorth({ results, usualHours, weekday, now, rand }) {
+export function hourWorth({ results, usualHours, weekday, now }) {
   if (results.length === 0) return usualHours;
   if (results.length >= MIN_BLOCKS_TO_JUDGE) {
     const j = judgeOdds(results.slice(-120), usualHours);
     if (j.learned > j.simple) return usualHours;
   }
-  const drawn = hourOdds(results, usualHours, weekday, now).map((o) => drawBeta(o.a, o.b, rand));
-  // An hour nobody ever works stays out, however lucky the draw.
-  const worth = drawn.map((v, h) => v * (usualHours[h] < 0.05 ? 0.3 : 1));
+  // An hour nobody ever works stays out.
+  const worth = hourOdds(results, usualHours, weekday, now).map((o, h) => o.mean * (usualHours[h] < 0.05 ? 0.3 : 1));
   const top = Math.max(...worth);
   return worth.map((v) => v / top);
 }
@@ -155,7 +188,7 @@ export function messageResults(events, sessions, type, now, since = null) {
     const t = new Date(e.key.slice(e.key.indexOf(":") + 1)).getTime();
     const [from, to] = type === "block" ? BLOCK_ANSWER.map((m) => t + m * MIN) : [t + 1, t + MORE_ANSWER * MIN];
     if (now.getTime() < to) continue; // too early to tell
-    out.push({ option: e.data.held ? "held" : (e.data.offset ?? 0), y: starts.some((s) => s >= from && s <= to) ? 1 : 0, w: fade(e.at, now) });
+    out.push({ option: e.data.held ? "held" : (e.data.offset ?? 0), y: starts.some((s) => s >= from && s <= to) ? 1 : 0, w: fade(e.at, now, HALF_LIFE_DAYS) });
   }
   return out;
 }
@@ -229,7 +262,7 @@ export function whatLearned({ results, usualHours, now, reminders, more, startHo
   if (results.length >= MIN_BLOCKS_TO_SAY) {
     const groups = [];
     for (let h = startHour; h < endHour; h++) {
-      const items = results.map((r, i) => [i, r.w * fade(r.at, now) * Math.exp(-0.5 * ((r.hour - h - 0.5) / HOUR_SPREAD) ** 2)]).filter(([, w]) => w > 0.01);
+      const items = results.map((r, i) => [i, r.w * fade(r.at, now, BLOCK_HALF_LIFE_DAYS) * Math.exp(-0.5 * ((r.hour - h - 0.5) / HOUR_SPREAD) ** 2)]).filter(([, w]) => w > 0.01);
       // Only hours that have really been tried.
       if (items.reduce((t, [, w]) => t + w, 0) >= 1.5) groups.push({ key: h, items });
     }

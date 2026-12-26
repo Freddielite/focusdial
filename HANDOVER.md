@@ -4767,6 +4767,7 @@ of the others first.
 The owner asked why this should wait 3 to 4 weeks, so it was built at once.
 `frontend/src/brainLearn.js` (pure, copied to the server by `sync-brain.mjs`).
 
+- **Changed since, see "Stress test" below: hours are no longer drawn at random.**
 - **Blocks** (`blockResults`, `hourOdds`, `hourWorth`): Beta odds per hour, prior from
   `hourWeights` worth 4 results, half-life 45 days, neighbouring hours share, weekend
   and weekday half. One Thompson draw per user and day, seeded, so the plan holds
@@ -4811,6 +4812,34 @@ The owner asked why this should wait 3 to 4 weeks, so it was built at once.
 - **Review** (`review()` in `lib/brain.js`): Sunday once the day is closed, else Monday or
   Tuesday. Needs 3 closed days. Stored as told in `brain_log.data`; a unique index
   allows one a week. The weekly digest stays quiet while the brain runs.
+
+## Stress test (Dec 26, 2026, eleventh round)
+
+`backend/scripts/stress-brain.mjs` runs the real `step()` on real Postgres with a
+simulated clock (its own schema with its own `now()`), every 15 minutes, for 33 lives.
+It needs a throwaway database; about 25 minutes in two halves (`PART=0/2`, `PART=1/2`),
+one life by name as an argument, `SHOW=40` prints messages and reviews, `REPLAY=` takes a
+real export. It checks at every look: no crash; budgets, goals, deadlines, repeating
+tasks and sessions untouched; blocks in the future, inside active hours, off the
+calendar, not overlapping; messages only when allowed, at most 6 a day; one review a
+week. **Run it after changing brain.js or brainPlan.js.**
+
+**Hours: what was tested.** Share of three 50-minute blocks a day with work at their own
+time, seven weeks:
+
+| | his real weeks | routine switches | loose routines | follows evenings only |
+|---|---|---|---|---|
+| usual hours, 30 days (before any learning) | 40% | 39% | 39% | 33% |
+| first learning, random draws | 33% | 54% | 34% | 38% |
+| now: odds as they stand, 10-day hours | 39% | 60% | 37% | 40% |
+
+So for him it is about as good as not learning. It pays off when plans get followed at
+some hours and not others, or when a routine changes. The variant was picked on these
+same tests: judge it again on fresh data. `judgeOdds` compared unfairly before (the
+learned odds won just by knowing that blocks fail in general); both now start level.
+
+**Known and left alone:** after a sudden switch it is still wrong for one to two weeks;
+an hour nobody has ever worked is never suggested.
 
 ## The running session lives in the day card (Dec 26, 2026)
 

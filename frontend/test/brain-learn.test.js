@@ -21,7 +21,7 @@ function live(p, learn, people = 25) {
     const events = [];
     for (let d = 0; d < 56; d++) {
       const now = new Date(2026, 9, 1 + d, 8);
-      const weights = learn ? l.hourWorth({ results: l.blockResults(events), usualHours: usual, weekday: now.getDay(), now, rand: l.seeded(`${i}:${d}`) }) : usual;
+      const weights = learn ? l.hourWorth({ results: l.blockResults(events), usualHours: usual, weekday: now.getDay(), now }) : usual;
       const plan = placeBlocks([{ minutes: 45 }, { minutes: 45 }, { minutes: 45 }], { from: now.getTime(), to: new Date(2026, 9, 1 + d, 21).getTime(), weights });
       for (const b of plan) {
         const s = new Date(b.start);
@@ -70,9 +70,9 @@ test("old results fade, near hours share, weekends are their own thing", () => {
 
 test("the plan holds still within a day; an hour nobody works stays out", () => {
   const args = { results: l.blockResults([ev(1, 10, "missed"), ev(2, 19, "done")]), usualHours: usual, weekday: 1, now: NOW };
-  assert.deepEqual(l.hourWorth({ ...args, rand: l.seeded("a:1") }), l.hourWorth({ ...args, rand: l.seeded("a:1") }));
-  for (let i = 0; i < 40; i++) assert.ok(l.hourWorth({ ...args, rand: l.seeded(`n${i}`) })[3] < 0.6);
-  assert.equal(l.hourWorth({ ...args, results: [], rand: Math.random }), usual);
+  assert.deepEqual(l.hourWorth(args), l.hourWorth(args));
+  assert.ok(l.hourWorth(args)[3] < 0.3);
+  assert.equal(l.hourWorth({ ...args, results: [] }), usual);
 });
 
 test("learned odds that do worse than the simple rule are set aside", () => {
@@ -80,7 +80,7 @@ test("learned odds that do worse than the simple rule are set aside", () => {
   const flip = Array.from({ length: 60 }, (_, i) => ev(60 - i, 10, Math.floor(i / 3) % 2 ? "done" : "missed")).map((e) => ({ ...e, day: e.key + "x" }));
   const results = l.blockResults([...flip, ...flip.map((e, i) => ({ ...e, key: ev(60 - i, 19, "x").key, data: { ...e.data, hour: 19, status: e.data.status === "done" ? "missed" : "done" } }))]);
   const j = l.judgeOdds(results.slice(-120), usual);
-  const worth = l.hourWorth({ results, usualHours: usual, weekday: 1, now: NOW, rand: l.seeded("z") });
+  const worth = l.hourWorth({ results, usualHours: usual, weekday: 1, now: NOW });
   assert.equal(worth === usual, j.learned > j.simple);
 });
 
@@ -140,4 +140,28 @@ test("luck alone rarely gets told as a finding; a real difference does", () => {
   };
   assert.ok(told(() => 0.55) <= 0.08);
   assert.ok(told((h) => (h < 12 ? 0.3 : 0.8)) >= 0.8);
+});
+
+test("a block is judged by work at its own time, on anything", () => {
+  const worked = (h, minutes = 45) => {
+    const a = new Date(2026, 11, 13, h);
+    return { started_at: a.toISOString(), ended_at: new Date(a.getTime() + minutes * 60000).toISOString() };
+  };
+  const y = (status, ...sessions) => l.blockResults([ev(1, 10, status)], null, sessions).map((r) => r.y);
+  assert.deepEqual(y("done", worked(10)), [1]);
+  assert.deepEqual(y("missed", worked(10)), [1], "other work at that time");
+  assert.deepEqual(y("missed", worked(10, 15)), [0.5]);
+  assert.deepEqual(y("done", worked(7)), [], "done earlier: 10 was never tried");
+  assert.deepEqual(y("missed", worked(19)), [0]);
+});
+
+test("the check gives no credit for blocks failing everywhere alike", () => {
+  const luck = l.seeded("flat");
+  let better = 0;
+  for (let k = 0; k < 20; k++) {
+    const e = Array.from({ length: 60 }, (_, i) => ev(60 - i, [9, 10, 11, 18, 19, 14][i % 6], luck() < 0.3 ? "done" : "missed"));
+    const j = l.judgeOdds(l.blockResults(e), usual);
+    if (j.learned < j.simple * 0.9) better++;
+  }
+  assert.ok(better <= 4, `${better}`);
 });

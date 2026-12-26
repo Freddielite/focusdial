@@ -30,11 +30,14 @@ const median = (v) => {
 // ---------------------------------------------------------------------
 // What this person's days look like (days: dayOdds.js prepareDays)
 // ---------------------------------------------------------------------
+// Days until a day counts half. Short, so a new routine shows within two weeks
+// (30 took over three), and long enough not to chase one odd day.
+const HOURS_HALF_LIFE = 10;
 /** 24 numbers, 1 for the busiest hour: how much gets done in each. */
 export function hourWeights(days) {
   const out = new Array(24).fill(0);
   days.forEach((d, i) => {
-    const w = 0.5 ** (i / 30);
+    const w = 0.5 ** (i / HOURS_HALF_LIFE);
     for (const [a, b] of d.parts)
       for (let h = Math.floor(a / 60); h < 24 && h * 60 < b; h++) out[h] += w * Math.max(0, Math.min(b, (h + 1) * 60) - Math.max(a, h * 60));
   });
@@ -111,11 +114,17 @@ export function chooseAim({ days, minute = 0, done = 0, goalMinutes = null, reco
   const worked = days.filter((d) => d.total >= WORKED_MINUTES);
   const o = worked.length >= MIN_DAYS ? todayOdds(worked, { minute, done, goalMinutes }) : null;
   if (!o && light) return { minutes: 60, why: "rest" };
-  if (!o) return { minutes: Math.max(round10(done) + 30, Math.min(goalMinutes || 120, 120)), why: "start" };
+  if (!o) return { minutes: Math.min(goalMinutes || Infinity, Math.max(round10(done) + 30, Math.min(goalMinutes || 120, 120))), why: "start" };
   const rate = record.days >= 5 ? record.hit / record.days : null;
+  // Missed nearly every time: the likely day is too much as well.
+  const ease = record.days >= 7 && rate < 0.25 ? 0.85 : 1;
   const reach = rate == null ? 0.33 : rate < 0.4 ? 0 : rate > 0.8 ? 0.66 : 0.33;
-  let minutes = round10(o.mid + (o.high - o.mid) * reach);
-  if (slump) return { minutes: Math.max(30, round10(done) + 30, Math.min(goalMinutes || Infinity, round10(minutes * SLUMP_AIM))), why: "slump" };
+  // In the morning a usual day counts too, whatever hour its work was done at:
+  // after a flight, or a change of routine, "what's usually still to come at
+  // this hour" says next to nothing.
+  const floor = minute < 12 * 60 && done < 30 ? median(worked.slice(0, 30).map((d) => d.total)) * 0.75 : 0;
+  let minutes = round10(Math.max(floor, o.mid + (o.high - o.mid) * reach) * ease);
+  if (slump) return { minutes: Math.min(goalMinutes || Infinity, Math.max(30, round10(done) + 30, round10(minutes * SLUMP_AIM))), why: "slump" };
   minutes = Math.max(minutes, round10(done) + 30, 30);
   // A rest day that turned into a working one: something small.
   if (light) return { minutes: Math.min(goalMinutes || Infinity, Math.max(30, round10(o.mid * LIGHT_AIM))), why: "rest" };
@@ -188,7 +197,7 @@ export function placeBlocks(blocks, { from, to, busy = [], weights }) {
  * inputs: what dayPlan.js takes (deadlines, tags, estimates, limits, now...).
  * usual:  usualSession(). Time no task covers becomes plain focus time.
  */
-export function planBlocks({ ranked, inputs, aim, done, weights, usual, blocksBehind = 0 }) {
+export function planBlocks({ ranked, inputs, aim, done, weights, usual, blocksBehind = 0, notBefore = 0 }) {
   const need = aim - done;
   if (need < 10) return [];
   const local = buildDayPlan({ ...inputs, ranked, running: null, todaySeconds: done * 60, dailyGoalSeconds: aim * 60, preferredMinutes: null, openEnded: false });
@@ -205,7 +214,7 @@ export function planBlocks({ ranked, inputs, aim, done, weights, usual, blocksBe
     left -= minutes;
   }
   const now = inputs.now.getTime();
-  const from = Math.max(now + 5 * MIN, new Date(inputs.now).setHours(inputs.dayStartHour ?? 0, 0, 0, 0));
+  const from = Math.max(now + 5 * MIN, notBefore, new Date(inputs.now).setHours(inputs.dayStartHour ?? 0, 0, 0, 0));
   const to = new Date(inputs.now).setHours(inputs.dayEndHour || 24, 0, 0, 0);
   return placeBlocks(items.slice(0, max), { from, to, busy: inputs.busyBlocks || [], weights });
 }
@@ -232,7 +241,7 @@ export function splitBlocks(blocks, sessions, openTasks, now) {
  *   { kind: "new", title }  something due today isn't in the plan
  *   { kind: "ahead" | "short" } what's logged no longer matches
  */
-export function whyReplan({ blocks, aim, done, sessions, openTasks, busy = [], dueToday = [], sessionChanged = false, now }) {
+export function whyReplan({ blocks, aim, done, sessions, openTasks, busy = [], dueToday = [], seenDue = [], sessionChanged = false, now }) {
   const t = now.getTime();
   const { pending, behind } = splitBlocks(blocks, sessions, openTasks, now);
   const open = new Set(openTasks.map((x) => x.id));
@@ -242,7 +251,8 @@ export function whyReplan({ blocks, aim, done, sessions, openTasks, busy = [], d
   if (clash) return { kind: "busy", title: clash.block.title };
   // Finished ahead of its time: its place in the day is free again.
   if (behind.some((p) => p.block.task_id && !open.has(p.block.task_id) && !p.block.dropped && new Date(p.block.start).getTime() > t)) return { kind: "done" };
-  const fresh = dueToday.find((x) => !blocks.some((b) => b.task_id === x.id));
+  // One that was already due when the plan was made was left out on purpose.
+  const fresh = dueToday.find((x) => !seenDue.includes(x.id) && !blocks.some((b) => b.task_id === x.id));
   if (fresh) return { kind: "new", title: fresh.title };
   if (sessionChanged) {
     const gap = pending.reduce((a, p) => a + p.block.minutes - Math.min(p.block.minutes, p.logged / 60), 0) - Math.max(0, aim - done);
@@ -251,6 +261,10 @@ export function whyReplan({ blocks, aim, done, sessions, openTasks, busy = [], d
   }
   return null;
 }
+
+/** Minutes to leave someone alone after `misses` changes in a row with nothing
+ *  logged in between: chasing them every half hour gets nobody started. */
+export const backOff = (misses) => (misses < 2 ? 0 : Math.min(180, 45 * 2 ** (misses - 2)));
 
 /** Did a new plan really change anything a person would notice? */
 export function samePlan(a, b) {

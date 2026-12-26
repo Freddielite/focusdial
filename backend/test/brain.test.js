@@ -340,18 +340,20 @@ test("it learns: blocks move to the hours that get done, and it can be told to s
   for (let d = 1; d <= 40; d++)
     for (const [h, status] of [[10, "missed"], [19, "done"]]) {
       const t = new Date(at(14, h).getTime() - d * 86400000);
+      await pool.query(`DELETE FROM sessions WHERE user_id = $1 AND started_at::date = $2::date`, [p.user.id, t]);
       await pool.query(`INSERT INTO brain_events (user_id, day, at, kind, key, data) VALUES ($1, $2, $3, 'block', $4, $5)`, [p.user.id, t, t, t.toISOString(), JSON.stringify({ hour: h, weekday: t.getUTCDay(), minutes: 45, kind: "focus", status })]);
     }
-  const { brain, learned } = await p.run(at(14, 9));
+  for (let d = 1; d <= 40; d++) await add(p.user.id, new Date(at(14, 19).getTime() - d * 86400000), 45, p.tag);
+  const { brain, learned } = await p.run(at(14, 12));
   const evening = brain.blocks.filter((b) => local(b.start) >= "17:00").length;
   assert.ok(evening >= brain.blocks.length / 2, brain.blocks.map((b) => local(b.start)).join());
   assert.ok(learned.blocks.best.hour >= 17 && learned.blocks.worst.hour <= 12);
   assert.ok(learned.blocks.best.mean > 0.8 && learned.blocks.worst.mean < 0.3);
   assert.ok(learned.blocks.check.learned < learned.blocks.check.simple);
   assert.equal((await p.c.post("/api/learning/corrections", { key: "blockOdds" })).status, 200);
-  assert.equal((await p.run(at(14, 9, 10))).learned.blocks.n, 0);
+  assert.equal((await p.run(at(14, 12, 10))).learned.blocks.n, 0);
   await p.c.del("/api/learning/corrections/blockOdds");
-  assert.equal((await p.run(at(14, 9, 20))).learned.blocks.n, 80);
+  assert.equal((await p.run(at(14, 12, 20))).learned.blocks.n, 80);
 });
 
 test("one more: after a session, once a day, only when the plan leaves room", async () => {
@@ -457,4 +459,55 @@ test("what next: taps are kept, one per session, and come back", async () => {
   assert.equal((await tap()).status, 204);
   assert.equal((await tap({ choice: "stop" })).status, 204);
   assert.deepEqual((await c.get("/api/brain")).body.taps, [{ choice: "stop", reached: false }]);
+});
+
+test("someone who never starts is left alone more and more, not chased all day", async () => {
+  const p = await person();
+  await day(p, 14, 8, 21, 5);
+  const changes = (await p.log()).filter((e) => e.kind === "replan").length;
+  assert.ok(changes >= 2 && changes <= 7, `${changes}`);
+});
+
+test("more due today than fits: the plan is made once, not again at every look", async () => {
+  const p = await person();
+  for (let i = 0; i < 30; i++) await pool.query(`INSERT INTO tasks (user_id, title, tag_id, due_date, estimate_minutes) VALUES ($1, $2, $3, '2026-12-14', 45)`, [p.user.id, `T${i}`, p.tag]);
+  const a = (await p.run(at(14, 9))).brain.rev;
+  assert.equal((await p.run(at(14, 9, 5))).brain.rev, a);
+  // One that comes in later does count.
+  await pool.query(`INSERT INTO tasks (user_id, title, tag_id, due_date, estimate_minutes) VALUES ($1, 'New', $2, '2026-12-14', 45)`, [p.user.id, p.tag]);
+  assert.ok((await p.run(at(14, 9, 10))).brain.rev > a);
+});
+
+test("a goal under half an hour is never topped, and untagged work counts for untagged time", async () => {
+  const p = await person({ days: 0, settings: { daily_focus_goal_seconds: 900 } });
+  assert.equal((await p.run(at(14, 9), "app")).brain.target, 15);
+  const q = await person({ days: 0 });
+  const first = (await q.run(at(14, 9), "app")).brain.blocks[0];
+  assert.equal(first.tag_id, null);
+  await add(q.user.id, new Date(first.start), first.minutes, null);
+  await q.run(at(14, 21, 5));
+  const { rows } = await pool.query(`SELECT brain->'closed'->>'blocksDone' AS n FROM day_plans WHERE user_id = $1`, [q.user.id]);
+  assert.equal(rows[0].n, "1");
+});
+
+test("a review due on a rest day waits for the next day", async () => {
+  const p = await person();
+  for (let d = 14; d <= 19; d++) {
+    await p.run(at(d, 9));
+    await add(p.user.id, at(d, 10), 50, p.tag);
+    await day(p, d, 21, 21.5);
+  }
+  await pool.query(`UPDATE settings SET rest_day_of_week = 0 WHERE user_id = $1`, [p.user.id]);
+  sent.length = 0;
+  await day(p, 20, 9, 22, 30);
+  assert.equal(sent.length, 0);
+  await p.run(at(21, 9));
+  assert.equal((await p.log()).filter((e) => e.kind === "review").length, 1);
+});
+
+test("lowering the goal during the day brings the aim down with it", async () => {
+  const p = await person();
+  assert.ok((await p.run(at(14, 9))).brain.target > 60);
+  await p.c.put("/api/settings", { daily_focus_goal_seconds: 3600 });
+  assert.equal((await p.run(at(14, 9, 10))).brain.target, 60);
 });
