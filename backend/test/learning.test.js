@@ -221,6 +221,21 @@ test("with no model yet, starting a session works and predicts nothing", async (
   assert.equal((await pool.query(`SELECT 1 FROM session_predictions WHERE user_id = $1`, [user.id])).rowCount, 0);
 });
 
+test("the account export survives a part it can't read, and names it", async () => {
+  const { c, user } = await signUp(srv.base);
+  await seedHistory(user.id);
+  assert.equal((await c.get("/api/account/export")).body.not_included, undefined);
+  await pool.query(`ALTER TABLE learning_events RENAME TO learning_events_away`);
+  try {
+    const exp = await c.get("/api/account/export");
+    assert.equal(exp.status, 200);
+    assert.equal(exp.body.sessions.length, 60);
+    assert.deepEqual(exp.body.not_included, [{ part: "learning_events", code: "42P01" }]);
+  } finally {
+    await pool.query(`ALTER TABLE learning_events_away RENAME TO learning_events`);
+  }
+});
+
 // ---- learned nudge timing ----------------------------------------------
 const UTC = { timezone: "UTC", offsetMinutes: 0 };
 const TUESDAY = new Date("2026-12-15T19:05:00Z");

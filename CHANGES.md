@@ -1,5 +1,10 @@
 # FocusDial upgrade: what changed
 
+## Fix: "Everything in your account" failing completely (push only)
+
+- One part that can't be read no longer fails the whole download. It's left out,
+  listed in the file under `not_included`, and logged with the cause.
+
 ## Fix: the session download never ended (push only)
 
 - Settings, Your data, Session history repeated the last session forever when

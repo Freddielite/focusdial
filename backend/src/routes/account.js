@@ -206,11 +206,23 @@ accountRouter.get("/account/activity", async (req, res) => {
 // --- Export everything (GDPR access / portability) -----------------
 accountRouter.get("/account/export", async (req, res) => {
   const uid = req.userId;
-  const q = (sql) => pool.query(sql, [uid]).then((r) => r.rows);
+  // One part that can't be read must not cost the person the rest of their
+  // data: it is left out, named in `not_included`, and logged with the cause.
+  const missing = [];
+  const q = async (sql) => {
+    try {
+      return (await pool.query(sql, [uid])).rows;
+    } catch (err) {
+      const part = /\bFROM (\w+)/.exec(sql)?.[1] || "unknown";
+      missing.push({ part, code: err.code || null });
+      log.error("account export: a part could not be read", { userId: uid, part, message: err.message });
+      return [];
+    }
+  };
   const [user] = await q(`SELECT id, email, display_name, created_at, google_sub IS NOT NULL AS google_linked, totp_enabled FROM users WHERE id = $1`);
   const data = {
     exported_at: new Date().toISOString(),
-    account: user,
+    account: user || null,
     settings: (await q(`SELECT * FROM settings WHERE user_id = $1`))[0] || null,
     tags: await q(`SELECT * FROM tags WHERE user_id = $1 ORDER BY created_at`),
     budgets: await q(`SELECT * FROM budgets WHERE user_id = $1 ORDER BY created_at`),
@@ -233,6 +245,7 @@ accountRouter.get("/account/export", async (req, res) => {
     ),
     learning_events: await q(`SELECT kind, payload, created_at FROM learning_events WHERE user_id = $1 ORDER BY created_at`),
   };
+  if (missing.length) data.not_included = missing;
   res.setHeader("Content-Disposition", `attachment; filename="focusdial-account-${new Date().toISOString().slice(0, 10)}.json"`);
   res.json(data);
 });
