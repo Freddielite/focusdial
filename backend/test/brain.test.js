@@ -115,7 +115,7 @@ test("a bad day: every missed block is moved, messages stay few, and it ends", a
   const replans = log.filter((l) => l.kind === "replan");
   assert.ok(replans.length >= 2 && replans.length <= 14, `${replans.length} changes`);
   assert.match(replans[0].why, /didn't start on time|passed without/);
-  assert.equal(sent.filter((s) => /^Now: /.test(s.title)).length, 2);
+  assert.equal(sent.filter((s) => /^(Now: |In \d+ minutes: |Still time for )/.test(s.title)).length, 2);
   assert.equal(sent.filter((s) => /^Did you do /.test(s.title)).length, 1);
   assert.equal(sent.length, 5, sent.map((s) => s.title).join(" / "));
   assert.match(sent.at(-1).body, /Nothing logged today\. Worked without the timer\?/i);
@@ -229,7 +229,8 @@ test("the switch, taking over for a day, your own plan, export and reset", async
   await c.put(`/api/day-plans/${zoneDay}`, { blocks: [mine], replace: true });
   const { rows } = await pool.query(`SELECT brain FROM day_plans WHERE user_id = $1 AND day = $2`, [user.id, zoneDay]);
   assert.equal(rows[0].brain.blocks[0].title, "Mine");
-  assert.equal(rows[0].brain.target, 120);
+  // Late in the evening 2 hours no longer fit, and the aim comes down.
+  assert.ok(rows[0].brain.target > 0 && rows[0].brain.target <= 120);
   assert.ok((await c.get("/api/account/export")).body.brain_log.length >= 3);
   await c.put("/api/settings", { brain_enabled: false });
   assert.equal((await c.get("/api/brain")).body.on, false);
@@ -290,7 +291,7 @@ test("one reminder in five is held back, and both kinds are recorded", async () 
   _setBrainRngForTests(() => 0.1);
   const p = await person();
   await day(p, 14, 8, 24);
-  assert.equal(sent.filter((s) => /^Now: /.test(s.title)).length, 0);
+  assert.equal(sent.filter((s) => /^(Now: |In \d+ minutes: |Still time for )/.test(s.title)).length, 0);
   const held = (await events(p, "message")).map((e) => e.data).filter((d) => d.type === "block");
   assert.equal(held.length, 2);
   assert.ok(held.every((d) => d.held && d.target > 0 && d.done === 0));
@@ -331,4 +332,46 @@ test("an aim that was reached is open again when the session goes", async () => 
   const open = (await p.run(new Date(after.getTime() + 600000))).brain;
   assert.equal(open.reached, false);
   assert.ok(open.blocks.some((b) => new Date(b.start) > after), "planned again");
+});
+
+test("it learns: blocks move to the hours that get done, and it can be told to start over", async () => {
+  const p = await person();
+  // Six weeks of results: mornings always skipped, evenings always done.
+  for (let d = 1; d <= 40; d++)
+    for (const [h, status] of [[10, "missed"], [19, "done"]]) {
+      const t = new Date(at(14, h).getTime() - d * 86400000);
+      await pool.query(`INSERT INTO brain_events (user_id, day, at, kind, key, data) VALUES ($1, $2, $3, 'block', $4, $5)`, [p.user.id, t, t, t.toISOString(), JSON.stringify({ hour: h, weekday: t.getUTCDay(), minutes: 45, kind: "focus", status })]);
+    }
+  const { brain, learned } = await p.run(at(14, 9));
+  const evening = brain.blocks.filter((b) => local(b.start) >= "17:00").length;
+  assert.ok(evening >= brain.blocks.length / 2, brain.blocks.map((b) => local(b.start)).join());
+  assert.ok(learned.blocks.best.hour >= 17 && learned.blocks.worst.hour <= 12);
+  assert.ok(learned.blocks.best.mean > 0.8 && learned.blocks.worst.mean < 0.3);
+  assert.ok(learned.blocks.check.learned < learned.blocks.check.simple);
+  assert.equal((await p.c.post("/api/learning/corrections", { key: "blockOdds" })).status, 200);
+  assert.equal((await p.run(at(14, 9, 10))).learned.blocks.n, 0);
+  await p.c.del("/api/learning/corrections/blockOdds");
+  assert.equal((await p.run(at(14, 9, 20))).learned.blocks.n, 80);
+});
+
+test("one more: after a session, once a day, only when the plan leaves room", async () => {
+  const p = await person();
+  await p.run(at(14, 9));
+  await pool.query(`UPDATE day_plans SET brain = jsonb_set(jsonb_set(brain, '{blocks}', '[]'), '{target}', '180') WHERE user_id = $1`, [p.user.id]);
+  await add(p.user.id, at(14, 10), 40, p.tag);
+  sent.length = 0;
+  // The plan is short after that session, so blocks come back; put them late.
+  await p.run(at(14, 10, 42));
+  const { rows } = await pool.query(`SELECT brain FROM day_plans WHERE user_id = $1`, [p.user.id]);
+  const gap = (new Date(rows[0].brain.blocks[0]?.start || at(14, 20)) - at(14, 10, 40)) / 60000;
+  if (gap < 60) {
+    assert.equal(rows[0].brain.more, undefined, "the next block is close: no need");
+    const blocks = [{ title: "Dev", kind: "focus", task_id: null, tag_id: p.tag, start: at(14, 18).toISOString(), minutes: 140 }];
+    await pool.query(`UPDATE day_plans SET brain = brain || $2 WHERE user_id = $1`, [p.user.id, JSON.stringify({ blocks })]);
+  }
+  await day(p, 14, 10.75, 12, 5);
+  assert.equal(sent.filter((s) => s.title === "One more?").length, 1);
+  const e = (await events(p, "message")).filter((x) => x.data.type === "more");
+  assert.equal(e.length, 1);
+  assert.ok([5, 15, 30].includes(e[0].data.offset));
 });

@@ -1642,3 +1642,46 @@
   line-height: 1.4;
   color: var(--parchment);
 }
+
+.fd-brain-log__learned {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fd-brain-log__learned li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--parchment);
+}
+
+.fd-brain-log__learned small {
+  display: block;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--parchment-dim);
+}
+
+.fd-brain-log__learned button,
+.fd-brain-log__forgot button {
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--parchment-dim);
+  font: 600 12px/1 var(--font-body);
+  cursor: pointer;
+}
+
+.fd-brain-log__forgot {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--parchment-dim);
+}

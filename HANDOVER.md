@@ -4755,12 +4755,39 @@ of the others first.
   plan, and `status` done / part / missed (`byHand` if it came from the question).
   Kind `message`: type, hour, weekday, and for block reminders `held`, done, target.
   Did a message work? Work it out from sessions that started after it.
-- **Agreed next, once there are 3 to 4 weeks of it:** the odds of each block being
+- **Built in the ninth round, below:** the odds of each block being
   done, to replace `hourWeights` in `placeBlocks`; whether reminders help (held
   against sent); the best moment to suggest one more session (he starts another
   within 2 hours 37% of the time). Compare each with the simple rule it replaces.
 - **Not done:** moving the day's boundary to 4 AM everywhere. 12 of his 271 sessions
   start between midnight and 4 AM, and it would change past streaks and totals.
+
+## Learning from day one (Dec 26, 2026, ninth round)
+
+The owner asked why this should wait 3 to 4 weeks, so it was built at once.
+`frontend/src/brainLearn.js` (pure, copied to the server by `sync-brain.mjs`).
+
+- **Blocks** (`blockResults`, `hourOdds`, `hourWorth`): Beta odds per hour, prior from
+  `hourWeights` worth 4 results, half-life 45 days, neighbouring hours share, weekend
+  and weekday half. One Thompson draw per user and day, seeded, so the plan holds
+  still. From 40 blocks on, `judgeOdds` replays them; if the learned odds predict
+  worse than the starting guess, plans use the plain `hourWeights` again.
+- **Messages** (`messageResults`, `chooseOption`): the option is chosen and recorded
+  once per block (`brain.arms`) or per day (`brain.more`), sent or not. It worked if a
+  session began from 15 minutes before to 30 after the block's start, the same window
+  for every option, or within 90 minutes of the last session for "One more?".
+- **Claims** (`clearDifference`): best and worst of several always differ, so a
+  difference is told only if shuffled results beat it at most 2% of the time. Before
+  that check it claimed a pattern from pure luck 98% of the time after 5 days; now
+  about 1 to 4%. Keep the check when adding anything to the list.
+- **Corrections** `blockOdds`, `reminderTiming`, `oneMoreTiming` in `learning.js`: only
+  results after the correction count; removing it brings the old ones back.
+- **Simulated, 8 weeks, 60 made-up people:** when the best hours aren't the usual ones,
+  blocks done went from 26% to 61% in week 2 and 74% in week 8. When the usual hours
+  were best all along, trying others cost 1 to 6 points. Made-up people are simpler
+  than real ones: expect less.
+- **Check around late January 2027:** `learned.blocks.check` (learned against
+  simple), and reminders sent against held. Take out what doesn't help.
 
 ## Proposed: more machine learning (Dec 26, 2026) - STEPS 1 AND 2 BUILT
 

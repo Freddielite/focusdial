@@ -18,6 +18,7 @@ import { quietDays } from "./comeback.js";
 import { fetchTodaysBusyBlocks, getAuthedClient, googleConfigured } from "./google.js";
 import { QUALITY_MODEL_VERSION } from "./qualityModel.js";
 import { aimRecord, askable, chooseAim, dayWithRoom, findSlump, hourWeights, planBlocks, samePlan, splitBlocks, usualSession, wakeHour, whyReplan } from "../brain/shared/brainPlan.js";
+import { REMIND_AT, SUGGEST_AFTER, blockResults, chooseOption, hourWorth, messageResults, seeded, whatLearned } from "../brain/shared/brainLearn.js";
 import { chanceText, prepareDays, todayOdds } from "../brain/shared/dayOdds.js";
 import { computeDeadlineProgress, computeAvgDailyFocusSeconds } from "../brain/shared/analytics.js";
 import { computePriorityRanking } from "../brain/shared/priorityEngine.js";
@@ -35,10 +36,6 @@ const NEW_DAY_HOUR = 4;
 const LATEST_CLOSE_HOUR = 23;
 const MAX_BLOCK_MESSAGES = 2;
 const MESSAGE_GAP_MINUTES = 45;
-// One block reminder in five is held back on purpose. Comparing what followed
-// is the only way to know whether a reminder got someone going or they would
-// have started anyway.
-const HOLD_BACK = 0.2;
 let rng = Math.random;
 export function _setBrainRngForTests(fn) {
   rng = fn || Math.random;
@@ -116,7 +113,7 @@ const plain = (rows) => JSON.parse(JSON.stringify(rows));
 
 async function load(userId) {
   const q = (sql, ...more) => pool.query(sql, [userId, ...more]).then((r) => plain(r.rows));
-  const [sessions, tasks, completed, tags, deadlines, plans, models, learned, slumps] = await Promise.all([
+  const [sessions, tasks, completed, tags, deadlines, plans, models, learned, slumps, events] = await Promise.all([
     q(
       `SELECT * FROM (
          SELECT s.id, s.tag_id, s.task_id, s.started_at, s.ended_at, s.source, s.quality, s.note, s.planned_minutes, s.extended_minutes,
@@ -133,12 +130,13 @@ async function load(userId) {
     q(`SELECT model FROM quality_models WHERE user_id = $1`),
     q(`SELECT nextup, corrections FROM user_models WHERE user_id = $1`),
     q(`SELECT max(at) AS at FROM brain_log WHERE user_id = $1 AND kind = 'slump'`),
+    q(`SELECT to_char(day, 'YYYY-MM-DD') AS day, at, kind, key, data FROM brain_events WHERE user_id = $1 AND at > now() - interval '240 days' ORDER BY at`),
   ]);
-  return { sessions, tasks, completed, tags, deadlines, plans, model: models[0]?.model || null, learned: learned[0] || {}, slumpToldAt: slumps[0]?.at || null };
+  return { sessions, tasks, completed, tags, deadlines, plans, model: models[0]?.model || null, learned: learned[0] || {}, slumpToldAt: slumps[0]?.at || null, events };
 }
 
 // Everything the plan is made from. Runs inside inZone.
-function think({ data, settings, busy, now, dayKey }) {
+function think({ userId, data, settings, busy, now, dayKey }) {
   const history = data.sessions.filter((s) => s.ended_at);
   const running = data.sessions.find((s) => !s.ended_at) || null;
   const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -190,6 +188,13 @@ function think({ data, settings, busy, now, dayKey }) {
     peakWindow,
   };
   const closed = data.plans.filter((p) => p.day < dayKey && p.brain?.closed).map((p) => p.brain.closed).reverse();
+  // Learned from its own results so far; "That's not right" sets aside what
+  // came before it.
+  const usualHours = hourWeights(days);
+  const results = blockResults(data.events, corrections.blockOdds?.at);
+  const reminders = messageResults(data.events, live, "block", now, corrections.reminderTiming?.at);
+  const more = messageResults(data.events, live, "more", now, corrections.oneMoreTiming?.at);
+  const weekday = now.getDay();
   return {
     history,
     running,
@@ -202,7 +207,11 @@ function think({ data, settings, busy, now, dayKey }) {
     goalMinutes,
     ranked: rank.ranked,
     inputs,
-    weights: hourWeights(days),
+    // One draw a day, so the plan doesn't jump about between two looks.
+    weights: hourWorth({ results, usualHours, weekday, now, rand: seeded(`${userId}:${dayKey}`) }),
+    reminders,
+    more,
+    learned: whatLearned({ results, usualHours, now, reminders, more, startHour: start, endHour: end }),
     usual: usualSession(history),
     record: aimRecord(closed),
     slump: findSlump(days, now),
@@ -295,7 +304,7 @@ async function makePlan({ userId, day, settings, data, mind, now, tz, quietly })
       aim: { ...aim, minutes: target },
       blocks,
       summary: first ? `Aim for ${dur(target)} today. First: ${first.title} at ${clock(first.start)}.` : `Aim for ${dur(target)} today.`,
-      why: `${target < aim.minutes ? "That's what still fits in your day." : AIM_WHY[aim.why]}${blocks.length ? ` ${blocks.length} ${blocks.length === 1 ? "block" : "blocks"}, at the hours you usually work.` : ""}`,
+      why: `${target < aim.minutes ? "That's what still fits in your day." : AIM_WHY[aim.why]}${blocks.length ? ` ${blocks.length} ${blocks.length === 1 ? "block" : "blocks"}, at the hours that suit you best.` : ""}`,
     };
   });
   if (plan.blocks.length === 0) return null; // nothing fits any more today
@@ -371,24 +380,68 @@ async function adjust({ userId, day, brain, data, mind, busy, now, tz }) {
   return next;
 }
 
-// One message as a block begins, if nobody has started: at most two a day.
+const spoke = (brain, now, minutes) => brain.messagedAt && now - new Date(brain.messagedAt) < minutes * MIN;
+
+// One message about a block, before, at or after its start: which is learned
+// (brainLearn.js), and one time in five it's none, to compare with. The choice is
+// recorded when it's made. At most two blocks a day.
 async function remind({ userId, day, settings, brain, data, mind, now, tz }) {
-  if (mind.running || brain.reached || brain.messages.length >= MAX_BLOCK_MESSAGES) return brain;
-  if (brain.messagedAt && now - new Date(brain.messagedAt) < MESSAGE_GAP_MINUTES * MIN) return brain;
-  const next = inZone(tz, () => {
-    const p = splitBlocks(brain.blocks, mind.todaySessions, data.tasks, now).pending[0];
-    if (!p || p.logged >= 60 || brain.messages.includes(p.block.start)) return null;
-    const wait = (new Date(p.block.start) - now) / MIN;
-    return wait <= 3 && wait > -15 ? { block: p.block, text: `${p.block.title}, ${dur(p.block.minutes)}`, at: clock(p.block.start) } : null;
-  });
-  if (!next) return brain;
-  const held = rng() < HOLD_BACK;
-  const saved = await save(userId, day, brain, { ...brain, messages: [...brain.messages, next.block.start], ...(held ? {} : { messagedAt: now.toISOString() }) });
+  if (mind.running || brain.reached) return brain;
+  const p = inZone(tz, () => splitBlocks(brain.blocks, mind.todaySessions, data.tasks, now).pending[0]);
+  if (!p || p.logged >= 60) return brain;
+  const { block } = p;
+  const since = (now - new Date(block.start)) / MIN; // negative: still to come
+  const arms = brain.arms || {};
+  let option = arms[block.start];
+  if (option === undefined) {
+    if (since < -12 || since > 5 || Object.keys(arms).length >= MAX_BLOCK_MESSAGES || spoke(brain, now, MESSAGE_GAP_MINUTES)) return brain;
+    option = chooseOption(mind.reminders, REMIND_AT, rng);
+    const chosen = await save(userId, day, brain, { ...brain, arms: { ...arms, [block.start]: option } });
+    if (!chosen) return brain;
+    brain = chosen;
+    const held = option === "held";
+    await record(userId, day, now, "message", `block:${new Date(block.start).toISOString()}`, { type: "block", held, offset: held ? null : option, ...inZone(tz, () => localTime(block.start)), minutes: block.minutes, kind: block.kind, done: Math.round(mind.done), target: brain.target });
+  }
+  if (option === "held" || brain.messages.includes(block.start) || since < option || since >= option + 15) return brain;
+  const saved = await save(userId, day, brain, { ...brain, messages: [...brain.messages, block.start], messagedAt: now.toISOString() });
   if (!saved) return brain;
-  await record(userId, day, now, "message", `block:${new Date(next.block.start).toISOString()}`, { type: "block", held, ...inZone(tz, () => localTime(now)), minutes: next.block.minutes, kind: next.block.kind, done: Math.round(mind.done), target: brain.target });
-  if (held) return saved;
-  await tell(userId, settings, { title: `Now: ${next.text}`, body: `You're at ${dur(mind.done)} of ${dur(brain.target)} today. Tap to start.`, tag: "brain-block" });
-  await writeLog(userId, day, now, { kind: "message", text: `Reminded you: ${next.text} at ${next.at}.` });
+  const what = `${block.title}, ${dur(block.minutes)}`;
+  const soon = Math.round(-since);
+  const title = soon >= 3 ? `In ${soon} minutes: ${what}` : since < 8 ? `Now: ${what}` : `Still time for ${what}`;
+  await tell(userId, settings, { title, body: `You're at ${dur(mind.done)} of ${dur(brain.target)} today. Tap to start.`, tag: "brain-block" });
+  await writeLog(userId, day, now, { kind: "message", text: `Reminded you: ${what} at ${inZone(tz, () => clock(block.start))}.` });
+  return saved;
+}
+
+// "One more?" once a day, some minutes after a session, when the aim isn't
+// reached and the next block is far off. More sessions, not longer ones, make
+// the big days. How long after is learned the same way.
+async function suggest({ userId, day, settings, brain, data, mind, now, tz }) {
+  if (mind.running || brain.reached) return brain;
+  const last = mind.todaySessions.at(-1);
+  if (!last || !last.ended_at) return brain;
+  const ended = new Date(last.ended_at);
+  const since = (now - ended) / MIN;
+  if (!brain.more) {
+    if (since > 14 || ended - new Date(last.started_at) < 15 * MIN) return brain;
+    const next = inZone(tz, () => splitBlocks(brain.blocks, mind.todaySessions, data.tasks, now).pending[0]);
+    if (next && new Date(next.block.start) - ended < 60 * MIN) return brain; // the plan has it covered
+    const option = chooseOption(mind.more, SUGGEST_AFTER, rng);
+    const chosen = await save(userId, day, brain, { ...brain, more: { end: last.ended_at, option } });
+    if (!chosen) return brain;
+    brain = chosen;
+    const held = option === "held";
+    await record(userId, day, now, "message", `more:${ended.toISOString()}`, { type: "more", held, offset: held ? null : option, ...inZone(tz, () => localTime(ended)), done: Math.round(mind.done), target: brain.target });
+  }
+  const { end, option, said } = brain.more;
+  if (said || option === "held" || end !== last.ended_at || since < option || since >= option + 15 || spoke(brain, now, 20)) return brain;
+  const saved = await save(userId, day, brain, { ...brain, more: { ...brain.more, said: true }, messagedAt: now.toISOString() });
+  if (!saved) return brain;
+  const left = brain.target - mind.done;
+  const minutes = Math.min(mind.usual.minutes, Math.max(15, Math.ceil(left / 5) * 5));
+  const body = minutes >= left ? `${dur(minutes)} now and you've reached today's aim.` : `You're at ${dur(mind.done)} of ${dur(brain.target)}. ${dur(minutes)} now leaves ${dur(left - minutes)}.`;
+  await tell(userId, settings, { title: "One more?", body, tag: "brain-more" });
+  await writeLog(userId, day, now, { kind: "message", text: `Suggested one more session, ${dur(minutes)}.` });
   return saved;
 }
 
@@ -502,7 +555,7 @@ export async function step(userId, settings, { now = new Date(), source = "cron"
   const nowLocal = shiftToLocal(now, tz);
   const hour = localHour(nowLocal);
   const day = localDateISO(nowLocal);
-  const none = { acted: false, brain: null, resting: false };
+  let none = { acted: false, brain: null, resting: false, learned: null };
   if (!settings.brain_enabled) return none;
   const resting = settings.rest_day_of_week != null && nowLocal.getUTCDay() === settings.rest_day_of_week;
 
@@ -512,7 +565,9 @@ export async function step(userId, settings, { now = new Date(), source = "cron"
   const needsCalendar = !resting && newDay && !todayBefore?.closed && !todayBefore?.paused;
   const end = settings.active_hours_end ?? 21;
   const busy = needsCalendar ? await calendarToday(userId, end, now) : [];
-  const mind = inZone(tz, () => think({ data, settings, busy, now, dayKey: day }));
+  const mind = inZone(tz, () => think({ userId, data, settings, busy, now, dayKey: day }));
+  const learned = mind.learned;
+  none = { ...none, learned };
   const common = { userId, settings, data, mind, busy, now, tz };
 
   // Gone quiet: leave the days empty and the tasks alone. The come-back
@@ -526,36 +581,38 @@ export async function step(userId, settings, { now = new Date(), source = "cron"
     const open = data.plans.find((p) => p.day < day && p.brain && !p.brain.closed && !p.brain.paused && now - new Date(`${p.day}T00:00:00Z`) < 3 * 86400000);
     if (open && newDay) await closeDay({ ...common, day: open.day, brain: open.brain, late: true });
   }
-  if (!newDay || resting) return { acted: false, brain: todayBefore, resting };
+  if (!newDay || resting) return { acted: false, brain: todayBefore, resting, learned };
 
   let brain = todayBefore;
-  if (brain?.paused || brain?.closed) return { acted: false, brain, resting };
+  if (brain?.paused || brain?.closed) return { acted: false, brain, resting, learned };
   if (!brain) {
     const ready = source === "app" || mind.todaySessions.length > 0 || hour >= inZone(tz, () => wakeHour(mind.days, mind.start, mind.end));
     if (!ready || hour >= Math.min(end, LATEST_CLOSE_HOUR)) return { ...none, resting };
     brain = await makePlan({ ...common, day, quietly: source === "app" });
-    return { acted: Boolean(brain), brain, resting };
+    return { acted: Boolean(brain), brain, resting, learned };
   }
   const rev = brain.rev;
   if (hour >= Math.min(end, LATEST_CLOSE_HOUR)) {
     if (source === "cron" && !mind.running) brain = await closeDay({ ...common, day, brain, late: false });
   } else {
     brain = await adjust({ ...common, day, brain });
-    if (source === "cron") brain = await remind({ ...common, day, brain });
+    if (source === "cron") {
+      brain = await remind({ ...common, day, brain });
+      brain = await suggest({ ...common, day, brain });
+    }
     brain = await ask({ ...common, day, brain }, source === "cron");
   }
-  return { acted: brain.rev !== rev, brain, resting };
+  return { acted: brain.rev !== rev, brain, resting, learned };
 }
 
 /** What the app shows. */
-export async function brainState(userId, settings, { now = new Date(), brain = null, resting = false } = {}) {
+export async function brainState(userId, settings, { now = new Date(), brain = null, resting = false, learned = null } = {}) {
   const tz = { timezone: settings.timezone, offsetMinutes: settings.timezone_offset_minutes };
   const day = localDateISO(shiftToLocal(now, tz));
-  const [{ rows: entries }, { rows: closed }, { rows: seen }] = await Promise.all([
+  const [{ rows: entries }, { rows: closed }] = await Promise.all([
 
     pool.query(`SELECT id, to_char(day, 'YYYY-MM-DD') AS day, at, kind, text, why, undo IS NOT NULL AS can_undo, undone_at FROM brain_log WHERE user_id = $1 ORDER BY at DESC, id LIMIT 60`, [userId]),
     pool.query(`SELECT brain->'closed' AS c FROM day_plans WHERE user_id = $1 AND brain ? 'closed' AND day > now() - interval '30 days' ORDER BY day DESC LIMIT 14`, [userId]),
-    pool.query(`SELECT count(*) FILTER (WHERE kind = 'block')::int AS blocks, count(*) FILTER (WHERE kind = 'message')::int AS messages FROM brain_events WHERE user_id = $1`, [userId]),
   ]);
   const days = closed.map((r) => r.c);
   return {
@@ -564,7 +621,7 @@ export async function brainState(userId, settings, { now = new Date(), brain = n
     resting,
     today: brain && { target: brain.target, why: brain.why, blocks: brain.blocks, paused: Boolean(brain.paused), reached: Boolean(brain.reached), closed: brain.closed || null, slump: brain.slump || null, ask: brain.closed ? null : brain.ask || null },
     record: { ...aimRecord(days), blocksDone: days.reduce((a, d) => a + (d.blocksDone || 0), 0), blocks: days.reduce((a, d) => a + (d.blocks || 0), 0) },
-    recorded: seen[0],
+    learned,
     log: entries,
   };
 }

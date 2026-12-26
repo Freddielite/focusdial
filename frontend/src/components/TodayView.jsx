@@ -214,7 +214,7 @@ export default function TodayView({
         startingId={startingId}
       />
 
-      <BrainCard brain={brain} plan={plan} doneSeconds={summary.todaySeconds} running={hasRunningSession} actions={brainActions} onStart={startBlock} startingId={startingId} />
+      <BrainCard brain={brain} corrections={learned?.corrections} plan={plan} doneSeconds={summary.todaySeconds} running={hasRunningSession} actions={brainActions} onStart={startBlock} startingId={startingId} />
 
       <TodayOdds odds={odds} week={weekOdds} why={whyYesterday} />
 

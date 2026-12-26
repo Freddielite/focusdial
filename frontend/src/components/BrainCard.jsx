@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { spring, haptic } from "../motion.js";
 import { formatDuration, formatTimeOfDay } from "../format.js";
 import Sheet from "./Sheet.jsx";
+import { formatHour } from "../format.js";
 
 // The brain on Today (backend lib/brain.js): what it's aiming for, what's next,
 // and the last thing it did. Tapping "What I did" opens its whole log. Before
@@ -26,7 +27,99 @@ function dayName(key, today) {
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
 }
 
-function BrainLog({ brain, actions, onClose }) {
+// What it has worked out by trial and error (brainLearn.js), or how far it is.
+const pct = (x) => `${Math.round((x * 100) / 5) * 5}%`;
+const OFFSET = { [-10]: "10 minutes before", 0: "right on time", 10: "10 minutes after the start", 5: "5 minutes after", 15: "15 minutes after", 30: "half an hour after" };
+const FORGET = {
+  blockOdds: "which hours your blocks get done in",
+  reminderTiming: "when to remind you",
+  oneMoreTiming: "when to suggest one more session",
+};
+
+function Learned({ learned, corrections, actions }) {
+  if (!learned) return null;
+  const { blocks: b, reminders: r, more: m } = learned;
+  const compare = (x, what) =>
+    x.held.n >= 3 ? ` Without a message ${x.held.yes} of ${x.held.n}.` : ` It stays silent one time in five, to see if ${what} helps at all.`;
+  const items = [
+    {
+      key: "blockOdds",
+      n: b.n,
+      text: b.best ? (
+        <>
+          Blocks around <strong>{formatHour(b.best.hour)}</strong> get done about {pct(b.best.mean)} of the time, around <strong>{formatHour(b.worst.hour)}</strong> about {pct(b.worst.mean)}.
+        </>
+      ) : b.n >= b.need ? (
+        "No hour stands out yet for getting blocks done."
+      ) : (
+        "Learning which hours your blocks get done in."
+      ),
+      why:
+        b.n >= b.need
+          ? `From ${b.n} blocks. New plans lean on this, and still try other hours now and then.${b.check ? (b.check.learned <= b.check.simple ? " It has been predicting better than your usual hours alone." : " So far your usual hours predict better, so plans use those.") : ""}`
+          : `${b.n} of ${b.need} blocks so far.`,
+    },
+    {
+      key: "reminderTiming",
+      n: r.n,
+      text: r.best ? (
+        <>
+          Reminders work best <strong>{OFFSET[r.best.option]}</strong>.
+        </>
+      ) : r.n >= r.need ? (
+        "No reminder time stands out yet."
+      ) : (
+        "Learning when to remind you about a block."
+      ),
+      why: r.n >= r.need ? `You started ${r.sent.yes} of ${r.sent.n} times after one.${compare(r, "reminding")}` : `${r.n} of ${r.need} reminders so far.`,
+    },
+    {
+      key: "oneMoreTiming",
+      n: m.n,
+      text: m.best ? (
+        <>
+          The best time to suggest one more is <strong>{OFFSET[m.best.option]}</strong> a session.
+        </>
+      ) : m.n >= m.need ? (
+        "No best time to suggest one more session yet."
+      ) : (
+        "Learning when to suggest one more session."
+      ),
+      why: m.n >= m.need ? `You did one more ${m.sent.yes} of ${m.sent.n} times.${compare(m, "suggesting")}` : `${m.n} of ${m.need} suggestions so far.`,
+    },
+  ];
+  const forgotten = Object.keys(FORGET).filter((k) => corrections?.[k]);
+  return (
+    <section>
+      <h3 className="fd-brain-log__day">What I&apos;ve learned</h3>
+      <ul className="fd-brain-log__learned">
+        {items.map((i) => (
+          <li key={i.key}>
+            <span>
+              {i.text}
+              <small>{i.why}</small>
+            </span>
+            {i.n > 0 && (
+              <button type="button" onClick={() => actions.forget(i.key)}>
+                That&apos;s not right
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {forgotten.map((k) => (
+        <p key={k} className="fd-brain-log__forgot">
+          Started over on {FORGET[k]}.{" "}
+          <button type="button" onClick={() => actions.remember(k)}>
+            Undo
+          </button>
+        </p>
+      ))}
+    </section>
+  );
+}
+
+function BrainLog({ brain, actions, corrections, onClose }) {
   const [busy, setBusy] = useState(null);
   const run = async (key, fn) => {
     if (busy) return;
@@ -57,11 +150,7 @@ function BrainLog({ brain, actions, onClose }) {
           . The next aims follow from this.
         </p>
       )}
-      {brain.recorded?.blocks > 0 && (
-        <p className="fd-brain-log__record">
-          Recorded so far: {brain.recorded.blocks} {brain.recorded.blocks === 1 ? "block" : "blocks"} and {brain.recorded.messages} {brain.recorded.messages === 1 ? "message" : "messages"}. It holds back one block reminder in five to find out if they help.
-        </p>
-      )}
+      <Learned learned={brain.learned} corrections={corrections} actions={actions} />
       {days.length === 0 && <p className="fd-brain-log__record">Nothing yet. It starts with your next plan.</p>}
       {days.map((d) => (
         <section key={d.day}>
@@ -96,7 +185,7 @@ function BrainLog({ brain, actions, onClose }) {
   );
 }
 
-export default function BrainCard({ brain, plan, doneSeconds = 0, running = false, actions, onStart, startingId = null }) {
+export default function BrainCard({ brain, corrections = null, plan, doneSeconds = 0, running = false, actions, onStart, startingId = null }) {
   const [open, setOpen] = useState(false);
   const [offer, setOffer] = useState(() => !hidden());
   const [turning, setTurning] = useState(false);
@@ -232,7 +321,7 @@ export default function BrainCard({ brain, plan, doneSeconds = 0, running = fals
       <button type="button" className="fd-record__toggle" onClick={() => setOpen(true)}>
         What I did
       </button>
-      <AnimatePresence>{open && <BrainLog key="log" brain={brain} actions={actions} onClose={() => setOpen(false)} />}</AnimatePresence>
+      <AnimatePresence>{open && <BrainLog key="log" brain={brain} corrections={corrections} actions={actions} onClose={() => setOpen(false)} />}</AnimatePresence>
     </section>
   );
 }

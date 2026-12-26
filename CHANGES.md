@@ -1,5 +1,18 @@
 # FocusDial upgrade: what changed
 
+## Round 15: the brain learns by trial and error (push only)
+
+- **Where blocks go is learned from what becomes of them.** It starts from your usual
+  hours; each block done or missed shifts the odds a little, old results fade, and it
+  still tries other hours now and then. A day with nothing done counts as one miss.
+- **When to remind you** is tried out: 10 minutes before a block, on time, or 10
+  minutes after. Still two a day at most, one in five held back.
+- **"One more?"** once a day, 5, 15 or 30 minutes after a session, when the aim isn't
+  reached and the next block is over an hour away. The timing is learned the same way.
+- **What I've learned** in the brain's log: what it knows, from how much, and "That's
+  not right" to start over on that part (can be undone). It names a difference only
+  when luck would almost never make one as big.
+
 ## Round 14: slumps, forgotten sessions, and something to learn from (push only)
 
 - **The brain notices a slump**: the last week under 60% of the three before it.

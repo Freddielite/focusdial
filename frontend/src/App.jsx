@@ -1319,6 +1319,15 @@ export default function App({ user, onLogout, onUserUpdated }) {
     undo: async (id) => {
       if (await brainAction(() => undoBrain(id), "Couldn't undo that")) loadAll();
     },
+    // "That's not right": what it learned before now no longer counts.
+    forget: async (key) => {
+      await handleCorrect(key, null);
+      await brainAction(getBrain, "Couldn't refresh that");
+    },
+    remember: async (key) => {
+      await handleUndoCorrection(key);
+      await brainAction(getBrain, "Couldn't refresh that");
+    },
     // "Did you do it without the timer?" Yes adds the session.
     answer: async (start, yes) => {
       if ((await brainAction(() => answerBrain(start, yes), "Couldn't add that")) && yes) loadAll();
