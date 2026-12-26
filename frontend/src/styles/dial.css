@@ -1486,3 +1486,143 @@
   flex-wrap: wrap;
   gap: 10px;
 }
+
+/* ---------- The brain (BrainCard.jsx) ---------- */
+.fd-brain {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.fd-brain__lead {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 32px;
+  line-height: 1.08;
+  color: var(--parchment);
+}
+
+.fd-brain__lead em {
+  color: var(--orange);
+}
+
+.fd-brain__body,
+.fd-brain__last {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--parchment-dim);
+}
+
+.fd-brain__last strong {
+  font-weight: 700;
+  color: var(--parchment);
+}
+
+.fd-brain__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.fd-brain__bar {
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--parchment) 10%, transparent);
+}
+
+.fd-brain__bar span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--orange);
+}
+
+.fd-brain__next {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--parchment);
+}
+
+.fd-brain__next small {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--parchment-dim);
+}
+
+.fd-brain__next .fd-btn {
+  flex: none;
+}
+
+.fd-brain-log__record {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--parchment-dim);
+}
+
+.fd-brain-log__record strong {
+  color: var(--parchment);
+}
+
+.fd-brain-log__day {
+  margin: 16px 0 0;
+  font: 700 14px/1.3 var(--font-body);
+  color: var(--parchment);
+}
+
+.fd-brain-log__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fd-brain-log__list li {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--parchment);
+}
+
+.fd-brain-log__list time,
+.fd-brain-log__list small {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--parchment-dim);
+}
+
+.fd-brain-log__list span small {
+  display: block;
+}
+
+.fd-brain-log__list li.is-undone span {
+  text-decoration: line-through;
+  color: var(--parchment-dim);
+}
+
+.fd-brain-log__list button {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--orange);
+  font: 700 13px/1 var(--font-body);
+  cursor: pointer;
+}
+
+.fd-brain-log > .fd-btn {
+  align-self: flex-start;
+  margin-top: 18px;
+}

@@ -71,6 +71,15 @@ dayPlansRouter.put("/day-plans/:day", async (req, res) => {
      RETURNING ${COLUMNS}`,
     [req.userId, day, JSON.stringify(clean), replace === true]
   );
+  // A plan someone confirms by hand is the plan: the brain carries on from it.
+  if (replace === true) {
+    const { rowCount } = await pool.query(
+      `UPDATE day_plans SET brain = brain || jsonb_build_object('blocks', $3::jsonb, 'rev', (brain->>'rev')::int + 1)
+       WHERE user_id = $1 AND day = $2 AND brain IS NOT NULL AND NOT brain ? 'closed'`,
+      [req.userId, day, JSON.stringify(clean)]
+    );
+    if (rowCount) await pool.query(`INSERT INTO brain_log (user_id, day, kind, text) VALUES ($1, $2, 'you', 'You changed the plan. I''ll follow yours.')`, [req.userId, day]);
+  }
   res.json(rows[0]);
 });
 

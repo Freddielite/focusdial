@@ -402,3 +402,9 @@ export const saveDayPins = (day, pins) => apiFetch(`/day-plans/${day}/pins`, { m
 export const extendSession = (id, minutes = 10) => apiFetch(`/sessions/${id}/extend`, { method: "POST", body: JSON.stringify({ minutes }) });
 export const pauseSession = (id, payload = {}) => apiFetch(`/sessions/${id}/pause`, { method: "POST", body: JSON.stringify(payload) });
 export const unpauseSession = (id) => apiFetch(`/sessions/${id}/unpause`, { method: "POST", body: "{}" });
+
+// The brain that runs the day (backend routes/brain.js). Reading it also lets it
+// catch up with whatever just changed.
+export const getBrain = () => apiFetch("/brain");
+export const pauseBrain = (paused) => apiFetch("/brain/today", { method: "PUT", body: JSON.stringify({ paused }) });
+export const undoBrain = (id) => apiFetch(`/brain/undo/${id}`, { method: "POST", body: "{}" });

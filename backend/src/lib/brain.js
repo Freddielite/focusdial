@@ -1,0 +1,483 @@
+// The brain runs the day (HANDOVER "The brain runs the day"): it makes the
+// morning plan, changes it when the day changes, and closes the evening. It
+// acts by itself on the plan, block times, its own messages and unfinished
+// tasks' dates. It never touches a deadline, the daily goal, a weekly budget or
+// a repeating task, and it never deletes anything.
+//
+// step() is called by the scheduler (routes/cron.js) every few minutes and by
+// the app when it opens or something changed (routes/brain.js). It's safe to
+// call at any time, by both at once: the day's row is only written if it still
+// is what this call read (`rev`), and the loser does nothing.
+//
+// The thinking is in brain/shared, a copy of the app's own planning code.
+import { pool } from "../db.js";
+import { log } from "./log.js";
+import { sendPushToUser } from "./push.js";
+import { localDateISO, localHour, shiftToLocal } from "./time.js";
+import { quietDays } from "./comeback.js";
+import { fetchTodaysBusyBlocks, getAuthedClient, googleConfigured } from "./google.js";
+import { QUALITY_MODEL_VERSION } from "./qualityModel.js";
+import { aimRecord, chooseAim, dayWithRoom, hourWeights, planBlocks, samePlan, splitBlocks, usualSession, wakeHour, whyReplan } from "../brain/shared/brainPlan.js";
+import { chanceText, prepareDays, todayOdds } from "../brain/shared/dayOdds.js";
+import { computeDeadlineProgress, computeAvgDailyFocusSeconds } from "../brain/shared/analytics.js";
+import { computePriorityRanking } from "../brain/shared/priorityEngine.js";
+import { computeProfile, computeWeekdayProfile } from "../brain/shared/profile.js";
+import { effectiveWeights, isCorrected, signatureFor } from "../brain/shared/learning.js";
+import { learnPlanHabits } from "../brain/shared/dayReview.js";
+import { countSessions, learnStopPoint } from "../brain/shared/focusLimits.js";
+import { buildWorkLog, guessMinutes } from "../brain/shared/taskGuess.js";
+
+const MIN = 60000;
+const HISTORY = 2000;
+// Before this hour it's still last night, not a new day.
+const NEW_DAY_HOUR = 4;
+// The last hour the day can be closed in with a message.
+const LATEST_CLOSE_HOUR = 23;
+const MAX_BLOCK_MESSAGES = 2;
+const MESSAGE_GAP_MINUTES = 45;
+const CALENDAR_CACHE_MS = 10 * MIN;
+
+// The shared code reads the clock with getHours() and friends, as in a browser.
+// Here it has to be the person's own time zone, not the server's. Setting TZ
+// takes effect at once in Node, and nothing else can run in between, because fn
+// must be synchronous.
+const SERVER_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+export function inZone(tz, fn) {
+  let zone = tz?.timezone;
+  if (zone) {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: zone });
+    } catch {
+      zone = null;
+    }
+  }
+  if (!zone) {
+    const h = Math.round((tz?.offsetMinutes ?? 0) / 60);
+    zone = h === 0 ? "UTC" : `Etc/GMT${h > 0 ? "-" : "+"}${Math.abs(h)}`; // the sign is reversed there
+  }
+  process.env.TZ = zone;
+  try {
+    return fn();
+  } finally {
+    process.env.TZ = SERVER_ZONE;
+  }
+}
+
+const dur = (m) => {
+  const r = Math.max(0, Math.round(m));
+  const h = Math.floor(r / 60);
+  return h === 0 ? `${r}m` : r % 60 ? `${h}h ${r % 60}m` : `${h}h`;
+};
+// "10:15 AM" in the zone that is set.
+const clock = (iso) => new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+const nameDay = (key, now) => {
+  const [y, m, d] = key.split("-").map(Number);
+  const date = new Date(y, m - 1, d);
+  const days = Math.round((date - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+  return days === 1 ? "tomorrow" : date.toLocaleDateString("en-US", { weekday: "long" });
+};
+const greet = (name, text) => (name ? `${name.split(" ")[0]}, ${text[0].toLowerCase()}${text.slice(1)}` : text);
+
+const busyCache = new Map(); // userId -> { at, blocks }
+let busyForTests = null;
+export function _setBrainCalendarForTests(fn) {
+  busyForTests = fn;
+  busyCache.clear();
+}
+async function calendarToday(userId, endHour, now) {
+  if (busyForTests) return busyForTests(userId);
+  if (!googleConfigured) return [];
+  const hit = busyCache.get(userId);
+  if (hit && now.getTime() - hit.at < CALENDAR_CACHE_MS) return hit.blocks;
+  let blocks = hit?.blocks || [];
+  try {
+    const client = await getAuthedClient(userId);
+    blocks = client ? await fetchTodaysBusyBlocks(userId, client, Math.min(24, endHour)) : [];
+  } catch (err) {
+    log.warn("brain: calendar unavailable", { userId, message: err.message });
+  }
+  if (busyCache.size > 1000) busyCache.clear();
+  busyCache.set(userId, { at: now.getTime(), blocks });
+  return blocks;
+}
+
+// The shared code expects what the browser gets: ISO strings, not Dates.
+const plain = (rows) => JSON.parse(JSON.stringify(rows));
+
+async function load(userId) {
+  const q = (sql, ...more) => pool.query(sql, [userId, ...more]).then((r) => plain(r.rows));
+  const [sessions, tasks, completed, tags, deadlines, plans, models, learned] = await Promise.all([
+    q(
+      `SELECT * FROM (
+         SELECT s.id, s.tag_id, s.task_id, s.started_at, s.ended_at, s.source, s.quality, s.note, s.planned_minutes, s.extended_minutes,
+                s.pulled_away, s.pulled_minutes, t.name AS tag_name, t.color AS tag_color, tk.title AS task_title
+         FROM sessions s LEFT JOIN tags t ON t.id = s.tag_id LEFT JOIN tasks tk ON tk.id = s.task_id
+         WHERE s.user_id = $1 ORDER BY s.started_at DESC LIMIT $2) x ORDER BY started_at`,
+      HISTORY
+    ),
+    q(`SELECT t.*, tg.name AS tag_name, tg.color AS tag_color FROM tasks t LEFT JOIN tags tg ON tg.id = t.tag_id WHERE t.user_id = $1 AND t.status = 'open'`),
+    q(`SELECT * FROM tasks WHERE user_id = $1 AND status = 'done' AND tag_id IS NOT NULL AND estimate_minutes IS NOT NULL ORDER BY updated_at DESC LIMIT 200`),
+    q(`SELECT * FROM tags WHERE user_id = $1`),
+    q(`SELECT * FROM deadlines WHERE user_id = $1 AND status = 'active'`),
+    q(`SELECT to_char(day, 'YYYY-MM-DD') AS day, blocks, planned_at, brain FROM day_plans WHERE user_id = $1 AND day > now() - interval '45 days' ORDER BY day`),
+    q(`SELECT model FROM quality_models WHERE user_id = $1`),
+    q(`SELECT nextup, corrections FROM user_models WHERE user_id = $1`),
+  ]);
+  return { sessions, tasks, completed, tags, deadlines, plans, model: models[0]?.model || null, learned: learned[0] || {} };
+}
+
+// Everything the plan is made from. Runs inside inZone.
+function think({ data, settings, busy, now, dayKey }) {
+  const history = data.sessions.filter((s) => s.ended_at);
+  const running = data.sessions.find((s) => !s.ended_at) || null;
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const live = running ? [...history, { ...running, ended_at: now.toISOString() }] : history;
+  const skipBreaks = settings.skip_breaks !== false;
+  const { days, today, minute } = prepareDays(live, now, { skipBreaks });
+  const todaySessions = live.filter((s) => new Date(s.started_at) >= midnight);
+  const start = settings.active_hours_start ?? 9;
+  const end = settings.active_hours_end ?? 21;
+  const goalMinutes = settings.daily_focus_goal_seconds ? settings.daily_focus_goal_seconds / 60 : null;
+
+  const corrections = data.learned.corrections || {};
+  const kept = (key, v) => (v && !isCorrected(corrections, key, signatureFor[key](v), now) ? v : null);
+  const peakWindow = kept("peakWindow", computeProfile({ sessions: history, now, skipBreaks }).peakWindow);
+  const model = data.model?.version === QUALITY_MODEL_VERSION ? data.model : null;
+  const rank = computePriorityRanking(data.tasks, history, data.completed, data.tags, now, model, peakWindow, effectiveWeights(data.learned.nextup?.theta));
+  const workLog = buildWorkLog(history, data.tasks);
+  const guessByTask = new Map();
+  for (const t of data.tasks) {
+    const g = t.estimate_minutes ? null : guessMinutes(t.title, t.tag_id, workLog);
+    if (g) guessByTask.set(t.id, g.minutes);
+  }
+  const loggedByTask = new Map();
+  for (const s of history) if (s.task_id) loggedByTask.set(s.task_id, (loggedByTask.get(s.task_id) || 0) + (new Date(s.ended_at) - new Date(s.started_at)) / 1000);
+  const loggedTodayByTag = new Map();
+  for (const s of todaySessions) if (s.tag_id) loggedTodayByTag.set(s.tag_id, (loggedTodayByTag.get(s.tag_id) || 0) + (new Date(s.ended_at) - new Date(s.started_at)) / 1000);
+  const habits = learnPlanHabits(data.plans, history, now);
+  const stop = kept("stopPoint", learnStopPoint(history, now));
+  const deadlines = computeDeadlineProgress(data.deadlines, live, computeAvgDailyFocusSeconds(history, now, { skipBreaks }), {
+    restDayOfWeek: settings.rest_day_of_week ?? null,
+    weekdayHours: computeWeekdayProfile(history, now, { skipBreaks })?.hours || null,
+    now,
+  });
+  const inputs = {
+    deadlines,
+    tags: data.tags,
+    tagTypicalSeconds: rank.tagTypicalSeconds,
+    tagEstimateStats: rank.tagEstimateStats,
+    loggedByTask,
+    guessByTask,
+    loggedTodayByTag,
+    busyBlocks: busy,
+    now,
+    dayStartHour: start,
+    dayEndHour: end,
+    maxBlocks: kept("planLoad", habits.load)?.max ?? null,
+    lateHour: null, // the hours it picks are the person's own, late ones included
+    sessionsBeforeDip: stop ? Math.max(0, stop.after - countSessions(todaySessions, running)) : null,
+    peakWindow,
+  };
+  const closed = data.plans.filter((p) => p.day < dayKey && p.brain?.closed).map((p) => p.brain.closed).reverse();
+  return {
+    history,
+    running,
+    days,
+    minute,
+    done: today.total,
+    todaySessions,
+    start,
+    end,
+    goalMinutes,
+    ranked: rank.ranked,
+    inputs,
+    weights: hourWeights(days),
+    usual: usualSession(history),
+    record: aimRecord(closed),
+    dueToday: data.tasks.filter((t) => t.due_date && String(t.due_date).slice(0, 10) <= dayKey && t.recurrence === "none"),
+    sessionMark: `${todaySessions.length}:${running ? "r" : todaySessions.at(-1)?.ended_at || ""}`,
+  };
+}
+
+const AIM_WHY = {
+  start: "I don't know your days well yet, so I'm starting small.",
+  goal: "Your recent days say your full goal is within reach.",
+  likely: "A little more than your usual working day.",
+  easier: "The last aims were mostly missed, so I've made it easier.",
+  harder: "You've reached nearly every aim lately, so I've raised it.",
+};
+const REPLAN_WHY = {
+  late: (r) => (r.count > 1 ? `${r.count} blocks passed without starting.` : `“${r.title}” didn't start on time.`),
+  busy: (r) => `Something in your calendar is in the way of “${r.title}”.`,
+  done: () => "You finished a planned task.",
+  new: (r) => `“${r.title}” is due today and wasn't in the plan.`,
+  ahead: () => "You're ahead of the plan.",
+  short: () => "That session was shorter than planned.",
+};
+
+async function writeLog(userId, day, now, { kind, text, why = null, undo = null }) {
+  await pool.query(`INSERT INTO brain_log (user_id, day, at, kind, text, why, undo) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [userId, day, now, kind, text, why, undo ? JSON.stringify(undo) : null]);
+}
+
+// Writes the day only if nobody else has since it was read. firstBlocks: the
+// plan as made, kept for the evening review unless there already is one.
+async function save(userId, day, before, next, firstBlocks = null) {
+  const brain = { ...next, rev: (before?.rev || 0) + 1 };
+  if (!before) {
+    const { rowCount } = await pool.query(
+      `INSERT INTO day_plans (user_id, day, blocks, planned_at, brain) VALUES ($1, $2, $3, now(), $4)
+       ON CONFLICT (user_id, day) DO UPDATE SET brain = $4, updated_at = now(),
+         blocks = CASE WHEN day_plans.planned_at IS NULL THEN EXCLUDED.blocks ELSE day_plans.blocks END,
+         planned_at = COALESCE(day_plans.planned_at, now())
+       WHERE day_plans.brain IS NULL`,
+      [userId, day, JSON.stringify(firstBlocks || []), JSON.stringify(brain)]
+    );
+    return rowCount === 1 ? brain : null;
+  }
+  const { rowCount } = await pool.query(`UPDATE day_plans SET brain = $3, updated_at = now() WHERE user_id = $1 AND day = $2 AND (brain->>'rev')::int = $4`, [
+    userId,
+    day,
+    JSON.stringify(brain),
+    before.rev,
+  ]);
+  return rowCount === 1 ? brain : null;
+}
+
+async function tell(userId, settings, { title, body, tag }) {
+  return sendPushToUser(userId, { title, body: greet(settings.display_name, body), tag, url: "/?tab=today" });
+}
+
+// ---- Morning ---------------------------------------------------------
+async function makePlan({ userId, day, settings, mind, now, tz, quietly }) {
+  const plan = inZone(tz, () => {
+    const aim = chooseAim({ days: mind.days, minute: mind.minute, done: mind.done, goalMinutes: mind.goalMinutes, record: mind.record });
+    const blocks = planBlocks({ ranked: mind.ranked, inputs: mind.inputs, aim: aim.minutes, done: mind.done, weights: mind.weights, usual: mind.usual });
+    const fits = mind.done + blocks.reduce((a, b) => a + b.minutes, 0);
+    // No room for all of it: aim for what fits rather than promise the rest.
+    const target = Math.min(aim.minutes, Math.max(Math.round(fits / 10) * 10, 10));
+    const first = blocks[0];
+    return {
+      aim: { ...aim, minutes: target },
+      blocks,
+      summary: first ? `Aim for ${dur(target)} today. First: ${first.title} at ${clock(first.start)}.` : `Aim for ${dur(target)} today.`,
+      why: `${target < aim.minutes ? "That's what still fits in your day." : AIM_WHY[aim.why]}${blocks.length ? ` ${blocks.length} ${blocks.length === 1 ? "block" : "blocks"}, at the hours you usually work.` : ""}`,
+    };
+  });
+  if (plan.blocks.length === 0) return null; // nothing fits any more today
+  const loud = !quietly && mind.todaySessions.length === 0;
+  const brain = await save(
+    userId,
+    day,
+    null,
+    { target: plan.aim.minutes, why: plan.why, blocks: plan.blocks, mark: mind.sessionMark, messages: [], messagedAt: loud ? now.toISOString() : null, madeAt: now.toISOString() },
+    plan.blocks
+  );
+  if (!brain) return null;
+  await writeLog(userId, day, now, { kind: "plan", text: plan.summary, why: plan.why });
+  if (loud) await tell(userId, settings, { title: "Your day is planned", body: plan.summary, tag: "brain-plan" });
+  return brain;
+}
+
+// ---- During the day --------------------------------------------------
+async function adjust({ userId, day, brain, data, mind, busy, now, tz }) {
+  if (mind.running) return brain; // never while someone is working
+  const sessionChanged = brain.mark !== mind.sessionMark;
+  if (mind.done >= brain.target * 0.95) {
+    if (brain.reached) return brain;
+    const next = await save(userId, day, brain, { ...brain, reached: true, mark: mind.sessionMark, blocks: brain.blocks });
+    if (!next) return brain;
+    const odds = inZone(tz, () => todayOdds(mind.days, { minute: mind.minute, done: mind.done, goalMinutes: mind.goalMinutes }));
+    const goalLeft = mind.goalMinutes && mind.done < mind.goalMinutes && odds?.chance != null;
+    await writeLog(userId, day, now, {
+      kind: "reached",
+      text: `Aim reached: ${dur(mind.done)}. Anything more today is extra.`,
+      why: goalLeft ? `There's a ${chanceText(odds.chance)} chance of your full ${dur(mind.goalMinutes)}.` : null,
+    });
+    return next;
+  }
+  const result = inZone(tz, () => {
+    const why = whyReplan({ blocks: brain.blocks, aim: brain.target, done: mind.done, sessions: mind.todaySessions, openTasks: data.tasks, busy, dueToday: mind.dueToday, sessionChanged, now });
+    if (!why) return null;
+    const { pending, behind, done } = splitBlocks(brain.blocks, mind.todaySessions, data.tasks, now);
+    const fresh = planBlocks({ ranked: mind.ranked, inputs: mind.inputs, aim: brain.target, done: mind.done, weights: mind.weights, usual: mind.usual, blocksBehind: done });
+    const fits = mind.done + fresh.reduce((a, b) => a + b.minutes, 0);
+    const target = fits < brain.target - 15 ? Math.max(10, Math.round(fits / 10) * 10) : brain.target;
+    const old = pending.map((p) => p.block);
+    const changed = !samePlan(old, fresh) || target !== brain.target;
+    const next = fresh[0];
+    const text = next
+      ? `${target !== brain.target ? `Aim is now ${dur(target)}. ` : ""}Next: ${next.title} at ${clock(next.start)}.`
+      : target !== brain.target || why.kind === "late"
+        ? `Nothing more fits today. You did ${dur(mind.done)}.`
+        : "Nothing more needed today.";
+    // `dropped`: missed, or finished before its time, and dealt with.
+    return { why, changed, text, target: next || why.kind !== "late" ? target : brain.target, blocks: [...behind.map((p) => ({ ...p.block, ...(p.status === "missed" || new Date(p.block.start) > now ? { dropped: true } : {}) })), ...fresh] };
+  });
+  if (!result) return sessionChanged ? (await save(userId, day, brain, { ...brain, mark: mind.sessionMark })) || brain : brain;
+  const next = await save(userId, day, brain, { ...brain, target: result.target, blocks: result.blocks, mark: mind.sessionMark });
+  if (!next) return brain;
+  if (result.changed) await writeLog(userId, day, now, { kind: "replan", text: result.text, why: REPLAN_WHY[result.why.kind](result.why) });
+  return next;
+}
+
+// One message as a block begins, if nobody has started: at most two a day.
+async function remind({ userId, day, settings, brain, data, mind, now, tz }) {
+  if (mind.running || brain.reached || brain.messages.length >= MAX_BLOCK_MESSAGES) return brain;
+  if (brain.messagedAt && now - new Date(brain.messagedAt) < MESSAGE_GAP_MINUTES * MIN) return brain;
+  const next = inZone(tz, () => {
+    const p = splitBlocks(brain.blocks, mind.todaySessions, data.tasks, now).pending[0];
+    if (!p || p.logged >= 60 || brain.messages.includes(p.block.start)) return null;
+    const wait = (new Date(p.block.start) - now) / MIN;
+    return wait <= 3 && wait > -15 ? { block: p.block, text: `${p.block.title}, ${dur(p.block.minutes)}`, at: clock(p.block.start) } : null;
+  });
+  if (!next) return brain;
+  const saved = await save(userId, day, brain, { ...brain, messages: [...brain.messages, next.block.start], messagedAt: now.toISOString() });
+  if (!saved) return brain;
+  await tell(userId, settings, { title: `Now: ${next.text}`, body: `You're at ${dur(mind.done)} of ${dur(brain.target)} today. Tap to start.`, tag: "brain-block" });
+  await writeLog(userId, day, now, { kind: "message", text: `Reminded you: ${next.text} at ${next.at}.` });
+  return saved;
+}
+
+// ---- Evening ---------------------------------------------------------
+async function closeDay({ userId, day, settings, brain, data, mind, now, tz, late }) {
+  const facts = inZone(tz, () => {
+    const dayStart = new Date(`${day}T00:00:00`);
+    const dayEnd = new Date(dayStart.getFullYear(), dayStart.getMonth(), dayStart.getDate() + 1);
+    const sessions = mind.history.filter((s) => new Date(s.started_at) >= dayStart && new Date(s.started_at) < dayEnd);
+    const past = mind.days.find((d) => d.date.getTime() === dayStart.getTime());
+    const done = late ? past?.total || 0 : mind.done;
+    // Against the plan as first made: moving a block doesn't make it kept.
+    const planned = data.plans.find((p) => p.day === day)?.blocks || [];
+    const { done: blocksDone } = splitBlocks(planned, sessions, data.tasks, late ? dayEnd : now);
+
+    // Unfinished tasks due by today: each to the first day with room.
+    const usualDay = Math.max(60, Math.min(240, mind.days.filter((d) => d.total > 0).slice(0, 30).reduce((a, d, _, all) => a + d.total / all.length, 0)));
+    const load = new Map();
+    const size = (t) => Number(t.estimate_minutes) || mind.inputs.guessByTask.get(t.id) || 45;
+    for (const t of data.tasks) if (t.due_date) load.set(String(t.due_date).slice(0, 10), (load.get(String(t.due_date).slice(0, 10)) || 0) + size(t));
+    const tomorrow = late ? new Date(now.getFullYear(), now.getMonth(), now.getDate()) : new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const moves = data.tasks
+      .filter((t) => t.due_date && String(t.due_date).slice(0, 10) <= day && t.recurrence === "none" && !t.deadline_id)
+      .sort((a, b) => mind.ranked.findIndex((e) => e.task.id === a.id) - mind.ranked.findIndex((e) => e.task.id === b.id))
+      .map((t) => {
+        const to = dayWithRoom({ tomorrow, minutes: size(t), load, usualDay, restDay: settings.rest_day_of_week ?? null });
+        load.set(to, (load.get(to) || 0) + size(t));
+        return { id: t.id, title: t.title, from: String(t.due_date).slice(0, 10), to, name: nameDay(to, now) };
+      });
+    const reached = done >= brain.target * 0.95;
+    const first = moves[0];
+    const text = `${reached ? "Aim reached" : done > 0 ? "Day closed" : "Nothing logged today"}: ${dur(done)} of ${dur(brain.target)}, ${blocksDone} of ${planned.length} planned blocks done.`;
+    const moved = first ? ` ${moves.length === 1 ? `“${first.title}” moved to ${first.name}` : `${moves.length} unfinished tasks moved to days with room`}.` : "";
+    return { done, blocksDone, blocks: planned.length, moves, text, moved };
+  });
+  const saved = await save(userId, day, brain, { ...brain, closed: { target: brain.target, done: Math.round(facts.done), blocksDone: facts.blocksDone, blocks: facts.blocks, at: now.toISOString() } });
+  if (!saved) return brain;
+  await writeLog(userId, day, now, { kind: "close", text: facts.text });
+  for (const m of facts.moves) {
+    // Only if it's still open and still due when it was read.
+    const { rowCount } = await pool.query(`UPDATE tasks SET due_date = $3, updated_at = now() WHERE id = $1 AND user_id = $2 AND status = 'open' AND due_date = $4`, [m.id, userId, m.to, m.from]);
+    if (rowCount)
+      await writeLog(userId, day, now, { kind: "move", text: `Moved “${m.title}” to ${m.name}.`, why: "It wasn't finished, and that day has room.", undo: { type: "task_due", task_id: m.id, from: m.from, to: m.to } });
+  }
+  if (!late) {
+    const body = facts.done > 0 ? `${facts.text}${facts.moved}` : `Nothing logged today. Worked without the timer? Add it now.${facts.moved}`;
+    await tell(userId, settings, { title: "Your day is closed", body, tag: "brain-close" });
+  }
+  return saved;
+}
+
+/**
+ * One look at the day. source "app" is a person with the app open: it plans at
+ * once if there's no plan yet, and sends no messages.
+ * @returns { acted, brain, resting } (brain: today's, or null)
+ */
+export async function step(userId, settings, { now = new Date(), source = "cron" } = {}) {
+  const tz = { timezone: settings.timezone, offsetMinutes: settings.timezone_offset_minutes };
+  const nowLocal = shiftToLocal(now, tz);
+  const hour = localHour(nowLocal);
+  const day = localDateISO(nowLocal);
+  const none = { acted: false, brain: null, resting: false };
+  if (!settings.brain_enabled) return none;
+  const resting = settings.rest_day_of_week != null && nowLocal.getUTCDay() === settings.rest_day_of_week;
+
+  const data = await load(userId);
+  const todayBefore = data.plans.find((p) => p.day === day)?.brain || null;
+  const newDay = hour >= NEW_DAY_HOUR;
+  const needsCalendar = !resting && newDay && !todayBefore?.closed && !todayBefore?.paused;
+  const end = settings.active_hours_end ?? 21;
+  const busy = needsCalendar ? await calendarToday(userId, end, now) : [];
+  const mind = inZone(tz, () => think({ data, settings, busy, now, dayKey: day }));
+  const common = { userId, settings, data, mind, busy, now, tz };
+
+  // Gone quiet: leave the days empty and the tasks alone. The come-back
+  // reminder (lib/comeback.js) has it from here, until there's a session or the
+  // app is opened.
+  const lastEnd = mind.history.at(-1)?.ended_at;
+  if (source === "cron" && !mind.running && mind.todaySessions.length === 0 && (!lastEnd || quietDays(lastEnd, now, tz, settings.rest_day_of_week ?? null) >= 2)) return { ...none, resting };
+
+  // Last night's day, if nothing closed it (the server slept, or work ran late).
+  if (newDay || !mind.running) {
+    const open = data.plans.find((p) => p.day < day && p.brain && !p.brain.closed && !p.brain.paused && now - new Date(`${p.day}T00:00:00Z`) < 3 * 86400000);
+    if (open && newDay) await closeDay({ ...common, day: open.day, brain: open.brain, late: true });
+  }
+  if (!newDay || resting) return { acted: false, brain: todayBefore, resting };
+
+  let brain = todayBefore;
+  if (brain?.paused || brain?.closed) return { acted: false, brain, resting };
+  if (!brain) {
+    const ready = source === "app" || mind.todaySessions.length > 0 || hour >= inZone(tz, () => wakeHour(mind.days, mind.start, mind.end));
+    if (!ready || hour >= Math.min(end, LATEST_CLOSE_HOUR)) return { ...none, resting };
+    brain = await makePlan({ ...common, day, quietly: source === "app" });
+    return { acted: Boolean(brain), brain, resting };
+  }
+  const rev = brain.rev;
+  if (hour >= Math.min(end, LATEST_CLOSE_HOUR)) {
+    if (source === "cron" && !mind.running) brain = await closeDay({ ...common, day, brain, late: false });
+  } else {
+    brain = await adjust({ ...common, day, brain });
+    if (source === "cron") brain = await remind({ ...common, day, brain });
+  }
+  return { acted: brain.rev !== rev, brain, resting };
+}
+
+/** What the app shows. */
+export async function brainState(userId, settings, { now = new Date(), brain = null, resting = false } = {}) {
+  const tz = { timezone: settings.timezone, offsetMinutes: settings.timezone_offset_minutes };
+  const day = localDateISO(shiftToLocal(now, tz));
+  const [{ rows: entries }, { rows: closed }] = await Promise.all([
+    pool.query(`SELECT id, to_char(day, 'YYYY-MM-DD') AS day, at, kind, text, why, undo IS NOT NULL AS can_undo, undone_at FROM brain_log WHERE user_id = $1 ORDER BY at DESC, id LIMIT 60`, [userId]),
+    pool.query(`SELECT brain->'closed' AS c FROM day_plans WHERE user_id = $1 AND brain ? 'closed' AND day > now() - interval '30 days' ORDER BY day DESC LIMIT 14`, [userId]),
+  ]);
+  const days = closed.map((r) => r.c);
+  return {
+    on: Boolean(settings.brain_enabled),
+    day,
+    resting,
+    today: brain && { target: brain.target, why: brain.why, blocks: brain.blocks, paused: Boolean(brain.paused), reached: Boolean(brain.reached), closed: brain.closed || null },
+    record: { ...aimRecord(days), blocksDone: days.reduce((a, d) => a + (d.blocksDone || 0), 0), blocks: days.reduce((a, d) => a + (d.blocks || 0), 0) },
+    log: entries,
+  };
+}
+
+/** Puts one thing back. Returns null when it can't be (already done, or changed since). */
+export async function undo(userId, id) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query(`SELECT * FROM brain_log WHERE id = $1 AND user_id = $2 AND undo IS NOT NULL AND undone_at IS NULL FOR UPDATE`, [id, userId]);
+    const u = rows[0]?.undo;
+    let ok = false;
+    if (u?.type === "task_due") {
+      const r = await client.query(`UPDATE tasks SET due_date = $3, updated_at = now() WHERE id = $1 AND user_id = $2 AND due_date = $4 AND status = 'open'`, [u.task_id, userId, u.from, u.to]);
+      ok = r.rowCount === 1;
+    }
+    if (ok) await client.query(`UPDATE brain_log SET undone_at = now() WHERE id = $1`, [id]);
+    await client.query("COMMIT");
+    return ok;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}

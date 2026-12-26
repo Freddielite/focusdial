@@ -27,6 +27,7 @@ test("on a real database: runs it, records it, and only once", async () => {
   const { rows } = await pool.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'sessions' AND column_name = 'pulled_minutes'");
   assert.equal(rows.length, 1);
   assert.deepEqual(await migrateUp(), []);
+  assert.equal(await migrateDown(), "025_brain.js");
   assert.equal(await migrateDown(), "024_comeback_nudge.js");
   assert.equal(await migrateDown(), "023_day_plans_rebuild.js");
   assert.equal(await migrateDown(), "022_session_predictions.js");
@@ -43,8 +44,9 @@ test("a day_plans table from another change is set aside, not lost, and plans wo
   const { c } = await signUp(srv.base);
   assert.equal((await c.get("/api/day-plans")).status, 500, "the live failure");
 
-  await pool.query("DELETE FROM schema_migrations WHERE version = '023'");
-  assert.deepEqual(await migrateUp(), ["023_day_plans_rebuild.js"]);
+  // 025 adds a column to the table, so it follows, as on the live database.
+  await pool.query("DELETE FROM schema_migrations WHERE version IN ('023', '025')");
+  assert.deepEqual(await migrateUp(), ["023_day_plans_rebuild.js", "025_brain.js"]);
   const today = new Date().toISOString().slice(0, 10);
   const block = { title: "Write", start: new Date().toISOString(), minutes: 25 };
   assert.equal((await c.put(`/api/day-plans/${today}`, { blocks: [block] })).status, 200);

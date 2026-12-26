@@ -38,6 +38,9 @@ import {
   getSettings,
   getQualityModel,
   getLearning,
+  getBrain,
+  pauseBrain,
+  undoBrain,
   listDayPlans,
   saveDayPlan,
   saveDayPins,
@@ -62,6 +65,7 @@ import { computeSessionImpact } from "./sessionImpact.js";
 import { learnPlanHabits, matchBlocks, mergePlan, toSavedBlocks } from "./dayReview.js";
 import { buildWeekPlan } from "./weekPlan.js";
 import { buildDayPlan } from "./dayPlan.js";
+import { brainToPlan } from "./brainPlan.js";
 import { minuteOfDay } from "./dialGeometry.js";
 import {
   initBackGesture,
@@ -94,7 +98,7 @@ import {
 import { useSuggestionDismissals } from "./hooks/useSuggestionDismissals.js";
 import { useDailyRitualSeen } from "./hooks/useDailyRitual.js";
 import Collapse from "./components/Collapse.jsx";
-import { learnDistractions, learnStopPoint } from "./focusLimits.js";
+import { learnDistractions, learnStopPoint, countSessions, MIN_COUNTED_SECONDS } from "./focusLimits.js";
 import { buildWorkLog, guessMinutes } from "./taskGuess.js";
 import TabPager from "./components/TabPager.jsx";
 
@@ -151,12 +155,6 @@ const TAB_ORDER = TABS.map((t) => t.id);
 
 const BREAK_DISMISSED_KEY = "focusdial-break-dismissed";
 
-// Sessions that count towards "your focus dips after the third" (same
-// minimum as focusLimits.js), plus the running one.
-const MIN_COUNTED_SECONDS = 5 * 60;
-function countSessions(sessions, running) {
-  return sessions.filter((s) => s.id !== running?.id && (new Date(s.ended_at) - new Date(s.started_at)) / 1000 >= MIN_COUNTED_SECONDS).length + (running ? 1 : 0);
-}
 
 function startOfToday() {
   const d = new Date();
@@ -328,6 +326,8 @@ export default function App({ user, onLogout, onUserUpdated }) {
   // saved copy from offline.js, with any unsynced actions laid over it).
   // Saved plans and week moves, one row per day (backend routes/dayPlans.js).
   const [dayPlans, setDayPlans] = useState([]);
+  // The brain: { on, today, log, record }. It lives on the server; this is what it last said.
+  const [brain, setBrain] = useState(null);
   function upsertDayPlan(row) {
     if (row?.day) setDayPlans((prev) => [...prev.filter((p) => p.day !== row.day), row].sort((a, b) => (a.day < b.day ? -1 : 1)));
   }
@@ -349,6 +349,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
     setPredictionScore(d.qualityModel?.score || null);
     if (d.learning) setLearning(d.learning);
     if (d.dayPlans) setDayPlans(d.dayPlans);
+    if (d.brain) setBrain(d.brain);
   }
 
   // Offline / instant open (offline.js): whether what's on screen is the
@@ -394,6 +395,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
           qualityModelData,
           learningData,
           dayPlanData,
+          brainData,
         ] = await Promise.all([
           listTags(),
           listTags(true),
@@ -420,6 +422,8 @@ export default function App({ user, onLogout, onUserUpdated }) {
           // Past plans and week moves: without them the plan still works, it
           // just has nothing to look back on.
           listDayPlans().catch(() => null),
+          // Without it the app plans the day itself, as before.
+          getBrain().catch(() => null),
         ]);
         const data = {
           tags: tagData,
@@ -435,6 +439,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
           qualityModel: qualityModelData,
           learning: learningData,
           dayPlans: dayPlanData,
+          brain: brainData,
         };
         freshRef.current = true;
         // What the server said, as the next saved copy; on screen, with
@@ -1257,6 +1262,64 @@ export default function App({ user, onLogout, onUserUpdated }) {
     };
   }, [history, liveSessions, deadlinesWithProgress, allTags, priorityRanking.tagTypicalSeconds, priorityRanking.tagEstimateStats, summary.todaySeconds, settings.daily_focus_goal_seconds, settings.active_hours_end, todayBusyBlocks, nowTick, rankingPeak, runningSession, settings.active_hours_start, planHabits, weekPlan, loggedTodayByTag, todayPlan, todaySessionsForPlan, guessByTask, stopPoint]);
 
+  // ---- The brain runs the day (backend lib/brain.js) ----
+  // It looks again after anything that could change the plan, and every few
+  // minutes while the app is open. It answers with the day as it now stands.
+  const planKey = useMemo(() => tasks.map((t) => `${t.id}${t.due_date}${t.estimate_minutes}`).join() + (runningSession?.id || ""), [tasks, runningSession?.id]);
+  // The switch decides at once; the server's answer follows.
+  const brainWanted = settings.brain_enabled === true;
+  const brainOn = brainWanted && Boolean(brain?.on);
+  const brainShown = useMemo(() => brain && { ...brain, on: brainOn }, [brain, brainOn]);
+  useEffect(() => {
+    if (!loaded || !brainWanted || offlineMode) return undefined;
+    const look = () => document.visibilityState === "visible" && getBrain().then(setBrain).catch(() => {});
+    const soon = setTimeout(look, 1500);
+    const often = setInterval(look, 4 * 60000);
+    return () => {
+      clearTimeout(soon);
+      clearInterval(often);
+    };
+  }, [loaded, brainWanted, offlineMode, historyLen, planKey]);
+  const brainToday = brainOn && brain.day === localDayKey(new Date(nowTick)) && brain.today && !brain.today.paused && !brain.today.closed ? brain.today : null;
+  // The one plan everything draws: the brain's if it's in charge, else dayPlan.js.
+  const planFor = useMemo(
+    () => (ranked, { own = false } = {}) => {
+      const local = buildDayPlan({ ...planInputs, ranked });
+      if (!brainToday || own) return local;
+      return brainToPlan({
+        brain: brainToday,
+        local,
+        ranked,
+        tags: allTags,
+        sessions: todaySessionsForPlan,
+        openTasks: tasks,
+        now: planInputs.now,
+        goalSeconds: settings.daily_focus_goal_seconds,
+        todaySeconds: summary.todaySeconds,
+      });
+    },
+    [planInputs, brainToday, allTags, todaySessionsForPlan, tasks, settings.daily_focus_goal_seconds, summary.todaySeconds]
+  );
+  async function brainAction(run, failed) {
+    try {
+      setBrain(await run());
+      return true;
+    } catch (err) {
+      toast({ title: failed, body: err.message, tone: "danger" });
+      return false;
+    }
+  }
+  const brainActions = {
+    turnOn: async () => {
+      await updateSetting("brain_enabled", true);
+      await brainAction(getBrain, "Couldn't reach the brain");
+    },
+    pause: (paused) => brainAction(() => pauseBrain(paused), "Couldn't change that"),
+    undo: async (id) => {
+      if (await brainAction(() => undoBrain(id), "Couldn't undo that")) refreshTasks();
+    },
+  };
+
   // The home-screen widget and Quick Settings tile (native.js): today's
   // total, what's next, and what a one-tap Start should use (the tag of
   // your last session, today's length). Sent only when it changes;
@@ -1270,7 +1333,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
   // The day dial widget: [from minute, to minute, colour, 1 if planned], as
   // a string so it's only resent when a block really moves.
   const widgetDial = useMemo(() => {
-    const plan = buildDayPlan({ ...planInputs, ranked: priorityRanking.ranked });
+    const plan = planFor(priorityRanking.ranked);
     const seg = (a, b, c, p) => [Math.round(minuteOfDay(a, planInputs.now)), Math.round(minuteOfDay(b, planInputs.now)), c || "#a39b8e", p];
     return JSON.stringify({
       segments: [
@@ -1281,7 +1344,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
       ],
       peak: rankingPeak ? [rankingPeak.startHour, rankingPeak.endHour] : null,
     });
-  }, [planInputs, priorityRanking.ranked, todaySessionsForPlan, runningSession, rankingPeak]);
+  }, [planFor, planInputs, priorityRanking.ranked, todaySessionsForPlan, runningSession, rankingPeak]);
   useEffect(() => {
     if (!loaded) return;
     const tag = allTags.find((t) => t.id === lastTagId) || null;
@@ -1368,7 +1431,8 @@ export default function App({ user, onLogout, onUserUpdated }) {
   useEffect(() => {
     if (!loaded || dailyRitualMode) return;
     const hour = new Date(nowTick).getHours();
-    if (hour < EVENING_HOUR && !morningSeenToday) setDailyRitualMode("morning");
+    // With the brain on the day is already planned; the sheet stays one tap away.
+    if (hour < EVENING_HOUR && !morningSeenToday && !settings.brain_enabled) setDailyRitualMode("morning");
     else if (hour >= EVENING_HOUR && !eveningSeenToday) setDailyRitualMode("evening");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded]);
@@ -1968,6 +2032,10 @@ export default function App({ user, onLogout, onUserUpdated }) {
                 todaySessionCount={todaySessions.length}
                 priorityRanking={priorityRanking}
                 planInputs={planInputs}
+                planFor={planFor}
+                brain={brainShown}
+                brainInCharge={!!brainToday}
+                brainActions={brainActions}
                 getSessionImpact={getSessionImpact}
                 getStopNote={getStopNote}
                 workLog={workLog}
@@ -2148,7 +2216,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
             todaySessions={todaySessions}
             googleConnected={googleConnected}
             busyBlocks={todayBusyBlocks}
-            planInputs={planInputs}
+            planFor={planFor}
             ranked={priorityRanking.ranked}
             savedPlan={todayPlan}
             openTasks={tasks}

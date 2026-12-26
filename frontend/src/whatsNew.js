@@ -2,20 +2,20 @@
 // announcing (the date works); keep it to a few short, plain lines - the
 // full history lives in CHANGES.md.
 export const WHATS_NEW = {
-  id: "2026-12-26-e",
+  id: "2026-12-26-f",
   title: "What's new",
   items: [
     {
-      title: "Where today is heading",
-      body: "Today shows how much you'll likely do, your chance of reaching the goal, and what one more hour would change.",
+      title: "The brain can run your day",
+      body: "It sets an aim, plans your blocks, changes the plan as your day changes, and closes the evening. Turn it on from Today.",
     },
     {
-      title: "Odds for your week and deadlines",
-      body: "Plan and Deadlines show a real chance, worked out from how your days actually go.",
+      title: "Everything it does is on record",
+      body: "Tap the brain card to see what it did and why. Undo a moved task, or take over for the day.",
     },
     {
-      title: "Stopping early is fine",
-      body: "If a session length is just a rough number for you, the app no longer counts stopping before it as a miss.",
+      title: "Bring me back",
+      body: "After a few quiet days the app reminds you, less and less often, then stops.",
     },
   ],
 };

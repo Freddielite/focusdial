@@ -2,7 +2,6 @@ import { useMemo, useState } from "react";
 import { startSession } from "../offline.js";
 import { useDeviceName } from "../hooks/useDeviceName.js";
 import { formatDuration } from "../format.js";
-import { buildDayPlan } from "../dayPlan.js";
 import { reviewDay } from "../dayReview.js";
 import DayReview from "./DayReview.jsx";
 import Sheet from "./Sheet.jsx";
@@ -27,7 +26,7 @@ export default function DailyPlanModal({
   todaySessions,
   googleConnected,
   busyBlocks,
-  planInputs,
+  planFor,
   ranked,
   onSessionStarted,
   savedPlan = null,
@@ -41,7 +40,7 @@ export default function DailyPlanModal({
   const [error, setError] = useState("");
 
   // The same plan the day dial draws (dayPlan.js), with real times.
-  const plan = useMemo(() => buildDayPlan({ ...planInputs, ranked: ranked || [] }), [planInputs, ranked]);
+  const plan = useMemo(() => planFor(ranked || []), [planFor, ranked]);
   const picks = plan.blocks;
   // Frozen when the sheet opens, so carrying a task over doesn't rewrite the
   // row it was on.

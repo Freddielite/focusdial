@@ -238,11 +238,12 @@ accountRouter.get("/account/export", async (req, res) => {
     // What the app learned about how you work, and what it learned it from.
     learned_models: (await q(`SELECT model, completion_model, trained_at FROM quality_models WHERE user_id = $1`))[0] || null,
     learned_preferences: (await q(`SELECT nextup, corrections, updated_at FROM user_models WHERE user_id = $1`))[0] || null,
-    day_plans: await q(`SELECT to_char(day, 'YYYY-MM-DD') AS day, blocks, planned_at, pins FROM day_plans WHERE user_id = $1 ORDER BY day`),
+    day_plans: await q(`SELECT to_char(day, 'YYYY-MM-DD') AS day, blocks, planned_at, pins, brain FROM day_plans WHERE user_id = $1 ORDER BY day`),
     session_predictions: await q(
       `SELECT session_id, made_at, planned_minutes, p_focus, usual_focus, focus_kind, p_finish, usual_finish, finish_kind
        FROM session_predictions WHERE user_id = $1 ORDER BY made_at`
     ),
+    brain_log: await q(`SELECT day, at, kind, text, why, undone_at FROM brain_log WHERE user_id = $1 ORDER BY at`),
     learning_events: await q(`SELECT kind, payload, created_at FROM learning_events WHERE user_id = $1 ORDER BY created_at`),
   };
   if (missing.length) data.not_included = missing;

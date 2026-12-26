@@ -1,0 +1,294 @@
+// COPY of frontend/src - do not edit here. See backend/scripts/sync-brain.mjs.
+// The brain's judgement: what to aim for today, what goes where, and when the
+// plan has to change (HANDOVER "The brain runs the day"). Pure, and shared: the
+// server runs a copy (backend/src/brain/shared) and is the only one that makes
+// or changes a plan; the app draws the result with brainToPlan. After editing,
+// run `node backend/scripts/sync-brain.mjs`; a test fails if the copy is stale.
+//
+// Tests: test/brain-plan.test.js.
+
+import { breakAfter, buildDayPlan, freeGaps } from "./dayPlan.js";
+import { reviewDay } from "./dayReview.js";
+import { MIN_DAYS, todayOdds } from "./dayOdds.js";
+
+const MIN = 60000;
+const GRID = 15; // minutes
+export const MAX_BRAIN_BLOCKS = 6;
+export const MIN_FOCUS_MINUTES = 15;
+const WORKED_MINUTES = 20;
+// A block nobody started this long after its time has been missed.
+export const LATE_AFTER_MINUTES = 20;
+// The plan may differ from what's still needed by this much before it's redone.
+const DRIFT_MINUTES = 25;
+
+const round10 = (m) => Math.round(m / 10) * 10;
+const median = (v) => {
+  const s = [...v].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : null;
+};
+
+// ---------------------------------------------------------------------
+// What this person's days look like (days: dayOdds.js prepareDays)
+// ---------------------------------------------------------------------
+/** 24 numbers, 1 for the busiest hour: how much gets done in each. */
+export function hourWeights(days) {
+  const out = new Array(24).fill(0);
+  days.forEach((d, i) => {
+    const w = 0.5 ** (i / 30);
+    for (const [a, b] of d.parts)
+      for (let h = Math.floor(a / 60); h < 24 && h * 60 < b; h++) out[h] += w * Math.max(0, Math.min(b, (h + 1) * 60) - Math.max(a, h * 60));
+  });
+  const top = Math.max(...out);
+  return top > 0 ? out.map((v) => v / top) : out;
+}
+
+/** The hour to have the plan ready: one before days usually start. */
+export function wakeHour(days, startHour, endHour) {
+  const firsts = days
+    .slice(0, 30)
+    .map((d) => d.parts.filter(([a, b, here]) => here && b - a >= 5).map(([a]) => a))
+    .filter((v) => v.length)
+    .map((v) => Math.min(...v) / 60);
+  const usual = firsts.length ? Math.floor(median(firsts)) - 1 : startHour;
+  return Math.max(startHour, Math.min(usual, endHour - 4, 12));
+}
+
+/** The tag most used lately and a usual session's length, for focus time that
+ *  has no task. sessions: finished, any order. */
+export function usualSession(sessions) {
+  const recent = sessions
+    .filter((s) => s.ended_at && new Date(s.ended_at) - new Date(s.started_at) >= 10 * MIN)
+    .sort((a, b) => new Date(b.started_at) - new Date(a.started_at))
+    .slice(0, 100);
+  const count = new Map();
+  for (const s of recent) if (s.tag_id) count.set(s.tag_id, (count.get(s.tag_id) || 0) + 1);
+  const tagId = [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  const m = median(recent.map((s) => (new Date(s.ended_at) - new Date(s.started_at)) / MIN)) ?? 45;
+  return { tagId, minutes: Math.max(25, Math.min(60, Math.round(m / 5) * 5)) };
+}
+
+// ---------------------------------------------------------------------
+// The aim
+// ---------------------------------------------------------------------
+/** How the last aims went. closed: [{ target, done }], newest first. */
+export function aimRecord(closed) {
+  const last = closed.filter((c) => c && c.target > 0).slice(0, 14);
+  return { days: last.length, hit: last.filter((c) => c.done >= c.target * 0.95).length };
+}
+
+/**
+ * Minutes to aim for today: a little more than a usual day on which any real
+ * work was done (days off would drag it down to nothing), never more than the
+ * goal. When past aims were mostly missed it comes down to the likely day;
+ * when nearly all were reached it goes up. Without two weeks of days: the goal,
+ * but no more than two hours, so the first plans can be kept.
+ */
+export function chooseAim({ days, minute = 0, done = 0, goalMinutes = null, record = { days: 0, hit: 0 } }) {
+  const worked = days.filter((d) => d.total >= WORKED_MINUTES);
+  const o = worked.length >= MIN_DAYS ? todayOdds(worked, { minute, done, goalMinutes }) : null;
+  if (!o) return { minutes: Math.max(round10(done) + 30, Math.min(goalMinutes || 120, 120)), why: "start" };
+  const rate = record.days >= 5 ? record.hit / record.days : null;
+  const reach = rate == null ? 0.33 : rate < 0.4 ? 0 : rate > 0.8 ? 0.66 : 0.33;
+  let minutes = round10(o.mid + (o.high - o.mid) * reach);
+  minutes = Math.max(minutes, round10(done) + 30, 30);
+  if (goalMinutes && minutes >= goalMinutes) return { minutes: goalMinutes, why: "goal" };
+  return { minutes, why: rate == null ? "likely" : rate < 0.4 ? "easier" : rate > 0.8 ? "harder" : "likely" };
+}
+
+// ---------------------------------------------------------------------
+// Placing blocks
+// ---------------------------------------------------------------------
+// Gives blocks start times, in the order they come: at the hours this person
+// really works, inside the free gaps, with breaks between. Tries every quarter
+// of an hour (dynamic programming), so an early block never crowds out a later
+// one. Blocks that can't fit are left off the end.
+export function placeBlocks(blocks, { from, to, busy = [], weights }) {
+  const step = GRID * MIN;
+  const first = Math.ceil(from / step) * step;
+  const gaps = freeGaps(first, to, busy);
+  const slots = Math.max(0, Math.floor((to - first) / step));
+  const flat = !weights?.some((w) => w > 0);
+  const worth = (start, minutes) => {
+    if (flat) return 0;
+    let sum = 0;
+    for (let m = 0; m < minutes; m += 5) sum += weights[new Date(start + m * MIN).getHours()];
+    return sum / Math.ceil(minutes / 5);
+  };
+  for (let n = blocks.length; n > 0; n--) {
+    // best[i][g]: the best worth of blocks i.. when none starts before slot g.
+    const best = Array.from({ length: n + 1 }, (_, i) => new Array(slots + 2).fill(i === n ? 0 : -Infinity));
+    const pick = Array.from({ length: n }, () => new Array(slots + 2).fill(-1));
+    for (let i = n - 1; i >= 0; i--) {
+      const { minutes } = blocks[i];
+      const taken = Math.ceil((minutes + breakAfter(minutes)) / GRID);
+      for (let g = slots; g >= 0; g--) {
+        best[i][g] = best[i][g + 1];
+        pick[i][g] = pick[i][g + 1];
+        const start = first + g * step;
+        const end = start + minutes * MIN;
+        if (!gaps.some((x) => start >= x.start && end <= x.end)) continue;
+        // Later is riskier: a block left for the evening has no second chance.
+        const v = worth(start, minutes) - 0.25 * (g / Math.max(1, slots)) + best[i + 1][Math.min(slots + 1, g + taken)];
+        if (v >= best[i][g] && v > -Infinity) {
+          best[i][g] = v;
+          pick[i][g] = g;
+        }
+      }
+    }
+    if (best[0][0] === -Infinity) continue;
+    const out = [];
+    let g = 0;
+    for (let i = 0; i < n; i++) {
+      const at = pick[i][g];
+      out.push({ ...blocks[i], start: new Date(first + at * step).toISOString() });
+      g = Math.min(slots + 1, at + Math.ceil((blocks[i].minutes + breakAfter(blocks[i].minutes)) / GRID));
+    }
+    return out;
+  }
+  return [];
+}
+
+/**
+ * The blocks still to come, for `aim` minutes in all today.
+ * inputs: what dayPlan.js takes (deadlines, tags, estimates, limits, now...).
+ * usual:  usualSession(). Time no task covers becomes plain focus time.
+ */
+export function planBlocks({ ranked, inputs, aim, done, weights, usual, blocksBehind = 0 }) {
+  const need = aim - done;
+  if (need < 10) return [];
+  const local = buildDayPlan({ ...inputs, ranked, running: null, todaySeconds: done * 60, dailyGoalSeconds: aim * 60, preferredMinutes: null, openEnded: false });
+  const items = local.blocks.map((b) => ({ title: b.title, kind: b.kind, task_id: b.taskId, tag_id: b.tagId, minutes: b.minutes }));
+  let max = MAX_BRAIN_BLOCKS;
+  if (inputs.maxBlocks != null) max = Math.min(max, Math.max(1, inputs.maxBlocks - blocksBehind));
+  if (inputs.sessionsBeforeDip != null) max = Math.min(max, Math.max(1, inputs.sessionsBeforeDip));
+  let left = need - items.reduce((a, b) => a + b.minutes, 0);
+  const tag = (inputs.tags || []).find((t) => t.id === usual.tagId);
+  while (left >= MIN_FOCUS_MINUTES && items.length < max) {
+    // Two blocks rather than one and a scrap.
+    const minutes = left <= usual.minutes * 1.4 ? Math.max(MIN_FOCUS_MINUTES, Math.min(90, Math.round(left / 5) * 5)) : usual.minutes;
+    items.push({ title: tag ? tag.name : "Focus time", kind: "focus", task_id: null, tag_id: tag?.id ?? null, minutes });
+    left -= minutes;
+  }
+  const now = inputs.now.getTime();
+  const from = Math.max(now + 5 * MIN, new Date(inputs.now).setHours(inputs.dayStartHour ?? 0, 0, 0, 0));
+  const to = new Date(inputs.now).setHours(inputs.dayEndHour || 24, 0, 0, 0);
+  return placeBlocks(items.slice(0, max), { from, to, busy: inputs.busyBlocks || [], weights });
+}
+
+// ---------------------------------------------------------------------
+// Has the plan come apart?
+// ---------------------------------------------------------------------
+const endOf = (b) => new Date(b.start).getTime() + b.minutes * MIN;
+
+/** Splits the day's blocks: `pending` can still be done, the rest is behind. */
+export function splitBlocks(blocks, sessions, openTasks, now) {
+  const { rows } = reviewDay({ blocks, sessions, openTasks, now });
+  const pending = [];
+  const behind = [];
+  rows.forEach((r, i) => (r.status === "done" || endOf(r) <= now.getTime() ? behind : pending).push({ block: blocks[i], status: r.status, logged: r.loggedSeconds }));
+  return { pending, behind, done: rows.filter((r) => r.status === "done").length };
+}
+
+/**
+ * Why the plan needs redoing, or null.
+ *   { kind: "late", title } a block's time came and went
+ *   { kind: "busy", title } something in the calendar is in the way
+ *   { kind: "done" }        a planned task is already finished
+ *   { kind: "new", title }  something due today isn't in the plan
+ *   { kind: "ahead" | "short" } what's logged no longer matches
+ */
+export function whyReplan({ blocks, aim, done, sessions, openTasks, busy = [], dueToday = [], sessionChanged = false, now }) {
+  const t = now.getTime();
+  const { pending, behind } = splitBlocks(blocks, sessions, openTasks, now);
+  const open = new Set(openTasks.map((x) => x.id));
+  const missed = [...pending.filter((p) => t - new Date(p.block.start).getTime() >= LATE_AFTER_MINUTES * MIN && p.logged < 60), ...behind.filter((p) => p.status === "missed" && !p.block.dropped)];
+  if (missed.length) return { kind: "late", title: missed[0].block.title, count: missed.length };
+  const clash = pending.find((p) => busy.some((b) => new Date(b.start) < endOf(p.block) && new Date(b.end) > new Date(p.block.start)));
+  if (clash) return { kind: "busy", title: clash.block.title };
+  // Finished ahead of its time: its place in the day is free again.
+  if (behind.some((p) => p.block.task_id && !open.has(p.block.task_id) && !p.block.dropped && new Date(p.block.start).getTime() > t)) return { kind: "done" };
+  const fresh = dueToday.find((x) => !blocks.some((b) => b.task_id === x.id));
+  if (fresh) return { kind: "new", title: fresh.title };
+  if (sessionChanged) {
+    const gap = pending.reduce((a, p) => a + p.block.minutes - Math.min(p.block.minutes, p.logged / 60), 0) - Math.max(0, aim - done);
+    if (gap > DRIFT_MINUTES) return { kind: "ahead" };
+    if (gap < -DRIFT_MINUTES) return { kind: "short" };
+  }
+  return null;
+}
+
+/** Did a new plan really change anything a person would notice? */
+export function samePlan(a, b) {
+  return a.length === b.length && a.every((x, i) => x.title === b[i].title && x.minutes === b[i].minutes && Math.abs(new Date(x.start) - new Date(b[i].start)) < GRID * MIN);
+}
+
+// ---------------------------------------------------------------------
+// Unfinished work
+// ---------------------------------------------------------------------
+/** The first of the next seven days with room for `minutes` more, or tomorrow
+ *  if none has. load: Map day key -> minutes already due that day. */
+export function dayWithRoom({ tomorrow, minutes, load, usualDay, restDay = null }) {
+  let fallback = null;
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate() + i);
+    if (d.getDay() === restDay) continue;
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    fallback ||= key;
+    if ((load.get(key) || 0) + minutes <= usualDay) return key;
+  }
+  return fallback;
+}
+
+// ---------------------------------------------------------------------
+// In the app
+// ---------------------------------------------------------------------
+/**
+ * The brain's blocks in the shape buildDayPlan returns, so the dial, Next up,
+ * the Start card and the widget all draw them without knowing the difference.
+ * local: buildDayPlan's own result, for task sizes and the day's end.
+ */
+export function brainToPlan({ brain, local, ranked = [], tags = [], sessions = [], openTasks = [], now = new Date(), goalSeconds = null, todaySeconds = 0 }) {
+  const { pending } = splitBlocks(brain.blocks, sessions, openTasks, now);
+  const entryOf = new Map(ranked.map((e) => [e.task.id, e]));
+  const tagOf = new Map(tags.map((t) => [t.id, t]));
+  const sizes = new Map(local.sizes);
+  const blocks = pending.map(({ block: b }, i) => {
+    const entry = entryOf.get(b.task_id) || null;
+    const start = new Date(b.start).getTime();
+    if (b.task_id) sizes.set(b.task_id, b.minutes);
+    return {
+      id: b.task_id ? `task-${b.task_id}` : `${b.kind}-${b.tag_id || "any"}-${start}`,
+      kind: b.kind,
+      entry,
+      taskId: b.task_id,
+      tagId: b.tag_id,
+      title: b.title,
+      minutes: b.minutes,
+      startMinutes: b.minutes,
+      partial: false,
+      reason: entry?.reason || (b.kind === "deadline" ? "Today's share of this deadline" : "Time set aside for focus"),
+      score: entry?.score ?? 0,
+      lead: i === 0,
+      color: tagOf.get(b.tag_id)?.color || null,
+      tagName: tagOf.get(b.tag_id)?.name || null,
+      start,
+      end: start + b.minutes * MIN,
+      inPeak: false,
+    };
+  });
+  const projectedSeconds = todaySeconds + blocks.reduce((a, b) => a + b.minutes * 60, 0);
+  return {
+    ...local,
+    byBrain: true,
+    blocks,
+    sizes,
+    heldTo: null,
+    heldBy: null,
+    reason: blocks.length ? null : todaySeconds >= brain.target * 60 * 0.95 ? "aim-met" : "day-over",
+    finishAt: blocks.length ? blocks[blocks.length - 1].end : null,
+    projectedSeconds,
+    goalReached: goalSeconds > 0 && projectedSeconds >= goalSeconds,
+    missingSeconds: goalSeconds > 0 ? Math.max(0, goalSeconds - projectedSeconds) : 0,
+  };
+}

@@ -86,3 +86,10 @@ export function learnDistractions(history = [], tags = [], now = new Date()) {
   }
   return tag || minute ? { tag, minute, sessions: pulled.length } : null;
 }
+
+// Sessions that count towards "your focus dips after the third", plus the
+// running one.
+export const MIN_COUNTED_SECONDS = 5 * 60;
+export function countSessions(sessions, running) {
+  return sessions.filter((s) => s.id !== running?.id && (new Date(s.ended_at) - new Date(s.started_at)) / 1000 >= MIN_COUNTED_SECONDS).length + (running ? 1 : 0);
+}

@@ -1,5 +1,22 @@
 # FocusDial upgrade: what changed
 
+## Round 13: the brain runs the day (push only; off until turned on)
+
+- **Turn it on** from Today or Settings, Focus goals. The server then plans the
+  morning, changes the plan as the day changes, reminds you as a block begins (two
+  a day at most) and closes the evening (`backend/src/lib/brain.js`, migration 025).
+- **The aim** is a little more than your usual working day, at most your goal, and
+  gets easier or harder with how the last ones went (`frontend/src/brainPlan.js`).
+- **Blocks sit at the hours you usually work**, around your calendar. Time with no
+  task is planned as focus time.
+- **The plan is redone** when a block is missed, something in the calendar is in
+  the way, a task is finished early, one falls due, or a session changes the sums.
+- **Unfinished tasks move to a day with room.** Never a deadline, a goal, a budget
+  or a repeating task.
+- **"What I did"** lists every action and why, with Undo for moved tasks, how often
+  aims were reached, and "I'll run today myself".
+- "Usual times" and "Time to refocus" messages stay off while the brain is on.
+
 ## Round 12: coming back, and a forecast that isn't blank (push only)
 
 - **Come-back reminder** (`lib/comeback.js`, migration 024): after 2 quiet days,

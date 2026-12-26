@@ -1,0 +1,235 @@
+// The brain runs the day, end to end against real Postgres: whole days, tick
+// by tick (lib/brain.js). The planning itself is tested in
+// frontend/test/brain-plan.test.js.
+import { test, before, after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { startServer, signUp, pool } from "./helpers.js";
+import { _setBrainCalendarForTests, inZone, step } from "../src/lib/brain.js";
+import { _setFcmSenderForTests } from "../src/lib/fcm.js";
+import { stale } from "../scripts/sync-brain.mjs";
+
+let srv;
+let calendar = [];
+const sent = [];
+before(async () => {
+  srv = await startServer();
+  _setBrainCalendarForTests(async () => calendar);
+  _setFcmSenderForTests(async (m) => {
+    sent.push(m.notification);
+    return { successCount: m.tokens.length, responses: m.tokens.map(() => ({ success: true })) };
+  });
+});
+after(async () => {
+  _setBrainCalendarForTests(null);
+  _setFcmSenderForTests(null);
+  await srv.close();
+});
+beforeEach(() => {
+  calendar = [];
+  sent.length = 0;
+});
+
+// Lagos (UTC+1). Monday 14 Dec 2026 is "today" unless said otherwise.
+const at = (day, hour, minute = 0) => new Date(Date.UTC(2026, 11, day, hour - 1, minute));
+const local = (iso) => new Date(new Date(iso).getTime() + 3600000).toISOString().slice(11, 16);
+
+async function person({ days = 30, settings = {} } = {}) {
+  const { c, user } = await signUp(srv.base);
+  await c.put("/api/settings", { timezone: "Africa/Lagos", active_hours_start: 8, active_hours_end: 21, daily_focus_goal_seconds: 14400, brain_enabled: true, ...settings });
+  const tag = (await c.post("/api/tags", { name: "Dev" })).body.id;
+  // Every day: 10:00-11:00 and 15:00-16:00, some days 19:00-20:00 too.
+  for (let d = 1; d <= days; d++)
+    for (const h of d % 3 ? [10, 15] : [10, 15, 19]) await add(user.id, new Date(at(14, h).getTime() - d * 86400000), 60, tag);
+  await pool.query(`INSERT INTO native_push_tokens (user_id, token) VALUES ($1, $2)`, [user.id, `tok-${user.id}`]);
+  const row = async () => (await pool.query(`SELECT s.*, u.display_name FROM settings s JOIN users u ON u.id = s.user_id WHERE s.user_id = $1`, [user.id])).rows[0];
+  return {
+    c,
+    user,
+    tag,
+    run: async (now, source) => step(user.id, await row(), { now, source }),
+    log: async () => (await pool.query(`SELECT kind, text, why FROM brain_log WHERE user_id = $1 ORDER BY at, id`, [user.id])).rows,
+  };
+}
+async function add(userId, start, minutes, tagId = null, taskId = null) {
+  await pool.query(`INSERT INTO sessions (user_id, started_at, ended_at, source, tag_id, task_id) VALUES ($1, $2, $3, 'timer', $4, $5)`, [userId, start, new Date(start.getTime() + minutes * 60000), tagId, taskId]);
+}
+const day = async (p, d, from, to, every = 10) => {
+  for (let t = at(d, from).getTime(); t < at(d, to).getTime(); t += every * 60000) await p.run(new Date(t));
+};
+
+test("the server's copy of the planning code is up to date", () => {
+  assert.deepEqual(stale(), [], "run: node backend/scripts/sync-brain.mjs");
+});
+
+test("thinking in someone's zone leaves the server's alone", () => {
+  const t = new Date("2026-12-14T20:00:00Z");
+  const before = t.getHours();
+  assert.equal(inZone({ timezone: "Africa/Lagos" }, () => t.getHours()), 21);
+  assert.equal(inZone({ timezone: "Asia/Tokyo" }, () => t.getHours()), 5);
+  assert.equal(inZone({ timezone: "Not/AZone", offsetMinutes: -300 }, () => t.getHours()), 15);
+  assert.throws(() => inZone({ timezone: "Asia/Tokyo" }, () => { throw new Error("x"); }));
+  assert.equal(t.getHours(), before);
+});
+
+test("off means off", async () => {
+  const p = await person({ settings: { brain_enabled: false } });
+  await day(p, 14, 8, 22, 60);
+  assert.equal(sent.length, 0);
+  assert.deepEqual(await p.log(), []);
+});
+
+test("a good day: planned in the morning, left alone while it goes well, closed at night", async () => {
+  const p = await person();
+  assert.equal((await p.run(at(14, 8))).brain, null, "too early: days usually start at 10");
+  const { brain } = await p.run(at(14, 9));
+  assert.ok(brain.target >= 120 && brain.target <= 240, `${brain.target}`);
+  assert.equal(local(brain.blocks[0].start), "10:00", "at an hour this person works");
+  assert.deepEqual(sent.map((s) => s.title), ["Your day is planned"]);
+  assert.match(sent[0].body, /Aim for .* today\. First: Dev at 10:00/i);
+
+  // Works each block as planned.
+  let logged = 0;
+  for (const b of brain.blocks) {
+    await add(p.user.id, new Date(b.start), b.minutes, p.tag);
+    logged += b.minutes;
+    await p.run(new Date(new Date(b.start).getTime() + b.minutes * 60000 + 60000));
+  }
+  assert.ok(logged >= brain.target * 0.95);
+  const kinds = (await p.log()).map((l) => l.kind);
+  assert.deepEqual(kinds, ["plan", "reached"], "nothing to fix, so nothing changed");
+  await p.run(at(14, 21));
+  await p.run(at(14, 21, 10));
+  const close = (await p.log()).at(-1);
+  assert.equal(close.kind, "close");
+  assert.match(close.text, /^Aim reached: /);
+  assert.equal(sent.at(-1).title, "Your day is closed");
+  assert.equal(sent.length, 2, "one morning, one evening");
+});
+
+test("a bad day: every missed block is moved, messages stay few, and it ends", async () => {
+  const p = await person();
+  await day(p, 14, 8, 24);
+  const log = await p.log();
+  const replans = log.filter((l) => l.kind === "replan");
+  assert.ok(replans.length >= 2 && replans.length <= 14, `${replans.length} changes`);
+  assert.match(replans[0].why, /didn't start on time|passed without/);
+  assert.equal(log.filter((l) => l.kind === "message").length, 2);
+  assert.equal(sent.length, 4, sent.map((s) => s.title).join(" / "));
+  assert.match(sent.at(-1).body, /Nothing logged today\. Worked without the timer\?/i);
+  const { rows } = await pool.query(`SELECT blocks, brain FROM day_plans WHERE user_id = $1`, [p.user.id]);
+  assert.equal(rows[0].brain.closed.done, 0);
+  assert.equal(rows[0].brain.closed.blocks, rows[0].blocks.length, "judged against the first plan");
+  // Every block it ever planned was in the future and inside the active hours.
+  for (const b of rows[0].brain.blocks) assert.ok(local(b.start) >= "08:00" && local(b.start) < "21:00");
+});
+
+test("the calendar, a finished task and a task due today all change the plan", async () => {
+  const p = await person();
+  const report = (await p.c.post("/api/tasks", { title: "Report", tag_id: p.tag, estimate_minutes: 60, due_date: "2026-12-16" })).body;
+  const first = (await p.run(at(14, 9))).brain;
+  assert.equal(first.blocks[0].title, "Report");
+  calendar = [{ title: "Call", start: at(14, 10).toISOString(), end: at(14, 11, 30).toISOString() }];
+  const moved = (await p.run(at(14, 9, 10))).brain;
+  assert.ok(new Date(moved.blocks[0].start) >= at(14, 11, 30));
+  await p.c.patch(`/api/tasks/${report.id}`, { status: "done" });
+  const without = (await p.run(at(14, 9, 20))).brain;
+  assert.ok(!without.blocks.some((b) => b.title === "Report" && !b.dropped));
+  assert.ok(without.blocks.filter((b) => !b.dropped).reduce((a, b) => a + b.minutes, 0) >= without.target - 15, "its place is filled");
+  await p.c.post("/api/tasks", { title: "Invoice", tag_id: p.tag, estimate_minutes: 30, due_date: "2026-12-14" });
+  const withNew = (await p.run(at(14, 9, 30))).brain;
+  assert.ok(withNew.blocks.some((b) => b.title === "Invoice"));
+  const again = await p.run(at(14, 9, 40));
+  assert.equal(again.brain.rev, withNew.rev, "settled");
+  assert.deepEqual((await p.log()).filter((l) => l.kind === "replan").map((l) => l.why), ["Something in your calendar is in the way of “Report”.", "You finished a planned task.", "“Invoice” is due today and wasn't in the plan."]);
+});
+
+test("evening: unfinished tasks go to days with room; repeating and deadline ones stay; undo works once", async () => {
+  const p = await person({ settings: { rest_day_of_week: 2 } });
+  const mk = async (title, extra = {}) => (await p.c.post("/api/tasks", { title, tag_id: p.tag, estimate_minutes: 100, due_date: "2026-12-14", ...extra })).body.id;
+  const [a, b] = [await mk("A"), await mk("B")];
+  const daily = await mk("Daily", { recurrence: "daily" });
+  const done = await mk("Done");
+  await p.run(at(14, 9));
+  await p.c.patch(`/api/tasks/${done}`, { status: "done" });
+  await p.run(at(14, 21));
+  const due = async (id) => (await pool.query(`SELECT due_date::text AS d FROM tasks WHERE id = $1`, [id])).rows[0].d;
+  assert.deepEqual([await due(a), await due(b)].sort(), ["2026-12-16", "2026-12-17"], "Tuesday is the rest day, and one day can't hold both");
+  assert.equal(await due(daily), "2026-12-14");
+  assert.equal(await due(done), "2026-12-14");
+
+  const state = (await p.c.get("/api/brain")).body;
+  const move = state.log.find((l) => l.text.includes("“A”"));
+  assert.match(move.text, /^Moved “A” to (Wednesday|Thursday)\.$/);
+  assert.equal((await p.c.post(`/api/brain/undo/${move.id}`)).status, 200);
+  assert.equal(await due(a), "2026-12-14");
+  assert.equal((await p.c.post(`/api/brain/undo/${move.id}`)).status, 409, "only once");
+  const other = await signUp(srv.base);
+  const moveB = state.log.find((l) => l.text.includes("“B”"));
+  assert.equal((await other.c.post(`/api/brain/undo/${moveB.id}`)).status, 409, "not someone else's");
+  await p.c.patch(`/api/tasks/${b}`, { due_date: "2026-12-30" });
+  assert.equal((await p.c.post(`/api/brain/undo/${moveB.id}`)).status, 409, "you've changed it since");
+});
+
+test("two at once: one plan, one message", async () => {
+  const p = await person();
+  await Promise.all([p.run(at(14, 9)), p.run(at(14, 9)), p.run(at(14, 9), "app")]);
+  assert.equal((await p.log()).length, 1);
+  assert.ok(sent.length <= 1);
+});
+
+test("while a session runs it keeps still; the rest day and quiet days are left alone", async () => {
+  const p = await person();
+  await p.run(at(14, 9));
+  await pool.query(`INSERT INTO sessions (user_id, started_at, source, tag_id) VALUES ($1, $2, 'timer', $3)`, [p.user.id, at(14, 9, 30), p.tag]);
+  const n = sent.length;
+  await day(p, 14, 10, 23, 30);
+  assert.deepEqual((await p.log()).map((l) => l.kind), ["plan"]);
+  assert.equal(sent.length, n);
+
+  const rest = await person({ settings: { rest_day_of_week: 1 } });
+  await day(rest, 14, 8, 23, 60);
+  assert.deepEqual(await rest.log(), []);
+
+  const quiet = await person();
+  const task = (await quiet.c.post("/api/tasks", { title: "Old", due_date: "2026-12-14" })).body.id;
+  await day(quiet, 17, 8, 23, 60); // last session: the 13th
+  assert.deepEqual(await quiet.log(), []);
+  assert.equal((await pool.query(`SELECT due_date::text AS d FROM tasks WHERE id = $1`, [task])).rows[0].d, "2026-12-14");
+  assert.ok((await quiet.run(at(17, 12), "app")).brain, "opening the app wakes it");
+});
+
+test("a day nobody closed is closed the next morning, without a message", async () => {
+  const p = await person();
+  await p.run(at(14, 9));
+  await add(p.user.id, at(14, 10), 60, p.tag);
+  sent.length = 0;
+  await p.run(at(15, 8));
+  const log = await p.log();
+  assert.equal(log.at(-1).kind, "close");
+  assert.match(log.at(-1).text, /1h of /);
+  assert.equal(sent.length, 0);
+});
+
+test("the switch, taking over for a day, your own plan, export and reset", async () => {
+  const p = await person();
+  // These go through the API, so they happen today, whenever the test runs.
+  const { c, user } = p;
+  const zoneDay = new Date(Date.now() + 3600000).toISOString().slice(0, 10);
+  await pool.query(`INSERT INTO day_plans (user_id, day, blocks, planned_at, brain) VALUES ($1, $2, '[]', now(), $3)`, [user.id, zoneDay, JSON.stringify({ rev: 1, target: 120, blocks: [], messages: [], mark: "", reached: true })]);
+  assert.equal((await c.put("/api/brain/today", { paused: "yes" })).status, 400);
+  const off = await c.put("/api/brain/today", { paused: true });
+  assert.equal(off.status, 200);
+  assert.equal(off.body.today.paused, true);
+  assert.equal(off.body.on, true);
+  await c.put("/api/brain/today", { paused: false });
+  const mine = { title: "Mine", start: new Date().toISOString(), minutes: 40 };
+  await c.put(`/api/day-plans/${zoneDay}`, { blocks: [mine], replace: true });
+  const { rows } = await pool.query(`SELECT brain FROM day_plans WHERE user_id = $1 AND day = $2`, [user.id, zoneDay]);
+  assert.equal(rows[0].brain.blocks[0].title, "Mine");
+  assert.equal(rows[0].brain.target, 120);
+  assert.ok((await c.get("/api/account/export")).body.brain_log.length >= 3);
+  await c.put("/api/settings", { brain_enabled: false });
+  assert.equal((await c.get("/api/brain")).body.on, false);
+  await c.post("/api/data/reset", { categories: ["sessions"] });
+  assert.deepEqual((await c.get("/api/brain")).body.log, []);
+});

@@ -9,9 +9,9 @@ import TasksWidget from "./TasksWidget.jsx";
 import NextUpCard from "./NextUpCard.jsx";
 import TodayTimeline from "./TodayTimeline.jsx";
 import DayDial from "./DayDial.jsx";
+import BrainCard from "./BrainCard.jsx";
 import TodayOdds from "./TodayOdds.jsx";
 import ComebackCard, { quietDaysNow } from "./ComebackCard.jsx";
-import { buildDayPlan } from "../dayPlan.js";
 import { startSession } from "../offline.js";
 import { postLearningEvent } from "../api.js";
 import { useDeviceName } from "../hooks/useDeviceName.js";
@@ -50,6 +50,10 @@ export default function TodayView({
   priorityRanking,
   suggestion,
   planInputs,
+  planFor,
+  brain = null,
+  brainInCharge = false,
+  brainActions,
   getSessionImpact,
   getStopNote,
   workLog = null,
@@ -102,9 +106,13 @@ export default function TodayView({
   const order = useMemo(() => {
     const r = priorityRanking.ranked;
     const k = r.length ? skip % r.length : 0;
-    return [...r.slice(k), ...r.slice(0, k)];
-  }, [priorityRanking.ranked, skip]);
-  const plan = useMemo(() => buildDayPlan({ ...planInputs, ranked: order }), [planInputs, order]);
+    if (k > 0 || !brainInCharge) return [...r.slice(k), ...r.slice(0, k)];
+    // The brain's next task leads, so Next up and the plan name the same one.
+    const lead = planFor(r).blocks.find((b) => b.entry)?.entry;
+    return lead ? [lead, ...r.filter((e) => e !== lead)] : r;
+  }, [priorityRanking.ranked, skip, brainInCharge, planFor]);
+  // "Not this one" is a wish of your own: the plan is worked out around it.
+  const plan = useMemo(() => planFor(order, { own: skip > 0 }), [planFor, order, skip]);
   // Keep the first plan of the day once it's been on screen for a while, so
   // the evening review has something to compare with (App.jsx rememberPlan).
   const planRef = useRef(plan);
@@ -205,6 +213,8 @@ export default function TodayView({
         onStartBlock={startBlock}
         startingId={startingId}
       />
+
+      <BrainCard brain={brain} plan={plan} doneSeconds={summary.todaySeconds} running={hasRunningSession} actions={brainActions} onStart={startBlock} startingId={startingId} />
 
       <TodayOdds odds={odds} week={weekOdds} why={whyYesterday} />
 

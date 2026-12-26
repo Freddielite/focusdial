@@ -114,6 +114,7 @@ function Arc({ from, to, color, className, label, selected, onSelect, order, gli
 }
 
 function planLine(plan, hasGoal, running, goalMet, stopAfter) {
+  if (plan.reason === "aim-met") return "Today's aim is reached. Anything more is extra.";
   if (plan.reason === "goal-met") return running && !goalMet ? "This one gets you to today's goal." : "Goal met. Anything more today is extra.";
   if (plan.reason === "day-over") return running ? "Nothing more fits today after this." : "Nothing more fits before the end of your day.";
   if (plan.reason === "focus-dip")
@@ -126,6 +127,8 @@ function planLine(plan, hasGoal, running, goalMet, stopAfter) {
   if (plan.heldTo) return `${n} block${n === 1 ? "" : "s"}, done around ${formatTimeOfDay(plan.finishAt)}. That's about what you finish in a day.`;
   const head = `${n} block${n === 1 ? "" : "s"} to go, done around ${formatTimeOfDay(plan.finishAt)}`;
   if (!hasGoal) return `${head}.`;
+  // The brain aims for less than the goal on purpose: don't call that short.
+  if (plan.byBrain && !plan.goalReached) return `${head}.`;
   return plan.goalReached
     ? `${head}, goal met.`
     : plan.missingSeconds < 300

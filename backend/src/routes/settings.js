@@ -25,6 +25,7 @@ const BOOLEAN_FIELDS = [
   "notify_budget_reached",
   "streak_recovery_grace_enabled",
   "skip_breaks",
+  "brain_enabled",
 ];
 
 settingsRouter.get("/settings", async (req, res) => {

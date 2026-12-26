@@ -152,6 +152,13 @@ If the build acts strangely after switching Java/Gradle: `./gradlew --stop`
 and run it again. Keep the phone plugged in with USB debugging on for the
 `adb install` line.
 
+### The server's copy of the planning code
+Changed anything in `frontend/src` that also exists in
+`backend/src/brain/shared`? Copy it over, or the brain thinks with old code:
+```bash
+cd /home/freddielite/Projects/focus-tracker-fixed/focus-tracker && node backend/scripts/sync-brain.mjs
+```
+
 ### Local checks before handing over
 ```bash
 cd /home/freddielite/Projects/focus-tracker-fixed/focus-tracker/frontend && npm run lint && npm run build

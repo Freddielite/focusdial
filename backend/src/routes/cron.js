@@ -13,6 +13,7 @@ export function _setNudgeRngForTests(fn) {
 }
 import { shiftToLocal, localToUtc, localDateISO, localHour, localWeekKey, nextOccurrenceLocal } from "../lib/time.js";
 import { computePeakHours } from "../lib/habitModel.js";
+import { step } from "../lib/brain.js";
 import { comebackDue, comebackHour, comebackMessage, quietDays } from "../lib/comeback.js";
 import { fetchHabitHistory } from "../lib/habitData.js";
 import { activeDaySet, activeHistoryDayKeys, yesterdayKey } from "../lib/breaks.js";
@@ -955,10 +956,14 @@ async function runTick(res) {
           : false;
         // Runs before the generic idle nudge, which stays quiet for 90
         // minutes after a "your usual time" nudge so they never stack.
-        const habitNudged = settings.automation_habit_nudge
+        // The brain plans, reminds and closes the day itself, so the two generic
+        // nudges stay out of it while it's on. On a rest day it does nothing, and
+        // neither do they.
+        const brain = settings.brain_enabled ? await step(userId, settings) : null;
+        const habitNudged = settings.automation_habit_nudge && !settings.brain_enabled
           ? await checkHabitNudge(userId, tz, settings)
           : false;
-        const idleNudged = settings.automation_idle_nudge
+        const idleNudged = settings.automation_idle_nudge && !settings.brain_enabled
           ? await checkIdleNudge(userId, tz, settings)
           : false;
         const digestSent = settings.automation_weekly_digest
@@ -978,6 +983,7 @@ async function runTick(res) {
           streakNudged,
           runawayNudged,
           comebackNudged,
+          brainActed: Boolean(brain?.acted),
           habitNudged,
           idleNudged,
           digestSent,

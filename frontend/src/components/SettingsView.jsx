@@ -904,6 +904,12 @@ export default function SettingsView({
       <div className="fd-settings__list">
         {/* 1. Focus goals */}
         <SettingsSection id="goals" title="Focus goals" summary={goalsSummary} open={isOpen("goals")} onToggle={() => toggle("goals")}>
+          <Row
+            title="Let the brain run my day"
+            desc="It sets a realistic aim, plans your blocks, changes the plan when your day changes, reminds you as a block begins, and moves unfinished tasks to a day with room. It never changes a deadline, goal or budget. Everything it does is listed on Today, with Undo."
+          >
+            <Toggle checked={settings?.brain_enabled === true} onChange={(v) => onUpdateSetting("brain_enabled", v)} label="Let the brain run my day" />
+          </Row>
           <DailyGoalRow settings={settings} onUpdateSetting={onUpdateSetting} />
           <Row title="Rest day" desc="A day off that doesn't break your streak, even with nothing logged.">
             <Dropdown

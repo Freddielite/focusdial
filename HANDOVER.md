@@ -4581,7 +4581,7 @@ browser and installed-web-app versions.
   small stubs for androidx and Capacitor. The Gradle build and a phone test are
   still to do.
 
-**Migration numbers:** see "Migrations by name" below; the next free number is 025.
+**Migration numbers:** see "Migrations by name" below; the next free number is 026.
 **`CREATE TABLE IF NOT EXISTS` doesn't check columns:** the live database had a
 different `day_plans`, so 013 and 020 "ran" and changed nothing. 023 fixed it;
 the old rows are in `day_plans_before_023`. Plans were only saved from then on.
@@ -4707,9 +4707,41 @@ owner has no active deadlines but does have a 15h weekly budget.
 - **Active hours still apply** (default 9 to 21). The owner often starts before 8 AM
   or after 9 PM and was told to widen them in Settings.
 - **`buildRhythm`** claims only when work happens, never that it goes better then.
-- **Agreed next:** no new features for 3 to 4 weeks. Then compare how often the 4h
-  goal is met with 11 of 62 days (days starting at 4 AM) before all this, and look
+- **To compare later:** how often the 4h goal is met, against
+  11 of 62 days (days starting at 4 AM) before all this, and look
   at the live scores on You.
+
+## The brain runs the day (Dec 26, 2026, seventh round)
+
+The owner asked for a brain in charge of most of the app. Agreed: it acts alone on
+the plan, block times, its own messages and unfinished tasks; it never changes a
+deadline, the daily goal or a budget, and deletes nothing. Built: morning, changes
+during the day, evening, and the log. **Agreed but not built:** (3) messages timed
+by when a session changes the odds most, (4) Today reduced to one next step, (6)
+trying out message times and plan sizes and keeping what works. 6 needs a few weeks
+of the others first.
+
+- **One planner.** `frontend/src/brainPlan.js` decides; the server runs a copy in
+  `backend/src/brain/shared`, because the backend deploys alone. **After editing any
+  file listed there, in frontend/src, run `node backend/scripts/sync-brain.mjs`**;
+  `backend/test/brain.test.js` fails if a copy is stale. Never edit the copies.
+- **The server is the only one that makes or changes a plan.** The app draws
+  `day_plans.brain` through `planFor` in App.jsx; `brainToPlan` gives it
+  buildDayPlan's shape. With the brain off, paused, closed or unreachable, the app
+  plans for itself as before.
+- **`inZone`** sets `process.env.TZ` around the shared code, which reads local time
+  like a browser. Whatever runs inside must be synchronous.
+- **`step()`** runs from the cron tick (messages) and from `GET /brain` (none). Both
+  at once is safe: `rev` must match, the loser writes nothing. Log only after a
+  successful save.
+- **`day_plans.blocks`** stays the plan as first made; the evening counts against it.
+- **Does nothing** on the rest day, before 4 AM, or after 2 quiet days (the
+  come-back reminder takes over). It doesn't replan while a session runs.
+- **Seen on the owner's data:** an aim of 2h 30m for a Monday, reached on 20 of his
+  56 past working days without any help. It eases below 40% reached, from 5 days on.
+- **Judge it by:** days reaching 4h, and the share of planned blocks done.
+- **Not verified:** real messages on a phone, a real Google calendar, or how it
+  feels over a full day.
 
 ## Proposed: more machine learning (Dec 26, 2026) - STEPS 1 AND 2 BUILT
 
@@ -4753,4 +4785,4 @@ Suggested order; none of it has a running cost:
    fallback. Speed in the Android WebView is unknown; try that before the rest.
 
 **Rules for all of it:** every finding on You stays correctable, nothing is
-claimed below its minimum data, and new tables start at migration 025.
+claimed below its minimum data, and new tables start at migration 026.
