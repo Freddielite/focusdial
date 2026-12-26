@@ -1,0 +1,856 @@
+/* The day dial and everything that came with it (Dec 26, 2026): day plan,
+   session impact, what-if, and the grouped Insights screen. Loaded last. */
+
+/* ---------- Today: compact greeting ---------- */
+.fd-hero--compact {
+  gap: 8px;
+}
+
+.fd-hero--compact .fd-hero__greeting {
+  font-size: clamp(42px, 11.6vw, 72px);
+  line-height: 0.95;
+}
+
+.fd-view--today {
+  gap: 22px;
+}
+
+/* Next up (with its Start) comes right after the dial; the Start card for
+   anything else follows. While a session runs, the running card leads. */
+.fd-today-grid__main.has-next > .fd-nextup {
+  order: -1;
+}
+
+.fd-today-grid__main.is-running > .fd-session-card {
+  order: -2;
+}
+
+/* ---------- Day dial ---------- */
+.fd-dd {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 16px 16px;
+  border-radius: 32px;
+}
+
+.fd-dd__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--on-ink-dim);
+}
+
+.fd-dd__streak {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--on-ink);
+}
+
+.fd-dd__streak svg {
+  color: var(--orange);
+}
+
+.fd-dd__streak.is-risk {
+  color: var(--orange);
+}
+
+.fd-dd__face {
+  position: relative;
+  width: min(100%, 380px);
+  margin: 0 auto;
+}
+
+.fd-dd__svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.fd-dd__track {
+  fill: none;
+  stroke: var(--ink-2);
+}
+
+.fd-dd__tick {
+  stroke: color-mix(in srgb, var(--on-ink-dim) 55%, transparent);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.fd-dd__label {
+  font: 500 12px var(--font-mono);
+  fill: var(--on-ink-dim);
+}
+
+.fd-dd__peak {
+  fill: none;
+  stroke: var(--yellow);
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+
+.fd-dd__busy {
+  fill: none;
+  stroke: color-mix(in srgb, var(--on-ink-dim) 48%, var(--ink));
+}
+
+.fd-dd__seg {
+  cursor: pointer;
+  outline: none;
+}
+
+.fd-dd__hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 54;
+  pointer-events: stroke;
+}
+
+.fd-dd__arc {
+  fill: none;
+  stroke: var(--c);
+  transition: stroke-width 260ms var(--ease-spring);
+}
+
+.fd-dd__seg--plan .fd-dd__arc {
+  stroke: color-mix(in srgb, var(--c) 46%, var(--ink-2));
+}
+
+.fd-dd__seg.is-on .fd-dd__arc,
+.fd-dd__seg:focus-visible .fd-dd__arc {
+  stroke-width: 36;
+}
+
+.fd-dd__now line {
+  stroke: var(--on-ink);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.fd-dd__now circle {
+  fill: var(--on-ink);
+}
+
+.fd-dd__now {
+  pointer-events: none;
+}
+
+/* The day fills in once per launch, block by block. */
+.fd-dd__svg.is-intro .fd-dd__seg {
+  animation: fd-dd-in 420ms var(--ease-spring) backwards;
+  animation-delay: calc(180ms + var(--i) * 70ms);
+  transform-origin: 170px 170px;
+}
+
+@keyframes fd-dd-in {
+  from {
+    opacity: 0;
+    transform: rotate(-16deg) scale(0.94);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fd-dd__svg.is-intro .fd-dd__seg {
+    animation: none;
+  }
+}
+
+.fd-dd__hub {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  pointer-events: none;
+}
+
+.fd-dd__hub .fd-score__value {
+  color: var(--on-ink);
+}
+
+.fd-dd__hub .fd-score__num {
+  font-size: clamp(38px, 12vw, 52px);
+}
+
+.fd-dd__hub .fd-score__unit {
+  font-size: clamp(18px, 5vw, 22px);
+  color: var(--on-ink-dim);
+}
+
+.fd-dd__hub .fd-score__unit:last-child {
+  margin-right: 0;
+}
+
+.fd-dd__goal {
+  width: 84px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ink-2);
+  overflow: hidden;
+}
+
+.fd-dd__goal span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--orange);
+  transition: width 800ms var(--ease-spring);
+}
+
+.fd-dd__goal span.is-met {
+  background: var(--green);
+}
+
+.fd-dd__sub {
+  font-size: 14px;
+  color: var(--on-ink-dim);
+}
+
+.fd-dd__legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 16px;
+  font-size: 13px;
+  color: var(--on-ink-dim);
+}
+
+.fd-dd__legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fd-dd__legend i {
+  width: 12px;
+  height: 8px;
+  border-radius: 3px;
+  background: var(--orange);
+}
+
+.fd-dd__legend i.is-plan {
+  background: color-mix(in srgb, var(--orange) 46%, var(--ink-2));
+}
+
+.fd-dd__legend i.is-busy {
+  background: color-mix(in srgb, var(--on-ink-dim) 48%, var(--ink));
+}
+
+.fd-dd__legend i.is-peak {
+  height: 4px;
+  background: var(--yellow);
+}
+
+.fd-dd__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  box-sizing: border-box;
+  padding: 10px 10px 10px 16px;
+  border-radius: 20px;
+  background: var(--ink-2);
+}
+
+.fd-dd__dot {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--c);
+}
+
+.fd-dd__dot--plan {
+  background: color-mix(in srgb, var(--c) 46%, var(--ink-2));
+  box-shadow: 0 0 0 1.5px var(--c);
+}
+
+.fd-dd__row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--on-ink-dim);
+}
+
+.fd-dd__row-main strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--on-ink);
+}
+
+.fd-dd__plan {
+  font-size: 15px;
+  color: var(--on-ink);
+}
+
+.fd-dd__row-num {
+  padding-right: 8px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.fd-dd__start,
+.fd-lead__btn {
+  flex-shrink: 0;
+  min-height: 42px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--orange);
+  color: var(--on-accent);
+  font: 700 15px/1 var(--font-body);
+  cursor: pointer;
+}
+
+.fd-dd__start:disabled,
+.fd-lead__btn:disabled {
+  opacity: 0.6;
+}
+
+@media (min-width: 960px) {
+  .fd-dd {
+    display: grid;
+    grid-template-columns: minmax(0, 400px) minmax(0, 1fr);
+    grid-template-rows: 1fr auto auto auto 1fr;
+    column-gap: 40px;
+    padding: 28px 36px;
+  }
+
+  .fd-dd__face {
+    grid-row: 1 / -1;
+    grid-column: 1;
+  }
+
+  .fd-dd__top,
+  .fd-dd__legend,
+  .fd-dd__row {
+    grid-column: 2;
+  }
+
+  .fd-dd__top {
+    grid-row: 2;
+  }
+
+  .fd-dd__row {
+    grid-row: 3;
+  }
+
+  .fd-dd__legend {
+    grid-row: 4;
+    justify-content: flex-start;
+  }
+}
+
+/* ---------- Next up: the rest of the plan ---------- */
+.fd-nextup__then-time {
+  flex-shrink: 0;
+  width: 4.6em;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--parchment-dim);
+}
+
+.fd-nextup__then-row .fd-nextup__then-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.fd-nextup__then-meta {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--parchment-dim);
+}
+
+.fd-today-line__open {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.fd-today-line__open .fd-today-line__ticks {
+  margin-top: 8px;
+}
+
+/* ---------- Wrap-up: what this moved ---------- */
+.fd-impact {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: clamp(12px, 2dvh, 20px);
+  padding: 14px 16px;
+  box-sizing: border-box;
+  border-radius: 24px;
+  background: color-mix(in srgb, #f2eee6 9%, transparent);
+  text-align: left;
+}
+
+.fd-impact__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fd-impact__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.fd-impact__note {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #2fb673;
+  color: #06240f;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.fd-impact__track {
+  position: relative;
+  height: 9px;
+  flex: 1;
+  border-radius: 999px;
+  background: rgba(242, 238, 230, 0.16);
+  overflow: hidden;
+}
+
+.fd-impact__track > span {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+}
+
+.fd-impact__before {
+  background: #cfc6b8;
+}
+
+.fd-impact__line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 22px;
+}
+
+.fd-impact__nums {
+  flex-shrink: 0;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  color: #cfc6b8;
+}
+
+.fd-impact__nums strong {
+  color: #f2eee6;
+}
+
+/* With the impact card, the rest tightens so Save stays on screen. */
+.fd-room--impact .fd-room__wrap {
+  margin-top: clamp(8px, 1.6dvh, 18px);
+}
+
+.fd-room--impact .fd-room__saved {
+  font-size: clamp(48px, min(16vw, 7dvh), 76px);
+}
+
+.fd-room--impact .fd-room__title {
+  margin-top: 8px;
+  font-size: clamp(30px, min(9vw, 4.6dvh), 48px);
+}
+
+.fd-room--impact .fd-room__question {
+  margin: clamp(14px, 2.2dvh, 26px) 0 clamp(10px, 1.4dvh, 16px);
+  font-size: clamp(28px, min(8.4vw, 4.2dvh), 42px);
+}
+
+.fd-room--impact .fd-room__rate {
+  min-height: 0;
+  padding-block: 14px;
+}
+
+/* ---------- Shared chevron ---------- */
+.fd-fold__chev {
+  flex-shrink: 0;
+  width: 9px;
+  height: 9px;
+  margin: 0 4px 4px 0;
+  border-right: 2px solid var(--parchment-dim);
+  border-bottom: 2px solid var(--parchment-dim);
+  transform: rotate(45deg);
+  transition: transform 260ms var(--ease-spring);
+}
+
+.fd-fold__chev.is-open {
+  transform: translateY(4px) rotate(-135deg);
+}
+
+/* ---------- Deadlines: what if ---------- */
+.fd-whatif {
+  padding: 0;
+  overflow: hidden;
+  border-radius: 28px;
+}
+
+.fd-whatif__toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  padding: 20px 22px;
+  border: 0;
+  background: none;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+
+.fd-whatif__title {
+  display: block;
+  font-family: var(--font-serif);
+  font-size: 26px;
+  line-height: 1.1;
+  color: var(--parchment);
+}
+
+.fd-whatif__sub {
+  display: block;
+  margin-top: 6px;
+  font: 400 14px/1.4 var(--font-body);
+  color: var(--parchment-dim);
+}
+
+.fd-whatif__body {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding: 2px 22px 22px;
+}
+
+.fd-whatif__control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 10px 12px;
+}
+
+.fd-whatif__control label {
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--parchment);
+}
+
+.fd-whatif__control output {
+  font-size: 17px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--parchment);
+}
+
+.fd-whatif__control input[type="range"],
+.fd-whatif__pick {
+  grid-column: 1 / -1;
+  width: 100%;
+}
+
+.fd-whatif input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 32px;
+  margin: 0;
+  background: none;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+.fd-whatif input[type="range"]::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--orange) var(--fill, 0%), var(--chip) var(--fill, 0%));
+}
+
+.fd-whatif input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 28px;
+  height: 28px;
+  margin-top: -10px;
+  border: 3px solid var(--card);
+  border-radius: 50%;
+  background: var(--orange);
+}
+
+.fd-whatif input[type="range"]::-moz-range-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--chip);
+}
+
+.fd-whatif input[type="range"]::-moz-range-progress {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--orange);
+}
+
+.fd-whatif input[type="range"]::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  border: 3px solid var(--card);
+  border-radius: 50%;
+  background: var(--orange);
+}
+
+.fd-whatif input[type="range"]:focus-visible {
+  outline: 2px solid var(--parchment);
+  outline-offset: 2px;
+  border-radius: 12px;
+}
+
+.fd-whatif__hint {
+  grid-column: 1 / -1;
+  font-size: 14px;
+  color: var(--parchment-dim);
+}
+
+.fd-whatif__need {
+  grid-column: 1 / -1;
+  justify-self: start;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--parchment);
+  font: 600 14px/1 var(--font-body);
+  cursor: pointer;
+}
+
+.fd-whatif__list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fd-whatif__list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  border-top: 1px solid var(--line);
+}
+
+.fd-whatif__name {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  color: var(--parchment);
+}
+
+.fd-whatif__was {
+  font-size: 13px;
+  text-decoration: line-through;
+  color: var(--parchment-dim);
+}
+
+.fd-whatif__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.fd-whatif__msg {
+  display: flex;
+  gap: 10px;
+  margin: 0;
+  font-size: 14px;
+  color: var(--parchment-dim);
+}
+
+/* ---------- Insights: the lead and the groups ---------- */
+.fd-lead {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.fd-lead__title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-weight: 400;
+  font-size: clamp(32px, 9vw, 44px);
+  line-height: 1.02;
+  letter-spacing: -0.015em;
+  color: var(--on-ink);
+}
+
+.fd-lead__title em {
+  color: var(--orange);
+}
+
+.fd-lead__body {
+  margin: 0;
+  max-width: 34em;
+  font-size: 15.5px;
+  line-height: 1.5;
+  color: var(--on-ink);
+}
+
+.fd-lead__btn {
+  margin-top: 4px;
+}
+
+.fd-lead__note {
+  margin: 0;
+  font-size: 14px;
+  color: var(--on-ink-dim);
+}
+
+.fd-folds {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fd-fold__head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 18px 20px;
+  border-radius: 28px;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.fd-fold__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.fd-fold__title {
+  display: block;
+  font-family: var(--font-serif);
+  font-size: 28px;
+  line-height: 1.05;
+  color: var(--parchment);
+}
+
+.fd-fold__summary {
+  display: block;
+  margin-top: 5px;
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--parchment-dim);
+}
+
+.fd-fold__pic {
+  flex-shrink: 0;
+  width: 72px;
+}
+
+.fd-fold__pic svg {
+  display: block;
+  width: 100%;
+}
+
+.fd-fold__pic rect {
+  fill: color-mix(in srgb, var(--parchment) 24%, transparent);
+}
+
+.fd-fold__pic rect.is-hot {
+  fill: var(--orange);
+}
+
+.fd-fold__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 0 14px;
+}
+
+.fd-fold__body > .fd-panel {
+  margin: 0;
+  border-radius: 28px;
+}
+
+.fd-dial-center-value--range {
+  font-size: 30px;
+}
+
+@media (min-width: 960px) {
+  .fd-fold__body {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
+/* ---------- Next up buttons never break inside a label ---------- */
+.fd-nextup__actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fd-nextup__actions button {
+  white-space: nowrap;
+}
+
+.fd-nextup__start {
+  flex: 0 0 auto;
+  padding-left: 16px;
+  padding-right: 18px;
+}
+
+/* ---------- Daily plan sheet rows: time, title, Start ---------- */
+.fd-daily-plan-modal__event {
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 8px 8px 8px 16px;
+}
+
+.fd-daily-plan-modal__event-title {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  font-size: 15px;
+}
+
+.fd-daily-plan-modal__event-time {
+  flex-shrink: 0;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fd-nowrap {
+  white-space: nowrap;
+}

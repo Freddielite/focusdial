@@ -15,6 +15,7 @@
 // than showing something wrong. All of it is pure (no React, no I/O) and
 // runs in the browser, which knows the person's real local time zone.
 
+import { formatHour, formatHourRange } from "./format.js";
 import {
   durationSeconds,
   splitSessionByLocalHour,
@@ -48,8 +49,7 @@ function round5(min) {
 }
 
 export function hourLabel(h) {
-  const d = new Date(2000, 0, 1, ((h % 24) + 24) % 24);
-  return d.toLocaleTimeString(undefined, { hour: "numeric" });
+  return formatHour(((h % 24) + 24) % 24);
 }
 
 function hoursText(h) {
@@ -512,7 +512,7 @@ function buildWeeklyNote(p) {
     findings.push(`At your usual pace you'll finish this week around ${hoursText(p.forecast.weekEndHours)}.`);
   if (findings.length < 3 && p.changes[0]) findings.push(p.changes[0].text + ".");
   if (findings.length < 3 && p.peakWindow)
-    findings.push(`Your strongest stretch is ${hourLabel(p.peakWindow.startHour)}–${hourLabel(p.peakWindow.endHour)}.`);
+    findings.push(`Your strongest stretch is ${formatHourRange(p.peakWindow.startHour, p.peakWindow.endHour)}.`);
   if (findings.length < 3 && p.sweetSpot?.basis === "ratings")
     findings.push(`Your focus holds best in sessions of about ${p.sweetSpot.minutes} minutes.`);
 
@@ -523,7 +523,7 @@ function buildWeeklyNote(p) {
   else if (p.estimates?.worst && p.estimates.worst.ratio > 1)
     suggestion = `Pad ${p.estimates.worst.name} estimates by about ${Math.round((p.estimates.worst.ratio - 1) * 100)}%.`;
   else if (p.peakWindow)
-    suggestion = `Protect ${hourLabel(p.peakWindow.startHour)}–${hourLabel(p.peakWindow.endHour)} for your hardest task.`;
+    suggestion = `Protect ${formatHourRange(p.peakWindow.startHour, p.peakWindow.endHour)} for your hardest task.`;
   else if (p.sweetSpot) suggestion = `Try ${p.sweetSpot.minutes}-minute blocks with a short break between.`;
 
   if (findings.length === 0 && !suggestion) return null;

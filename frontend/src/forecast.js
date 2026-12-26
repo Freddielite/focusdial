@@ -21,6 +21,7 @@
 import { qualityVector, predict, usableQualityModel, buildTagMedians, isDeepWork } from "./learning.js";
 import { NEUTRAL_FACTOR_SCORE } from "./priorityWeights.js";
 import { durationSeconds } from "./analytics.js";
+import { formatHour, usesHour12 } from "./format.js";
 
 // Below this the model is too young to say anything about hours.
 export const FORECAST_MIN_CONFIDENCE = 0.25;
@@ -34,14 +35,7 @@ export const MIN_HOUR_SESSIONS = 3;
 // If the best and worst windows differ by less than this (in the model's own
 // probability of a good session, i.e. percentage points / 100), the day is
 // "flat": no hour is worth calling out.
-export const MIN_SPREAD = 0.02;
-// How strong the difference between the best and worst window is, for
-// wording: a "slight" one is still shown, but called slight and drawn gently.
-export const CLEAR_SPREAD = 0.06;
-export const STRONG_SPREAD = 0.1;
-// The curve is stretched to the day's own range only when that range is at
-// least this big; a smaller range is drawn proportionally flatter.
-const FULL_HEIGHT_RANGE = 0.15;
+export const MIN_SPREAD = 0.06;
 const TYPICAL_RECENT = 60;
 
 function median(nums) {
@@ -100,13 +94,14 @@ function minutesLoggedBefore(sessions, date, hour) {
  * @param opts.date       the day to forecast (default today)
  * @param opts.startHour  first hour on the curve (0-23)
  * @param opts.endHour    last hour on the curve (1-24)
+ * @param opts.usualPeak  { startHour } your usual best hours, used as the peak
  * (The peak and dip are only looked for in hours the person has history in,
  *  MIN_HOUR_SESSIONS or more session starts each, not in their "active hours".)
  * @returns {state, points, shape, peak, dip, confidence, typical}
  *   state "learning": model missing or too young. "flat": no real difference
  *   between hours. "ready": peak (and usually dip) found.
  */
-export function buildForecast(model, { sessions = [], date = new Date(), startHour = 9, endHour = 21 } = {}) {
+export function buildForecast(model, { sessions = [], date = new Date(), startHour = 9, endHour = 21, usualPeak = null } = {}) {
   const m = usableQualityModel(model);
   const confidence = m ? Math.max(0, Math.min(1, m.confidence ?? 0)) : 0;
   const typical = typicalSession(sessions);
@@ -151,21 +146,21 @@ export function buildForecast(model, { sessions = [], date = new Date(), startHo
   }
   const flat = { state: "flat", reason: "few-hours", spread: null, points, shape: [], peak: null, dip: null, confidence, typical };
   if (windows.length === 0) return flat;
-  const peak = windows.reduce((a, b) => (b.raw > a.raw ? b : a));
+  // Your usual best hours (profile.js computePeakWindow), when known, are the
+  // peak here too: the app gives one answer to "when am I at my best?". The
+  // model still draws the curve, sets the odds and finds the dip.
+  const usual = usualPeak ? windows.find((w) => w.start % 24 === usualPeak.startHour) : null;
+  const peak = usual || windows.reduce((a, b) => (b.raw > a.raw ? b : a));
   const rest = windows.filter((w) => w.end <= peak.start || w.start >= peak.end);
   const dip = rest.length ? rest.reduce((a, b) => (b.raw < a.raw ? b : a)) : null;
   if (!dip) return flat;
   const spread = peak.raw - dip.raw;
-  if (spread < MIN_SPREAD) return { ...flat, reason: "no-pattern", spread };
+  if (spread < MIN_SPREAD) return { ...flat, reason: usual ? "usual" : "no-pattern", spread };
 
   const lo = Math.min(...points.map((pt) => pt.raw));
   const hi = Math.max(...points.map((pt) => pt.raw));
-  // Stretch to the day's own range, but never to full height for a small
-  // range: a 4-point difference must not look like a 20-point one.
-  const amp = Math.max(0.3, Math.min(1, (hi - lo) / FULL_HEIGHT_RANGE));
-  const shape = points.map((pt) => ({ hour: pt.hour, v: hi > lo ? 0.5 + ((pt.raw - lo) / (hi - lo) - 0.5) * amp : 0.5 }));
-  const strength = spread >= STRONG_SPREAD ? "strong" : spread >= CLEAR_SPREAD ? "clear" : "slight";
-  return { state: "ready", strength, spread, points, shape, peak, dip, confidence, typical };
+  const shape = points.map((pt) => ({ hour: pt.hour, v: hi > lo ? (pt.raw - lo) / (hi - lo) : 0.5 }));
+  return { state: "ready", points, shape, peak, dip, confidence, typical };
 }
 
 // A smooth SVG path through points [[x, y], ...] (quadratic segments through
@@ -230,6 +225,7 @@ export function dipAdvice(dip, peak) {
 // silently empty.
 export function flatMessage(fc) {
   if (fc.reason === "few-hours") return "Your sessions fall in too few hours to compare yet.";
+  if (fc.reason === "usual") return "Today's forecast has nothing to add to your usual best hours.";
   const pts = Math.round((fc.spread ?? 0) * 100);
   return `No hour stands out yet: your best and worst hours differ by ${pts < 1 ? "under 1 point" : pts === 1 ? "1 point" : `${pts} points`}.`;
 }
@@ -243,6 +239,7 @@ export function hourLabel(h) {
 }
 
 export function windowLabel(start, end) {
+  if (!usesHour12()) return `${formatHour(start)} to ${formatHour(end)}`;
   const a = hourLabel(start);
   const b = hourLabel(end);
   return a.suffix === b.suffix ? `${a.n} to ${b.n} ${b.suffix}` : `${a.n} ${a.suffix} to ${b.n} ${b.suffix}`;

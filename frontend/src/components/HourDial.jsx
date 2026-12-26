@@ -1,8 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
-import { AnimatePresence } from "framer-motion";
-import { formatDuration, formatHour } from "../format.js";
-import Sheet from "./Sheet.jsx";
-import { weekStats, shareWeekCard } from "../weekCard.js";
+import { formatDuration, formatHour, formatHourRange } from "../format.js";
 
 // "Your best hours": a 24-hour clock face (midnight at the top, hours
 // running clockwise) with one spoke per hour whose length is how much
@@ -18,30 +14,16 @@ function angleFor(hour) {
   return ((hour / 24) * 360 - 90) * (Math.PI / 180);
 }
 
-export default function HourDial({ hourly, bestHour, history = [], tags = [], streakDays = 0, userName = "" }) {
+// `peak` is the shared best-hours window (profile.js computePeakWindow), the
+// same one the day dial, You and Next up use. Without one yet, the single
+// busiest hour stands in.
+export default function HourDial({ hourly, bestHour, peak = null, quality = null }) {
   const maxSeconds = Math.max(...hourly.map((h) => h.seconds), 1);
   const hasData = bestHour.seconds > 0;
-  const [busy, setBusy] = useState(false);
-  const [preview, setPreview] = useState(null); // object URL of the card, when the phone can't share it directly
-  const [note, setNote] = useState("");
-  const week = useMemo(() => weekStats(history, { now: new Date(), tags, streakDays }), [history, tags, streakDays]);
-
-  useEffect(() => () => preview && URL.revokeObjectURL(preview), [preview]);
-
-  // "Share my week": the last seven days as a picture, through the phone's
-  // share sheet where possible, else shown here to save.
-  async function share() {
-    setBusy(true);
-    setNote("");
-    try {
-      const result = await shareWeekCard(week, { name: userName });
-      if (!result.shared && !result.cancelled) setPreview(URL.createObjectURL(result.blob));
-    } catch {
-      setNote("Couldn't make the picture. Try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
+  const inPeak = (h) =>
+    peak ? (peak.endHour > peak.startHour ? h >= peak.startHour && h < peak.endHour : h >= peak.startHour || h < peak.endHour) : h === bestHour.hour;
+  const range = peak ? formatHourRange(peak.startHour, peak.endHour) : hasData ? formatHour(bestHour.hour) : "—";
+  const [centerA, centerB] = peak ? [formatHour(peak.startHour), formatHour(peak.endHour)] : [range, null];
 
   return (
     <section className="fd-dark-card fd-dial-panel">
@@ -54,7 +36,7 @@ export default function HourDial({ hourly, bestHour, history = [], tags = [], st
       <svg viewBox={`0 0 ${VIEW} ${VIEW}`} className="fd-dial" role="img" aria-label="Focus time by hour of day">
         {hourly.map((h) => {
           const a = angleFor(h.hour);
-          const isBest = hasData && h.hour === bestHour.hour;
+          const isBest = hasData && inPeak(h.hour);
           if (h.seconds === 0) {
             const r1 = INNER_R + 10;
             const r2 = INNER_R + 16;
@@ -99,49 +81,26 @@ export default function HourDial({ hourly, bestHour, history = [], tags = [], st
               textAnchor="middle"
               dominantBaseline="middle"
             >
-              {formatHour(hour)}
+              {formatHour(hour).replace(":00", "")}
             </text>
           );
         })}
-        <text x={C} y={C - 20} textAnchor="middle" className="fd-dial-center-label">
-          PEAK
+        <text x={C} y={centerB ? C - 4 : C + 12} textAnchor="middle" className="fd-dial-center-value fd-dial-center-value--range">
+          {centerB ? `${centerA}–` : centerA}
         </text>
-        <text x={C} y={C + 18} textAnchor="middle" className="fd-dial-center-value">
-          {hasData ? formatHour(bestHour.hour) : "—"}
-        </text>
+        {centerB && (
+          <text x={C} y={C + 26} textAnchor="middle" className="fd-dial-center-value fd-dial-center-value--range">
+            {centerB}
+          </text>
+        )}
       </svg>
       <p className="fd-dark-card__caption">
-        {hasData
-          ? bestHour.qualityAdjusted
-            ? `${formatHour(bestHour.hour)} is your strongest hour: ${formatDuration(bestHour.seconds)} logged, and your best-rated sessions happen there. Protect it.`
-            : `You've focused most in the ${formatHour(bestHour.hour)} hour, ${formatDuration(bestHour.seconds)} in total. Protect that hour.`
-          : "Log a few sessions to see when you focus best."}
+        {!hasData
+          ? "Log a few sessions to see when you focus best."
+          : peak
+            ? `${range} is your strongest stretch.${quality ? ` ${Math.round(quality.inPct)}% of sessions started then feel focused, against ${Math.round(quality.outPct)}% at other times.` : ""}`
+            : `Most of your focus so far lands around ${range}.`}
       </p>
-      {week.sessionCount > 0 && (
-        <div className="fd-dial-share">
-          <button type="button" className="fd-btn fd-btn--start" disabled={busy} onClick={share}>
-            {busy ? "Making it..." : "Share my week"}
-          </button>
-          {note && <p className="fd-dark-card__caption">{note}</p>}
-        </div>
-      )}
-      <AnimatePresence>
-        {preview && (
-          <Sheet onClose={() => setPreview(null)} className="fd-dial-preview" labelledBy="fd-dial-preview-title">
-            <h2 id="fd-dial-preview-title" className="fd-welcome__title">My focus week</h2>
-            <img src={preview} alt="Your focus week: a dial of your best hours with your totals" className="fd-dial-preview__img" />
-            <p className="fd-welcome__body">Press and hold the picture to save or share it, or take a screenshot.</p>
-            <div className="fd-welcome__actions">
-              <a className="fd-btn fd-btn--start" href={preview} download="focusdial-week.png">
-                Download
-              </a>
-              <button type="button" className="fd-link-btn" onClick={() => setPreview(null)}>
-                Close
-              </button>
-            </div>
-          </Sheet>
-        )}
-      </AnimatePresence>
     </section>
   );
 }

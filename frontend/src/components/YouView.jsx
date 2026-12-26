@@ -1,8 +1,8 @@
 import { cloneElement } from "react";
 import { motion } from "framer-motion";
 import { spring, haptic } from "../motion.js";
-import { formatDuration } from "../format.js";
-import { WEEKDAYS, hourLabel, rhythmShiftText } from "../profile.js";
+import { formatDuration, formatHourRange } from "../format.js";
+import { WEEKDAYS, rhythmShiftText } from "../profile.js";
 import { isCorrected, signatureFor, describeRankingShift } from "../learning.js";
 
 // The "You" page: the focus profile (profile.js) as a portrait rather
@@ -66,7 +66,7 @@ const h = (hours) => formatDuration(Math.max(0, hours) * 3600);
 // "45m" / "2.3h": fits seven columns on a phone.
 const compactHours = (hours) => (hours < 1 ? `${Math.round(hours * 60)}m` : `${hours.toFixed(1).replace(/\.0$/, "")}h`);
 const pct = (x) => `${Math.round(x * 100)}%`;
-const window2 = (p) => `${hourLabel(p.startHour)}–${hourLabel(p.endHour)}`;
+const window2 = (p) => formatHourRange(p.startHour, p.endHour);
 
 // Plain names for Next up's factors, for "how I rank for you".
 const FACTOR_LABEL = {

@@ -4536,3 +4536,24 @@ browser and installed-web-app versions.
   variant with accent-contrast text, unreadable on the purple accent; now
   the accent `fd-room__primary` like Stop & save.
 
+
+## Day dial round (Dec 26, 2026)
+
+- **One plan, one answer.** `TodayView` owns the Next up order (`skip` rotates
+  it), builds the plan with `buildDayPlan({ ...planInputs, ranked: order })`
+  (`planInputs` comes from App) and hands the same result to the dial, Next up
+  and the Start card. Rule: the first block is always Next up's pick; only
+  later blocks move for best hours. `plan.sizes` holds each task's length even
+  when nothing is planned (goal met, day over). Don't add another suggestion
+  source; feed this one.
+- **Best hours** always means `learned.peakWindow` (null once corrected on
+  You). `buildForecast` takes it as `usualPeak`, so the forecast's peak can't
+  name other hours. `summary.bestHour` is only a fallback before there's a window.
+- **Dial to focus room:** `FocusRoom` measures `[data-day-dial]` as it opens and
+  plays one WAAPI transform on `.fd-room__dial`. One-off on purpose: a repeating
+  transform there brings back the per-second flicker.
+- **Wrap-up height:** `.fd-room--impact` tightens the screen so Save stays visible
+  (measured 915px high, no scrolling, three rows).
+- `capacity.js` is unchanged, so it still matches the backend copy. What-if maths
+  is in `whatIf.js`.
+- **Not verified on a phone:** all checks were in desktop Chrome at phone sizes.

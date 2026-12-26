@@ -83,10 +83,37 @@ export function formatCountdown(targetDate, nowMs) {
   return { overdue, days, hours, minutes, seconds, text: parts };
 }
 
+// Whether this device writes 6 PM or 18:00. Hours used to be "6PM" in some
+// places and "18" in others on the same screen.
+let hour12Cache = null;
+export function usesHour12() {
+  if (hour12Cache == null) {
+    try {
+      hour12Cache = new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12 !== false;
+    } catch {
+      hour12Cache = true;
+    }
+  }
+  return hour12Cache;
+}
+
 export function formatHour(hour) {
+  if (!usesHour12()) return `${String(((hour % 24) + 24) % 24).padStart(2, "0")}:00`;
   const period = hour < 12 ? "AM" : "PM";
   const h12 = hour % 12 === 0 ? 12 : hour % 12;
   return `${h12}${period}`;
+}
+
+// "9–11AM" / "09:00–11:00": a window of hours, the one way it's written.
+export function formatHourRange(start, end) {
+  const a = formatHour(((start % 24) + 24) % 24);
+  const b = formatHour(((end % 24) + 24) % 24);
+  return usesHour12() && a.slice(-2) === b.slice(-2) ? `${a.slice(0, -2)}–${b}` : `${a}–${b}`;
+}
+
+// "14:30" / "2:30 PM"
+export function formatTimeOfDay(ms) {
+  return new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
 // ---- Shared parsing/formatting for the custom Date/Time/DateTime

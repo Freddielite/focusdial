@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { createReminder } from "../api.js";
-import { buildForecast, hourLabel, windowLabel, nextPeakStart, peakAdvice, dipAdvice } from "../forecast.js";
+import { formatHour } from "../format.js";
+import { buildForecast, windowLabel, nextPeakStart, peakAdvice, dipAdvice } from "../forecast.js";
 
 // The Focus Forecast lives inside the "Today so far" card (TodayTimeline):
 // the model's hour-by-hour curve is a soft shape behind the day's strip, with
@@ -9,7 +10,7 @@ import { buildForecast, hourLabel, windowLabel, nextPeakStart, peakAdvice, dipAd
 // window + the reminder button) that opens when the person taps the summary
 // line. Logic and its assumptions: forecast.js.
 
-export function useFocusForecast({ model, history = [], sessions = [], startH, endH }) {
+export function useFocusForecast({ model, history = [], sessions = [], startH, endH, usualPeak = null }) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 60000);
@@ -24,12 +25,12 @@ export function useFocusForecast({ model, history = [], sessions = [], startH, e
 
   const day = now.getDate();
   const forecast = useMemo(() => {
-    const opts = { sessions: all, startHour: startH, endHour: endH };
+    const opts = { sessions: all, startHour: startH, endHour: endH, usualPeak };
     const tomorrow = new Date(now);
     tomorrow.setDate(tomorrow.getDate() + 1);
     const today = buildForecast(model, { ...opts, date: now });
     return { today, tomorrow: buildForecast(model, { ...opts, date: tomorrow }) };
-  }, [model, all, startH, endH, day]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [model, all, startH, endH, day, usualPeak?.startHour]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const nextPeak = useMemo(() => nextPeakStart(now, forecast.today, forecast.tomorrow), [now, forecast]);
   return { today: forecast.today, nextPeak, sessionCount: all.filter((s) => s.ended_at).length };
@@ -43,7 +44,7 @@ export function ForecastDetails({ today, nextPeak, sessionCount, tags = [] }) {
 
   const topTag = tags.find((t) => t.id === today.typical.tagId)?.name || "your deep work";
   const outOf10 = Math.round(today.peak.p * 10);
-  const when = nextPeak ? hourLabel(nextPeak.window.start) : null;
+  const when = nextPeak ? formatHour(nextPeak.window.start) : null;
 
   async function setReminder() {
     if (!nextPeak || remind.status === "busy") return;
@@ -54,21 +55,14 @@ export function ForecastDetails({ today, nextPeak, sessionCount, tags = [] }) {
         note: "Your forecast says this is your strongest window. Start your most important task.",
         remind_at: nextPeak.when.toISOString(),
       });
-      setRemind({ status: "done", text: `Reminder set for ${when.n} ${when.suffix} ${nextPeak.day}.` });
+      setRemind({ status: "done", text: `Reminder set for ${when} ${nextPeak.day}.` });
     } catch {
       setRemind({ status: "error", text: "Couldn't set the reminder. Try again in a moment." });
     }
   }
 
-  const points = Math.max(1, Math.round(today.spread * 100));
   return (
     <div className="fd-forecast">
-      {today.strength === "slight" && (
-        <p className="fd-forecast__note">
-          Your hours differ only a little (about {points} {points === 1 ? "point" : "points"} between best and worst), so treat this as a gentle guide,
-          not a rule. It sharpens as you rate more sessions.
-        </p>
-      )}
       <div className="fd-forecast__win fd-forecast__win--peak">
         <strong>
           {windowLabel(today.peak.start, today.peak.end)} <span>Peak</span>
@@ -84,7 +78,7 @@ export function ForecastDetails({ today, nextPeak, sessionCount, tags = [] }) {
 
       {nextPeak && remind.status !== "done" && (
         <button type="button" className="fd-btn fd-btn--start fd-forecast__cta" onClick={setReminder} disabled={remind.status === "busy"}>
-          {remind.status === "busy" ? "Setting it..." : `Remind me at ${when.n} ${when.suffix} ${nextPeak.day}`}
+          {remind.status === "busy" ? "Setting it..." : `Remind me at ${when} ${nextPeak.day}`}
         </button>
       )}
       {remind.text && (

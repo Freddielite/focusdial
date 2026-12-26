@@ -46,14 +46,15 @@ import {
   createReminder,
   getRunningSession,
 } from "./api.js";
-import { computeSummary, computeMonthlyReview, computeBudgetProgress, computeDeadlineProgress, computeInsightOfTheDay, computeRiskDigest, computeWeeklyReview, computeDeadlineTrackRecord, computeGoalProjection, computeOpenSlots, computeAutomationTriggers, buildTagVocabulary } from "./analytics.js";
+import { computeSummary, computeMonthlyReview, computeBudgetProgress, computeDeadlineProgress, computeInsightOfTheDay, computeRiskDigest, computeWeeklyReview, computeDeadlineTrackRecord, computeGoalProjection, computeAutomationTriggers, buildTagVocabulary } from "./analytics.js";
 import { computePriorityRanking, computeUnscheduledSuggestion } from "./priorityEngine.js";
 import { computeWeekCommitment } from "./capacity.js";
 import { computeProfile, computeWeekdayProfile } from "./profile.js";
 import { effectiveWeights, isCorrected, signatureFor, suggestLengthToday, usableCompletionModel, usableQualityModel, localDayKey } from "./learning.js";
 import { setSuggestedLength } from "./sessionPrefs.js";
 import { isNetworkError, API_BASE_URL } from "./api.js";
-import { effectivePlannedMinutes } from "./sessionPrefs.js";
+import { effectivePlannedMinutes, readSessionPrefs } from "./sessionPrefs.js";
+import { computeSessionImpact } from "./sessionImpact.js";
 import {
   initBackGesture,
   syncHomeWidget,
@@ -105,7 +106,6 @@ const DEFAULT_SETTINGS = {
   automation_risk_reminders: false,
   automation_idle_nudge: false,
   automation_habit_nudge: true,
-  automation_plan_nudge: true,
   habit_nudge_tag_id: null,
   idle_nudge_minutes: 180,
   active_hours_start: 9,
@@ -876,16 +876,6 @@ export default function App({ user, onLogout, onUserUpdated }) {
       weekdayHours,
     });
   }, [budgetsWithProgress, deadlinesWithProgress, summary.avgDailyFocusSeconds, settings.rest_day_of_week, nowTick, weekdayHours]);
-  const insightOfTheDay = useMemo(
-    () =>
-      computeInsightOfTheDay({
-        summary,
-        budgetsProgress: budgetsWithProgress,
-        deadlinesProgress: deadlinesWithProgress,
-        displayName: userFirstName,
-      }),
-    [summary, budgetsWithProgress, deadlinesWithProgress, userFirstName]
-  );
   const riskDigest = useMemo(
     () => computeRiskDigest({ budgetsProgress: budgetsWithProgress, deadlinesProgress: deadlinesWithProgress }),
     [budgetsWithProgress, deadlinesWithProgress]
@@ -946,6 +936,17 @@ export default function App({ user, onLogout, onUserUpdated }) {
   const rankingPeak = useMemo(
     () => (isCorrected(corrections, "peakWindow", signatureFor.peakWindow(profile.peakWindow)) ? null : profile.peakWindow),
     [corrections, profile.peakWindow]
+  );
+  const insightOfTheDay = useMemo(
+    () =>
+      computeInsightOfTheDay({
+        summary,
+        budgetsProgress: budgetsWithProgress,
+        deadlinesProgress: deadlinesWithProgress,
+        displayName: userFirstName,
+        peakWindow: rankingPeak,
+      }),
+    [summary, budgetsWithProgress, deadlinesWithProgress, userFirstName, rankingPeak]
   );
   // Next up weights tuned by what you actually pick.
   const rankingWeights = useMemo(() => effectiveWeights(learning?.nextup?.theta), [learning?.nextup?.theta]);
@@ -1111,32 +1112,58 @@ export default function App({ user, onLogout, onUserUpdated }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nowTick, summary.todaySeconds, settings.daily_focus_goal_seconds]);
 
-  // Unlike goalProjection above, not gated to evening-only - "how many
-  // more sessions could still fit today" is useful all day, not just as
-  // an end-of-day check-in. Reuses priorityRanking's own
-  // tagTypicalSeconds (computePriorityRanking, priorityEngine.js) rather
-  // than recomputing typical session length a second way. busyBlocks is
-  // only ever non-empty when Google Calendar is connected (see loadAll)
-  // - computeOpenSlots itself treats an empty array exactly like "no
-  // calendar data at all," so this is a no-op enhancement for anyone
-  // who hasn't connected one.
-  const openSlots = useMemo(
-    () =>
-      computeOpenSlots({
-        todaySeconds: summary.todaySeconds,
-        dailyGoalSeconds: settings.daily_focus_goal_seconds,
-        tagTypicalSeconds: priorityRanking.tagTypicalSeconds,
-        busyBlocks: todayBusyBlocks,
-        now: new Date(nowTick),
-      }),
-    [
-      summary.todaySeconds,
-      settings.daily_focus_goal_seconds,
-      priorityRanking.tagTypicalSeconds,
-      todayBusyBlocks,
-      nowTick,
-    ]
-  );
+  // Everything the day plan (dayPlan.js) is built from. The order of the
+  // tasks is added where it's shown, because Next up can rotate it.
+  const planInputs = useMemo(() => {
+    const loggedByTask = new Map();
+    for (const s of history) {
+      if (s.task_id) loggedByTask.set(s.task_id, (loggedByTask.get(s.task_id) || 0) + (new Date(s.ended_at) - new Date(s.started_at)) / 1000);
+    }
+    const loggedTodayByTag = new Map();
+    const midnight = startOfToday().getTime();
+    for (const s of liveSessions) {
+      const sec = (new Date(s.ended_at).getTime() - Math.max(midnight, new Date(s.started_at).getTime())) / 1000;
+      if (s.tag_id && sec > 0) loggedTodayByTag.set(s.tag_id, (loggedTodayByTag.get(s.tag_id) || 0) + sec);
+    }
+    const prefs = readSessionPrefs();
+    return {
+      deadlines: deadlinesWithProgress,
+      tags: allTags,
+      tagTypicalSeconds: priorityRanking.tagTypicalSeconds,
+      tagEstimateStats: priorityRanking.tagEstimateStats,
+      loggedByTask,
+      loggedTodayByTag,
+      todaySeconds: summary.todaySeconds,
+      dailyGoalSeconds: settings.daily_focus_goal_seconds,
+      busyBlocks: todayBusyBlocks || [],
+      now: new Date(Math.max(nowTick, Date.now() - 60000)),
+      dayEndHour: settings.active_hours_end ?? 21,
+      peakWindow: rankingPeak,
+      preferredMinutes: prefs.lengthPicked ? prefs.plannedMinutes : null,
+      openEnded: prefs.lengthPicked && !prefs.plannedMinutes,
+      running: runningSession,
+    };
+  }, [history, liveSessions, deadlinesWithProgress, allTags, priorityRanking.tagTypicalSeconds, priorityRanking.tagEstimateStats, summary.todaySeconds, settings.daily_focus_goal_seconds, settings.active_hours_end, todayBusyBlocks, nowTick, rankingPeak, runningSession]);
+
+  // What the session being saved moved (sessionImpact.js), for the wrap-up.
+  const getSessionImpact = (session, endedAtMs) => {
+    const midnight = startOfToday().getTime();
+    const todayBefore = history.reduce(
+      (sum, s) => (s.id === session.id ? sum : sum + Math.max(0, new Date(s.ended_at).getTime() - Math.max(midnight, new Date(s.started_at).getTime())) / 1000),
+      0
+    );
+    return computeSessionImpact({
+      session,
+      endedAtMs,
+      history,
+      deadlines,
+      budgets,
+      avgDailyFocusSeconds: summary.avgDailyFocusSeconds,
+      paceOptions: { restDayOfWeek: settings.rest_day_of_week ?? null, weekdayHours },
+      todayBeforeSeconds: todayBefore,
+      dailyGoalSeconds: settings.daily_focus_goal_seconds,
+    });
+  };
 
   // ---- Guided daily ritual ----------------------------------------
   // A morning plan and an evening reflection - see DailyPlanModal.jsx -
@@ -1777,16 +1804,13 @@ export default function App({ user, onLogout, onUserUpdated }) {
                     userName={userFirstName}
                     todaySessionCount={todaySessions.length}
                     priorityRanking={priorityRanking}
-                    openSlots={openSlots}
+                    planInputs={planInputs}
+                    getSessionImpact={getSessionImpact}
                     onOpenDailyPlan={setDailyRitualMode}
                     suggestion={suggestion}
                     hasRunningSession={!!runningSession}
                     todaySessions={todaySessions}
                     history={history}
-                    budgetsProgress={budgetsWithProgress}
-                    deadlinesProgress={deadlinesWithProgress}
-                    busyBlocks={todayBusyBlocks}
-                    todaySeconds={summary.todaySeconds}
                     runningSessionId={runningSession?.id ?? null}
                     runningSession={runningSession?.id != null ? runningSession : null}
                     profile={profile}
@@ -1817,6 +1841,9 @@ export default function App({ user, onLogout, onUserUpdated }) {
                     allTags={allTags}
                     profile={profile}
                     learned={learned}
+                    deadlines={deadlinesWithProgress}
+                    lengthInUse={effectivePlannedMinutes()}
+                    onNavigate={setActiveTab}
                   />
                 )}
                 {activeTab === "deadlines" && (
@@ -1915,7 +1942,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
             todaySessions={todaySessions}
             googleConnected={googleConnected}
             busyBlocks={todayBusyBlocks}
-            openSlots={openSlots}
+            planInputs={planInputs}
             ranked={priorityRanking.ranked}
             onSessionStarted={handleSessionStarted}
           />

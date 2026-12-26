@@ -1,5 +1,8 @@
-import { useState } from "react";
-import { formatDuration } from "../format.js";
+import { useMemo, useState } from "react";
+import { formatDuration, formatHour, formatHourRange } from "../format.js";
+import { pickInsightLead, qualityByWindow } from "../insightLead.js";
+import InsightLead from "./InsightLead.jsx";
+import Fold from "./Fold.jsx";
 import YouView from "./YouView.jsx";
 import HourDial from "./HourDial.jsx";
 import CalendarHeatmap from "./CalendarHeatmap.jsx";
@@ -50,6 +53,50 @@ function Tile({ tone, label, value, sub }) {
   );
 }
 
+const dayName = (d) => new Date(2023, 0, 1 + d.day).toLocaleDateString(undefined, { weekday: "long" }) + "s"; // 1 Jan 2023 was a Sunday
+
+// The small pictures on the closed groups.
+function HoursPicture({ hourly, peak }) {
+  const max = Math.max(...hourly.map((h) => h.seconds), 1);
+  const inPeak = (h) => !!peak && (peak.endHour > peak.startHour ? h >= peak.startHour && h < peak.endHour : h >= peak.startHour || h < peak.endHour);
+  return (
+    <svg viewBox="0 0 72 36">
+      {hourly.map((h) => {
+        const len = h.seconds > 0 ? 4 + (h.seconds / max) * 30 : 2;
+        return <rect key={h.hour} x={h.hour * 3} y={36 - len} width="2" height={len} rx="1" className={inPeak(h.hour) ? "is-hot" : ""} />;
+      })}
+    </svg>
+  );
+}
+
+function TagsPicture({ byTag }) {
+  const total = byTag.reduce((sum, t) => sum + t.seconds, 0) || 1;
+  let x = 0;
+  return (
+    <svg viewBox="0 0 72 36">
+      {byTag.map((t) => {
+        const w = (t.seconds / total) * 72;
+        const at = x;
+        x += w;
+        return <rect key={t.tagId || "none"} x={at} y="10" width={Math.max(0.5, w - 1.5)} height="16" rx="3" style={{ fill: t.color }} />;
+      })}
+    </svg>
+  );
+}
+
+function WeeksPicture({ weeks }) {
+  const last = weeks.slice(-8);
+  const max = Math.max(...last.map((w) => w.seconds), 1);
+  return (
+    <svg viewBox="0 0 72 36">
+      {last.map((w, i) => {
+        const len = 2 + (w.seconds / max) * 32;
+        return <rect key={i} x={i * 9} y={36 - len} width="7" height={len} rx="2" className={i === last.length - 1 ? "is-hot" : ""} />;
+      })}
+    </svg>
+  );
+}
+
 export default function InsightsView({
   summary,
   riskDigest,
@@ -62,8 +109,25 @@ export default function InsightsView({
   allTags,
   profile = null,
   learned = null,
+  deadlines = [],
+  lengthInUse = null,
+  onNavigate,
 }) {
   const [period, setPeriod] = useState("week");
+  // Which groups are open. All closed at first: the screen opens on the
+  // week, one finding and three one-line answers.
+  const [open, setOpen] = useState({});
+  const toggle = (k) => setOpen((o) => ({ ...o, [k]: !o[k] }));
+  const peak = learned ? learned.peakWindow : profile?.peakWindow || null;
+  const sweetSpot = learned ? learned.sweetSpot : profile?.sweetSpot || null;
+  // Today's learned length already sets new sessions, and can rightly differ
+  // from the long-run sweet spot, so don't argue with it here.
+  const spot = learned?.lengthToday ? null : sweetSpot;
+  const lead = useMemo(
+    () => pickInsightLead({ history, deadlines, peakWindow: peak, sweetSpot: spot, lengthInUse }),
+    [history, deadlines, peak, spot, lengthInUse]
+  );
+  const windowQuality = useMemo(() => qualityByWindow(history, peak), [history, peak]);
   const review = period === "month" ? monthlyReview : weeklyReview;
   const previousSeconds = period === "month" ? monthlyReview.lastPeriodSeconds : weeklyReview.lastWeekSeconds;
   const periodWord = period === "month" ? "month" : "week";
@@ -101,7 +165,7 @@ export default function InsightsView({
           <em>in focus.</em>
         </h1>
         <div className="fd-insights-hero__total">{formatDuration(review.totalSeconds)}</div>
-        <div className="fd-insights-hero__label">logged this {periodWord} so far</div>
+        <div className="fd-insights-hero__label">logged this {periodWord} so far, {formatDuration(summary.allTimeSeconds)} all time</div>
         <DeltaPill deltaPct={review.deltaPct} previousSeconds={previousSeconds} periodWord={periodWord} />
         {period === "week" && profile?.forecast?.weekEndHours > 0 && (
           <p className="fd-insights-hero__forecast">
@@ -143,30 +207,67 @@ export default function InsightsView({
         />
       </div>
 
-      <HourDial hourly={summary.hourly} bestHour={summary.bestHour} history={history} tags={allTags} streakDays={summary.streakDays} userName={userName} />
-      <CalendarHeatmap daily={summary.daily} streakDays={summary.streakDays} history={history} />
-      <TagBreakdown byTag={summary.byTag} mostSustainedTag={summary.mostSustainedTag} />
+      <InsightLead key={lead?.kind} lead={lead} onNavigate={onNavigate} />
 
-      <h2 className="fd-section-title fd-section-title--spaced">
-        <em>More</em> patterns
-      </h2>
-      <div className="fd-main__insights">
-        <WeeklyReviewCard review={weeklyReview} upcomingOnly />
-        <RiskDigestCard digest={riskDigest} />
-        <WeekdayBreakdown weekday={summary.weekday} bestWeekday={summary.bestWeekday} history={history} />
-        <ComparativeInsightsCard insights={summary.comparativeInsights} />
-        <FocusQualityCard quality={summary.quality} />
-        <ConsistencyCard consistency={summary.consistency} />
-        <DeadlineTrackRecordCard trackRecord={deadlineTrackRecord} />
-        <EstimateAccuracyCard stats={tagEstimateStats} tags={allTags} />
-        <MilestonesCard milestones={summary.milestones} />
+      <div className="fd-folds">
+        <Fold
+          title="When"
+          summary={
+            peak
+              ? `Best ${formatHourRange(peak.startHour, peak.endHour)}, busiest on ${dayName(summary.bestWeekday)}`
+              : summary.bestHour.seconds > 0
+                ? `Mostly around ${formatHour(summary.bestHour.hour)}`
+                : "Your hours and days"
+          }
+          picture={<HoursPicture hourly={summary.hourly} peak={peak} />}
+          open={!!open.when}
+          onToggle={() => toggle("when")}
+        >
+          <HourDial hourly={summary.hourly} bestHour={summary.bestHour} peak={peak} quality={windowQuality} />
+          <CalendarHeatmap daily={summary.daily} streakDays={summary.streakDays} history={history} />
+          <WeekdayBreakdown weekday={summary.weekday} bestWeekday={summary.bestWeekday} history={history} />
+          <ComparativeInsightsCard insights={summary.comparativeInsights} />
+        </Fold>
+
+        <Fold
+          title="What"
+          summary={summary.byTag.length ? `Mostly ${summary.byTag.slice(0, 2).map((t) => t.name).join(" and ")}` : "Your tags, deadlines and estimates"}
+          picture={<TagsPicture byTag={summary.byTag} />}
+          open={!!open.what}
+          onToggle={() => toggle("what")}
+        >
+          <TagBreakdown byTag={summary.byTag} mostSustainedTag={summary.mostSustainedTag} />
+          <RiskDigestCard digest={riskDigest} />
+          <WeeklyReviewCard review={weeklyReview} upcomingOnly />
+          <DeadlineTrackRecordCard trackRecord={deadlineTrackRecord} />
+          <EstimateAccuracyCard stats={tagEstimateStats} tags={allTags} />
+        </Fold>
+
+        <Fold
+          title="How well"
+          summary={
+            [
+              summary.quality.ratedCount >= MIN_RATED ? `${Math.round(summary.quality.focusRatePct)}% focused` : null,
+              summary.consistency ? `steadiness ${summary.consistency.score}` : null,
+            ]
+              .filter(Boolean)
+              .join(", ") || "Focus, steadiness and records"
+          }
+          picture={<WeeksPicture weeks={summary.weeklyTotals} />}
+          open={!!open.how}
+          onToggle={() => toggle("how")}
+        >
+          <FocusQualityCard quality={summary.quality} window={windowQuality ? { ...windowQuality, peak } : null} />
+          <ConsistencyCard consistency={summary.consistency} />
+          <TrendChart
+            weeklyTotals={summary.weeklyTotals}
+            monthlyTotals={summary.monthlyTotals}
+            weekOverWeek={summary.weekOverWeek}
+            history={history}
+          />
+          <MilestonesCard milestones={summary.milestones} />
+        </Fold>
       </div>
-      <TrendChart
-        weeklyTotals={summary.weeklyTotals}
-        monthlyTotals={summary.monthlyTotals}
-        weekOverWeek={summary.weekOverWeek}
-        history={history}
-      />
         </>
       )}
     </div>

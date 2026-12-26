@@ -5,18 +5,16 @@ import { smoothPath, windowLabel, flatMessage } from "../forecast.js";
 import Collapse from "./Collapse.jsx";
 import { useFocusForecast, ForecastDetails } from "./FocusForecast.jsx";
 
-// Today at a glance: a strip of the day with each session drawn where it
-// happened, and a short list of today's sessions. The full, searchable
-// history (SessionLog) opens in a sheet from here, so it no longer takes
-// up most of the Today tab.
+// Today's sessions as a short list, under the day dial (DayDial.jsx), which
+// draws the day itself. The full, searchable history (SessionLog) opens in a
+// sheet from here.
 //
 // `sessions` is today's slice of liveSessions (App.jsx), so a running
 // session is included and grows live.
 //
-// The Focus Forecast is part of this card, not a card of its own: the
-// model's best-hours curve is a soft shape behind the strip, the peak and
-// dip are tinted windows on it, and one line under the title sums them up.
-// Tapping that line opens the advice and the "remind me" button.
+// The Focus Forecast lives here too: one line with the best hours and the
+// dip; tapping it opens the curve, the day's strip under it, the advice and
+// the "remind me" button.
 
 const MAX_ROWS = 5;
 
@@ -30,7 +28,7 @@ function hourText(h) {
   return d.toLocaleTimeString(undefined, { hour: "numeric" }).replace(":00", "");
 }
 
-export default function TodayTimeline({ sessions = [], tags = [], runningId = null, activeStart = 9, activeEnd = 21, onOpenLog, model = null, history = [], plan = [] }) {
+export default function TodayTimeline({ sessions = [], tags = [], runningId = null, activeStart = 9, activeEnd = 21, onOpenLog, model = null, history = [], peakWindow = null }) {
   const [forecastOpen, setForecastOpen] = useState(false);
   const colorFor = (s) => s.tag_color || tags.find((t) => t.id === s.tag_id)?.color || "var(--parchment-dim)";
   const nameFor = (s) => s.tag_name || tags.find((t) => t.id === s.tag_id)?.name || "Untagged";
@@ -46,7 +44,7 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
     startH = Math.min(startH, a.getHours());
     endH = Math.max(endH, Math.min(24, b.getHours() + (b.getMinutes() > 0 ? 1 : 0)));
   }
-  const forecast = useFocusForecast({ model, history, sessions: sorted, startH, endH });
+  const forecast = useFocusForecast({ model, history, sessions: sorted, startH, endH, usualPeak: peakWindow });
   const fc = forecast.today;
   const dayStart = new Date();
   dayStart.setHours(startH, 0, 0, 0);
@@ -84,23 +82,6 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
   const intervals = Math.min(4, span);
   const ticks = [...new Set(Array.from({ length: intervals + 1 }, (_, i) => startH + Math.round((span * i) / intervals)))];
 
-  const planned = plan.map((b) => {
-    const a = new Date(b.start);
-    const e = new Date(b.end);
-    const ha = Math.max(a.getHours() + a.getMinutes() / 60, startH);
-    const hb = Math.min(e.getHours() + e.getMinutes() / 60, endH);
-    if (hb <= ha) return null;
-    return (
-      <span
-        key={b.id}
-        className={`fd-today-line__planned fd-today-line__planned--${b.kind}`}
-        style={{ left: `${((ha - startH) / span) * 100}%`, width: `${((hb - ha) / span) * 100}%` }}
-        title={`Planned: ${b.title}`}
-        aria-hidden="true"
-      />
-    );
-  });
-
   const stripEl = (
   <div
     className="fd-today-line__strip"
@@ -108,7 +89,6 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
     role="img"
     aria-label={`${sorted.length} sessions today, ${formatDuration(total)} in total${fc.state === "ready" ? `. Forecast: peak ${windowLabel(fc.peak.start, fc.peak.end)}, dip ${windowLabel(fc.dip.start, fc.dip.end)}` : ""}`}
   >
-    {planned}
     {blocks.map((blk) => {
       const left = pct(blk.start);
       const width = Math.max(0.9, pct(blk.end) - left);
@@ -146,7 +126,7 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
     <section className="fd-card fd-today-line" aria-label="Today's sessions">
       <div className="fd-today-line__head">
         <h2 className="fd-today-line__title">
-          <em>Today</em> so far
+          <em>Today&apos;s</em> sessions
         </h2>
         <span className="fd-today-line__total">{sorted.length ? formatDuration(total) : "Nothing yet"}</span>
       </div>
@@ -154,34 +134,30 @@ export default function TodayTimeline({ sessions = [], tags = [], runningId = nu
       {fc.state === "ready" && (
         <button type="button" className="fd-today-line__forecast" aria-expanded={forecastOpen} onClick={() => setForecastOpen((o) => !o)}>
           <span>
-            <b>Peak</b> {windowLabel(fc.peak.start, fc.peak.end)} <i aria-hidden="true">·</i> <b className="is-dip">Dip</b> {windowLabel(fc.dip.start, fc.dip.end)}
-            {fc.strength === "slight" && <em className="fd-today-line__weak"> (slight)</em>}
+            <b>Best</b> {windowLabel(fc.peak.start, fc.peak.end)} <i aria-hidden="true">·</i> <b className="is-dip">Dip</b> {windowLabel(fc.dip.start, fc.dip.end)}
           </span>
           <span className="fd-today-line__chev" aria-hidden="true">{forecastOpen ? "▴" : "▾"}</span>
         </button>
       )}
-      {fc.state === "learning" && <p className="fd-today-line__hint">Still learning your best hours. Rate a few more sessions.</p>}
-      {fc.state === "flat" && <p className="fd-today-line__hint">{flatMessage(fc)}</p>}
-
-      {fc.state === "ready" ? (
-        <div className="fd-today-line__graph">
-          <ForecastChart fc={fc} startH={startH} span={span} nowPct={nowPct} />
-          {stripEl}
-        </div>
-      ) : (
-        stripEl
-      )}
-      <div className="fd-today-line__ticks" aria-hidden="true">
-        {ticks.map((h) => (
-          <span key={h} style={{ left: `${((h - startH) / span) * 100}%` }}>
-            {hourText(h % 24)}
-          </span>
-        ))}
-      </div>
+      {fc.state === "learning" && !peakWindow && <p className="fd-today-line__hint">Still learning your best hours. Rate a few more sessions.</p>}
+      {fc.state === "flat" && !peakWindow && <p className="fd-today-line__hint">{flatMessage(fc)}</p>}
 
       <AnimatePresence initial={false}>
         {fc.state === "ready" && forecastOpen && (
-          <Collapse key="forecast">
+          <Collapse key="forecast" className="fd-today-line__open">
+            <div>
+              <div className="fd-today-line__graph">
+                <ForecastChart fc={fc} startH={startH} span={span} nowPct={nowPct} />
+                {stripEl}
+              </div>
+              <div className="fd-today-line__ticks" aria-hidden="true">
+                {ticks.map((h) => (
+                  <span key={h} style={{ left: `${((h - startH) / span) * 100}%` }}>
+                    {hourText(h % 24)}
+                  </span>
+                ))}
+              </div>
+            </div>
             <ForecastDetails today={fc} nextPeak={forecast.nextPeak} sessionCount={forecast.sessionCount} tags={tags} />
           </Collapse>
         )}

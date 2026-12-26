@@ -1,92 +1,37 @@
 # FocusDial upgrade: what changed
 
-## Missed blocks carry over; morning "plan your day" nudge (web + backend, no APK)
+## Round 7: the day dial, one plan, one answer (web only: push, no APK)
 
-- **Carry-over.** Yesterday's locked plan, blocks that weren't done: a task block
-  comes back today if the task is still open; a budget/deadline block bumps the
-  matching item (priority 0.97, reason "Carried over from yesterday") if today
-  still needs that work, so finished or satisfied work isn't resurrected. Carried
-  once only (a block already carried isn't carried again). `applyCarryOver` in
-  `gamePlan.js`.
-- **Morning nudge.** New setting `automation_plan_nudge` (migration
-  `014_plan_nudge.js`, default on; people already on the Quiet level get it off;
-  part of the Balanced/Everything levels and a row in Settings). Within the first
-  90 minutes of the person's active hours, one push "Plan your day" that opens the
-  Game Plan builder (`/?tab=today&plan=1`). Only if they've focused in the last 14
-  days, haven't built a plan today, haven't started working today, and not twice
-  in a day (`last_plan_nudge_date`, claimed before sending). `checkPlanNudge` in
-  `routes/cron.js`; tests in `backend/test/game-plan.test.js`.
-
-
-## Game Plan round 2, week card, notification that clears itself (needs a new APK)
-
-- **Notification no longer outlives its session.** Native: while a session runs,
-  `SessionTimerService` now asks the server every 30 s (`GET /sessions/running`,
-  first check after 15 s) and, if that session is no longer running (ended on
-  another device, or a stop that never reached the phone), clears the
-  notification, the timer service and Do Not Disturb. Before, this only happened
-  when the app was next opened. Offline or signed out: it does nothing, since not
-  knowing is no reason to drop a timer. (`SessionApi.get`,
-  `SessionTimerService.verifyStillRunning`.)
-- **Game Plan sheet.** "Rebuild" gave the same plan every time (same inputs), so
-  it looked dead; the sheet now has "How full should today be?" (Lighter /
-  Balanced / Fuller) which rebuilds at once, and the buttons are one clear stack:
-  Lock and notify me, Save without notifications, Close. Blocks are sized from
-  the all-day sweet spot (`planBlockMinutes`), not "right now" (that gave three
-  25-minute "Dev work" blocks at 5 AM); split work says "part 1 of 2".
-- **Start from the plan.** The current (or next, within 45 min) block gets a
-  Start button that begins a session on its task/tag for its length.
-- **The plan learns.** `GET /api/plans?from=&to=` returns past plans;
-  `followThrough` measures how many locked blocks were really done. Under 8
-  blocks of history nothing changes; after that the day grows (x1.1 at 85%+) or
-  shrinks (x0.85 / x0.7 below 60% / 40%), hours the person follows through in get
-  a small bounded nudge, and one line says why ("You've missed the 2 PM block 3
-  times this week. Try an earlier slot." / "...today's plan is lighter."). A
-  finished day says "Day over: 3 of 4 blocks done".
-- **Share my week.** The existing "Your best hours" dial gets a button that draws
-  the last seven days (dial, peak hour, total, sessions, longest, top tag,
-  streak) as a 1080x1350 picture and opens the phone's share sheet, or shows it
-  to save. `src/weekCard.js`. (The dial itself already existed, so no second
-  dial was added.)
-
-
-## Focus Forecast shows small differences too (web only)
-
-- A real but small gap between the best and worst window (2 to 6 points of
-  good-session probability) is now shown, labelled "(slight)", with a note in
-  the details ("your hours differ only a little, about N points ... a gentle
-  guide, not a rule"). Strength: slight (>= 2), clear (>= 6), strong (>= 10).
-  Under 2 points is still "no hour stands out yet". The curve is stretched to
-  the day's range only when that range is >= 15 points; a smaller range is
-  drawn proportionally flatter, so a 4-point gap doesn't look like a 20-point
-  one. (`forecast.js`: `strength`, `spread`, `MIN_SPREAD` 0.06 -> 0.02.)
-
-## Game Plan: today's schedule, with notifications (web + backend, no APK)
-
-- **What it does.** "Build my plan" on Today turns what the app knows into
-  ordered focus blocks: WHAT (budgets/deadlines that are behind, top of Next
-  up), HOW LONG (corrected estimates, the person's usual session length, a
-  realistic day: the daily goal or ~115% of their average day, less what's done),
-  WHEN (the Focus Forecast: hard work in the peak, light work in the dip, and
-  free time around Google Calendar events). Planned blocks also show as
-  dashed outlines on the Today strip; each row shows Done / Now / Next / Missed.
-- **Notifications with the app closed.** "Lock and notify me" saves the plan
-  as locked. The cron tick (`checkPlanBlocks` in `routes/cron.js`) then sends a
-  push 10 minutes before each block ("Up next at 10:00") and one when it starts
-  ("Time to focus"), through the existing web/FCM push. Exactly once per block
-  (claim in `day_plan_notified` before sending), a start is never sent more than
-  20 minutes late, and it's skipped when a session is already running. Tapping
-  it opens Today with the plan (`/?tab=today&plan=1`). Gated by the same
-  switch as reminders (`automation_reminders`). How punctual it is depends on
-  how often the cron job calls `/api/cron/tick` (see OPERATIONS.md).
-- **Where.** `frontend/src/gamePlan.js` (pure scheduler + tests),
-  `components/GamePlan.jsx` (card, sheet, hook), `backend/src/routes/plans.js`
-  (`GET/PUT/DELETE /api/plans/:date`), migration `013_day_plans.js` (runs on
-  boot), data reset category `plans`. Tests: `frontend/test/gamePlan.test.js`,
-  `backend/test/game-plan.test.js`.
-- **Not built:** rolling unfinished blocks to tomorrow (tomorrow's plan is
-  simply built fresh from budgets/deadlines/tasks), per-block snooze, and
-  notification buttons.
+- **Day dial on Today** (`components/DayDial.jsx`, `styles/dial.css`): a
+  24-hour ring with what you did, what's planned, calendar events, your best
+  hours and now. Replaces the goal bar and the "Today so far" strip (the
+  forecast curve and strip open from the line in Today's sessions). Tap a
+  block for its details; planned ones have a Start. The focus room's dial
+  grows out of it.
+- **A plan with real times** (`dayPlan.js`): Next up's tasks placed into the
+  time left today, by estimate (corrected by your track record), best hours,
+  breaks, calendar gaps and the daily goal. A deadline with no task gets its
+  share of the day. Rebuilt every minute, nothing stored. Also used by the
+  "Plan my day" sheet.
+- **What a session moved** (`sessionImpact.js`, `components/SessionImpact.jsx`):
+  the wrap-up shows the deadline, weekly budget and daily goal before and after.
+- **What if** on Deadlines (`whatIf.js`, `components/WhatIfCard.jsx`): sliders
+  for hours a day and a later date; every status answers live. "Move it" saves,
+  with Undo.
+- **Shorter Insights**: one finding with one action (`insightLead.js`,
+  `components/InsightLead.jsx`), then When / What / How well (`components/Fold.jsx`).
+- **Fixed: two suggestions on Today.** The Start card now starts out matching
+  Next up (tag and length), and "Not this one" moves the dial, plan and Start
+  card together. Starting a task runs for its own estimate.
+- **Fixed: the deadline warning contradicted itself** ("1h 50m needed vs 1h 52m
+  usual"). It now shows what your usual hours on those days hold, the figure
+  the status is judged on. The suggested new date counts light days as light.
+- **Fixed: three different "best hours".** One window (`computePeakWindow`)
+  everywhere, written one way, in the device's 12/24-hour format.
+- **Fixed: the "usually takes longer than estimated" hint on new deadlines
+  never appeared** (tag ids were read as numbers).
+- **Fixed: "slots left today" always counted 25-minute sessions.**
+- Tests: `day-plan`, `session-impact`, `what-if`, `insight-lead` in `frontend/test/`.
 
 ## Project moved to ~/Projects; merge from the terminal
 

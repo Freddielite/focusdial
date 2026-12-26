@@ -2,9 +2,8 @@ import { useMemo, useState } from "react";
 import { startSession } from "../offline.js";
 import { useDeviceName } from "../hooks/useDeviceName.js";
 import { formatDuration } from "../format.js";
+import { buildDayPlan } from "../dayPlan.js";
 import Sheet from "./Sheet.jsx";
-
-const MAX_PICKS = 3;
 
 function formatTime(iso) {
   return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -26,7 +25,7 @@ export default function DailyPlanModal({
   todaySessions,
   googleConnected,
   busyBlocks,
-  openSlots,
+  planInputs,
   ranked,
   onSessionStarted,
 }) {
@@ -34,10 +33,9 @@ export default function DailyPlanModal({
   const [startingId, setStartingId] = useState(null);
   const [error, setError] = useState("");
 
-  const picks = useMemo(
-    () => (openSlots && ranked ? ranked.slice(0, Math.min(openSlots.count, ranked.length, MAX_PICKS)) : []),
-    [openSlots, ranked]
-  );
+  // The same plan the day dial draws (dayPlan.js), with real times.
+  const plan = useMemo(() => buildDayPlan({ ...planInputs, ranked: ranked || [] }), [planInputs, ranked]);
+  const picks = plan.blocks;
 
   const todayQuality = useMemo(() => {
     const counts = { focused: 0, neutral: 0, distracted: 0 };
@@ -49,9 +47,9 @@ export default function DailyPlanModal({
 
   async function handleStart(entry) {
     setError("");
-    setStartingId(entry.task.id);
+    setStartingId(entry.id);
     try {
-      await startSession(entry.task.tag_id || null, null, entry.task.id, deviceName);
+      await startSession(entry.tagId, null, entry.taskId, deviceName, entry.startMinutes);
       window.dispatchEvent(new Event("fd-session-started-elsewhere"));
       onSessionStarted?.();
       onClose();
@@ -67,7 +65,7 @@ export default function DailyPlanModal({
   return (
     <Sheet onClose={onClose} className="fd-confirm-panel fd-daily-plan-modal">
         <div className="fd-panel__label">
-          {mode === "morning" ? `Good morning${greetingName}` : `How did today go${greetingName}?`}
+          {mode === "morning" ? `${new Date().getHours() < 12 ? "Good morning" : "Good afternoon"}${greetingName}` : `How did today go${greetingName}?`}
         </div>
 
         {mode === "morning" ? (
@@ -103,19 +101,22 @@ export default function DailyPlanModal({
 
             {picks.length > 0 && (
               <div className="fd-daily-plan-modal__section">
-                <div className="fd-daily-plan-modal__section-title">Here's what FocusDial recommends</div>
+                <div className="fd-daily-plan-modal__section-title">A plan for today</div>
                 {error && <div className="fd-inline-error">{error}</div>}
                 <div className="fd-daily-plan-modal__events">
                   {picks.map((entry) => (
-                    <div key={entry.task.id} className="fd-daily-plan-modal__event">
-                      <span className="fd-daily-plan-modal__event-title">{entry.task.title}</span>
+                    <div key={entry.id} className="fd-daily-plan-modal__event">
+                      <span className="fd-daily-plan-modal__event-time">{formatTime(entry.start)}</span>
+                      <span className="fd-daily-plan-modal__event-title">
+                        {entry.title} ({entry.minutes}m)
+                      </span>
                       <button
                         type="button"
                         className="fd-link-btn"
                         onClick={() => handleStart(entry)}
                         disabled={startingId != null}
                       >
-                        {startingId === entry.task.id ? "Starting…" : "Start"}
+                        {startingId === entry.id ? "Starting…" : "Start"}
                       </button>
                     </div>
                   ))}

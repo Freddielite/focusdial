@@ -17,7 +17,6 @@ export const NOTIFICATION_LEVEL_KEYS = [
   "automation_weekly_digest",
   "notify_budget_reached",
   "automation_habit_nudge",
-  "automation_plan_nudge",
   "automation_risk_reminders",
   "automation_category_nudge",
   "automation_idle_nudge",
@@ -25,7 +24,7 @@ export const NOTIFICATION_LEVEL_KEYS = [
 ];
 
 const QUIET = new Set(["automation_reminders", "automation_deadline_pace", "automation_runaway_timer", "notify_deadline_completed"]);
-const BALANCED = new Set([...QUIET, "automation_streak", "automation_weekly_digest", "notify_budget_reached", "automation_habit_nudge", "automation_plan_nudge"]);
+const BALANCED = new Set([...QUIET, "automation_streak", "automation_weekly_digest", "notify_budget_reached", "automation_habit_nudge"]);
 
 export const NOTIFICATION_LEVELS = [
   { id: "quiet", label: "Quiet", desc: "Only what you'd hate to miss: due reminders, deadlines slipping, a timer left running." },

@@ -83,6 +83,10 @@ export default function TimerPanel({
   // you're likely to finish right now. Takes over from the sweet spot as
   // the default when there is one.
   lengthToday = null,
+  // What Next up is showing ({ title, tagId, minutes }): this card starts
+  // out matching it, so the two never suggest different things.
+  next = null,
+  getSessionImpact = null,
 }) {
   const [running, setRunning] = useState(initialRunning); // the running session row, or null
   // Mirrors `running` for callbacks registered once at mount (the 60s
@@ -101,12 +105,6 @@ export default function TimerPanel({
   // ---- Planned length, breaks, sound (see sessionPrefs.js) ----
   const [prefs, setPrefs] = useState(readSessionPrefs);
   const [plannedMinutes, setPlannedMinutes] = useState(() => effectivePlannedMinutes());
-  // Follow what's learned (today's length, else the sweet spot) until you
-  // pick a length yourself.
-  const learnedMinutes = lengthToday?.minutes ?? sweetSpot?.minutes ?? null;
-  useEffect(() => {
-    if (!prefs.lengthPicked && learnedMinutes) setPlannedMinutes(learnedMinutes);
-  }, [learnedMinutes, prefs.lengthPicked]);
   const [customOpen, setCustomOpen] = useState(false);
   const confirm = useConfirm();
   const [timeUp, setTimeUp] = useState(false);
@@ -181,6 +179,15 @@ export default function TimerPanel({
   }
   const [selectedTag, setSelectedTag] = useState(() => initialRunning?.tag_id || "");
   const [userPickedTag, setUserPickedTag] = useState(false);
+  // Until you pick a length yourself: the planned length of the Next up
+  // task while its tag is selected, else today's learned length, else the
+  // sweet spot.
+  const learnedMinutes = lengthToday?.minutes ?? sweetSpot?.minutes ?? null;
+  const followsNext = !!next?.tagId && !userPickedTag && selectedTag === next.tagId;
+  const defaultMinutes = (followsNext && next.minutes) || learnedMinutes;
+  useEffect(() => {
+    if (!prefs.lengthPicked && defaultMinutes) setPlannedMinutes(defaultMinutes);
+  }, [defaultMinutes, prefs.lengthPicked]);
   const [quickStartText, setQuickStartText] = useState("");
 
   // Live-matches typed text against buildTagVocabulary's learned
@@ -250,28 +257,24 @@ export default function TimerPanel({
   const tickRef = useRef(null);
   const hiddenAtRef = useRef(null);
 
-  // Pre-selects whatever tag you most often work on at this hour of day
-  // - but only if you haven't already picked one yourself, and only
-  // while nothing is running (so it doesn't override an in-progress
-  // session recovered from the backend). The more assertive "start now?"
-  // version of this used to live here too (its own nudge card, with a
-  // Start button and its own dismiss state); it's been folded into
-  // SuggestionCard/computeUnscheduledSuggestion instead, so there's one
-  // "good time to start X" prompt in the app, not two independently
-  // built ones that could both fire at once (see HANDOVER). This effect
-  // now only ever does the quiet pre-select, never the assertive nudge.
+  // Pre-selects the tag Next up is suggesting, or with nothing suggested the
+  // one you most often work on at this hour. Only until you pick one
+  // yourself, and never while a session is running.
+  const usualNow = hourlyTagSuggestions?.[new Date().getHours()];
+  const presetTagId = [next?.tagId, usualNow?.tagId].find((id) => id && tags.some((t) => t.id === id)) || null;
   useEffect(() => {
-    if (userPickedTag || running) return;
-    const suggestion = hourlyTagSuggestions?.[new Date().getHours()];
-    if (suggestion && tags.some((t) => t.id === suggestion.tagId)) {
-      setSelectedTag(suggestion.tagId);
-    }
+    if (userPickedTag || running || !presetTagId) return;
+    setSelectedTag(presetTagId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hourlyTagSuggestions, tags]);
-
-  const suggestion = hourlyTagSuggestions?.[new Date().getHours()];
-  const suggestedTagId =
-    !userPickedTag && suggestion && tags.some((t) => t.id === suggestion.tagId) ? suggestion.tagId : null;
+  }, [presetTagId, userPickedTag, !!running]);
+  const presetHint =
+    userPickedTag || !presetTagId || selectedTag !== presetTagId
+      ? null
+      : next?.tagId === presetTagId
+        ? next.title
+          ? `Set up to match Next up: ${next.title}`
+          : null
+        : "Picked because it\u2019s what you usually work on at this hour";
 
   const openTasks = (tasks || []).filter((t) => t.status === "open");
   // Looked up fresh on every render (not stored) so a title edited or a
@@ -670,6 +673,8 @@ export default function TimerPanel({
       setNote("");
       setQuality(null);
       setSelectedTask("");
+      // The next session starts from Next up again, not from this one's tag.
+      setUserPickedTag(false);
       setMarkTaskDone(true);
       setRetagging(false);
       setEditing(false);
@@ -691,7 +696,8 @@ export default function TimerPanel({
     if (!running || running.id == null) return;
     setEditing(false);
     setRoomOpen(true);
-    setWrap({ stopAtMs: Date.now(), elapsed, todayAfter: todaySeconds });
+    const stopAtMs = Date.now();
+    setWrap({ stopAtMs, elapsed, todayAfter: todaySeconds, impact: getSessionImpact?.(running, stopAtMs) || [] });
   }
 
   async function commitWrap(withBreakMinutes = null) {
@@ -932,9 +938,7 @@ export default function TimerPanel({
               })}
             </div>
           )}
-          {suggestedTagId && selectedTag === suggestedTagId && (
-            <div className="fd-session-card__hint">Picked because it&rsquo;s what you usually work on at this hour</div>
-          )}
+          {presetHint && <div className="fd-session-card__hint">{presetHint}</div>}
           {openTasks.length > 0 && (
             <div className="fd-session-card__task">
               <span className="fd-session-card__task-label">Task</span>
@@ -1002,7 +1006,7 @@ export default function TimerPanel({
               )}
             </div>
           </div>
-          {lengthToday ? (
+          {followsNext && next.minutes && plannedMinutes === next.minutes ? null : lengthToday ? (
             <div className="fd-length__hint">
               {lengthToday.shortDay
                 ? `Short sessions are landing best right now. You finish about ${Math.round(lengthToday.probability * 100)}% of ${lengthToday.minutes}-minute ones at this point in the day.`

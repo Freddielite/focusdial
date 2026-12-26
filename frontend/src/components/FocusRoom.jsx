@@ -1,12 +1,13 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useAnimationControls } from "framer-motion";
-import { spring } from "../motion.js";
+import { prefersReducedMotion, spring } from "../motion.js";
 import { formatDuration, formatHour } from "../format.js";
 import { SOUNDSCAPES } from "../focusAudio.js";
 import RollingClock from "./RollingClock.jsx";
 import { freezeScroll } from "../scrollLock.js";
 import Collapse from "./Collapse.jsx";
+import SessionImpact from "./SessionImpact.jsx";
 
 // The full-screen "focus room" shown while a session runs, and the
 // wrap-up step after Stop & save. Purely presentational: TimerPanel owns
@@ -205,6 +206,34 @@ export default function FocusRoom({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, wrap, onMinimize, onBackToTimer]);
 
+  // The room's dial grows out of the day dial on Today, when that's on
+  // screen: measured as the room opens, played once on the dial element
+  // (a one-off, so it can't cause the per-second repaint described in
+  // HANDOVER "Focus room flickered every second").
+  const dialRef = useRef(null);
+  const wasOpen = useRef(false);
+  const fromDial = useRef(null);
+  if (open && !wasOpen.current) {
+    const r = prefersReducedMotion() ? null : document.querySelector("[data-day-dial]")?.getBoundingClientRect();
+    fromDial.current = r && r.width > 0 && r.bottom > 80 && r.top < window.innerHeight - 80 ? r : null;
+  }
+  useLayoutEffect(() => {
+    const opened = open && !wasOpen.current;
+    wasOpen.current = open;
+    const from = fromDial.current;
+    const el = dialRef.current;
+    if (!opened || !from || !el?.animate) return;
+    const to = el.getBoundingClientRect();
+    const size = Math.min(to.width, to.height);
+    if (!size) return;
+    const dx = from.left + from.width / 2 - (to.left + to.width / 2);
+    const dy = from.top + from.height / 2 - (to.top + to.height / 2);
+    el.animate(
+      [{ transform: `translate(${dx}px, ${dy}px) scale(${from.width / size}) rotate(-40deg)` }, { transform: "none" }],
+      { duration: 620, easing: "cubic-bezier(0.22, 1.15, 0.36, 1)" }
+    );
+  }, [open]);
+
   const targetSeconds = targetMinutes ? targetMinutes * 60 : null;
   const shown = wrap ? wrap.elapsed : elapsed;
   // With a planned length (or a task estimate) the ring fills toward it
@@ -245,7 +274,7 @@ export default function FocusRoom({
           // fd-room--running: the timer screen, which always fits the
           // screen exactly and never scrolls (App.css "One screen, no
           // scrolling"). The wrap-up screen and the edit panel may scroll.
-          className={`fd-room ${complete && !wrap ? "fd-room--complete" : ""} ${wrap ? "fd-room--wrap" : "fd-room--running"} ${
+          className={`fd-room ${complete && !wrap ? "fd-room--complete" : ""} ${wrap ? `fd-room--wrap ${wrap.impact?.length ? "fd-room--impact" : ""}` : "fd-room--running"} ${
             editing ? "fd-room--editing" : ""
           }`}
           role="dialog"
@@ -254,7 +283,7 @@ export default function FocusRoom({
           // Opens like an app surface expanding up out of the Start
           // button: rises and scales up with a bounce, shrinks back down
           // on close.
-          initial={{ opacity: 0, y: 60, scale: 0.9 }}
+          initial={fromDial.current ? { opacity: 0, y: 0, scale: 1 } : { opacity: 0, y: 60, scale: 0.9 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           // Closes by sliding straight down off the screen, the way the
           // chevron points - like a sheet being pulled down - instead of
@@ -366,7 +395,7 @@ export default function FocusRoom({
 
             {!wrap ? (
               <>
-                <div className="fd-room__dial">
+                <div className="fd-room__dial" ref={dialRef}>
                   <TickDial progress={progress} />
                   <div className="fd-room__dial-center">
                     <div className="fd-room__clock"><RollingClock value={clockValue} /></div>
@@ -431,7 +460,7 @@ export default function FocusRoom({
                   </div>
                   <div className="fd-room__stat">
                     <span className="fd-room__stat-value">{peakHour != null ? formatHour(peakHour) : "—"}</span>
-                    <span className="fd-room__stat-label">your peak</span>
+                    <span className="fd-room__stat-label">your peak starts</span>
                   </div>
                 </div>
 
@@ -455,6 +484,8 @@ export default function FocusRoom({
                   <div className="fd-room__saved-caption">
                     {tag ? `saved to ${tag.name}` : "saved to your log"} · today is now {formatDuration(todayAfterSeconds)}
                   </div>
+
+                  <SessionImpact rows={wrap.impact} color={tag?.color} />
 
                   <h2 className="fd-room__question">
                     <em>How focused</em> were you?

@@ -76,26 +76,8 @@ test("a modest but real hour effect still counts, even from a model that isn't v
   const blendedSpread = Math.max(...f.points.map((p) => p.p)) - Math.min(...f.points.map((p) => p.p));
   assert.ok(blendedSpread < 0.06, "what is displayed as a probability stays cautious");
   assert.equal(f.shape.length, f.points.length);
-  const range = (f2) => Math.max(...f2.shape.map((s) => s.v)) - Math.min(...f2.shape.map((s) => s.v));
-  assert.ok(range(f) > 0.25 && range(f) < 1, `a modest effect is drawn gently (range ${range(f).toFixed(2)})`);
-  const strong = buildForecast(morningModel(0.9), { sessions: wideHistory(), date: day, startHour: 6, endHour: 21 });
-  assert.ok(Math.abs(range(strong) - 1) < 1e-9, "a strong effect uses the full height");
-  assert.ok(Math.max(...f.shape.map((s) => s.v)) <= 1 && Math.min(...f.shape.map((s) => s.v)) >= 0);
-});
-
-test("a small difference is shown and called slight, a bigger one clear or strong", () => {
-  const weak = morningModel(0.6);
-  weak.weights[1] = 0.09;
-  weak.weights[2] = -0.04;
-  const f = buildForecast(weak, { sessions: wideHistory(), date: day, startHour: 6, endHour: 21 });
-  assert.equal(f.state, "ready", "a few points is shown, not hidden");
-  assert.equal(f.strength, "slight");
-  assert.ok(f.spread >= 0.02 && f.spread < 0.06, `spread ${f.spread}`);
-  const strong = buildForecast(morningModel(0.9), { sessions: wideHistory(), date: day, startHour: 6, endHour: 21 });
-  assert.equal(strong.strength, "strong");
-  const none = morningModel();
-  none.weights = none.weights.map(() => 0);
-  assert.equal(buildForecast(none, { sessions: wideHistory(), date: day, startHour: 6, endHour: 21 }).state, "flat", "nothing at all is still flat");
+  assert.equal(Math.max(...f.shape.map((s) => s.v)), 1, "the drawn shape uses the full height");
+  assert.equal(Math.min(...f.shape.map((s) => s.v)), 0);
 });
 
 test("smoothPath makes a path through the points", () => {

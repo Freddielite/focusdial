@@ -12,6 +12,8 @@ import {
 import { startSession } from "../offline.js";
 import { formatDuration, formatCountdown } from "../format.js";
 import { computeCapacityPace } from "../capacity.js";
+import { daysToFit } from "../whatIf.js";
+import WhatIfCard from "./WhatIfCard.jsx";
 import { estimateMultiplier, WEEKDAYS } from "../profile.js";
 import { useConfirm } from "./ConfirmDialog.jsx";
 import { useUndoableDelete } from "../hooks/useUndoableDelete.js";
@@ -114,6 +116,7 @@ function previewDeadlineStatus({ dueDate, dueTime, estHours, avgHours, existing 
   ];
   const p = computeCapacityPace(items, avgHours, { nowMs, restDayOfWeek, weekdayOf: (ms) => new Date(ms).getDay(), weekdayHours }).get("__new");
   const pacePerDay = p.sharedHoursPerDay;
+  const usualPerDay = p.workingDays > 0 ? p.capacityHours / p.workingDays : avgHours;
   const ratio = p.capacityHours > 0 ? p.loadHours / p.capacityHours : Infinity;
   let tone, label;
   if (ratio <= 0.7) {
@@ -131,8 +134,8 @@ function previewDeadlineStatus({ dueDate, dueTime, estHours, avgHours, existing 
   }
   const text =
     p.sharedWith > 0
-      ? `With ${p.sharedWith === 1 ? "the deadline" : `the ${p.sharedWith} deadlines`} due before it, you'd need ${formatHours(pacePerDay)}/day (you average ${formatHours(avgHours)}/day). This one alone: ${formatHours(p.ownHoursPerDay)}/day.`
-      : `Would need ${formatHours(pacePerDay)}/day (you average ${formatHours(avgHours)}/day).`;
+      ? `With ${p.sharedWith === 1 ? "the deadline" : `the ${p.sharedWith} deadlines`} due before it, you'd need ${formatHours(pacePerDay)}/day (you usually do ${formatHours(usualPerDay)}/day). This one alone: ${formatHours(p.ownHoursPerDay)}/day.`
+      : `Would need ${formatHours(pacePerDay)}/day (you usually do ${formatHours(usualPerDay)}/day).`;
   return { tone, label, text: estimateHint ? `${text} ${estimateHint}` : text };
 }
 
@@ -239,13 +242,18 @@ function BigCountdown({ dueAt, nowMs }) {
 // busiest deadline and the two honest ways out: move it, or shrink it.
 // Numbers come straight from the capacity pass, so they agree with the
 // cards. Returns null when everything fits.
-function overloadAdvice(active, live, avgHours) {
+//
+// "What you usually do" is what your usual hours add up to over the days
+// left (a light Sunday counts as a light Sunday), spread per day: the same
+// figure the status is judged on. It used to be the flat average, so the
+// card could say 1h 50m doesn't fit into 1h 52m.
+function overloadAdvice(active, live, avgHours, fitOptions) {
   if (!(avgHours > 0)) return null;
   let peak = null;
   for (const d of active) {
     const l = live.get(d.id);
     if (!l || l.remainingHours <= 0 || l.hoursLeftLive <= 0) continue;
-    if (!peak || l.pacePerDay > peak.l.pacePerDay) peak = { d, l };
+    if (!peak || l.loadRatio > peak.l.loadRatio) peak = { d, l };
   }
   if (!peak) return null;
   const { d, l } = peak;
@@ -255,13 +263,14 @@ function overloadAdvice(active, live, avgHours) {
   const fits = l.capacityHours ?? avgHours * l.workingDays;
   if (load <= fits * 1.05) return null;
   const overBy = Math.max(0, load - fits);
-  // Extra working days needed at your pace (rest days aside, so this is
-  // a slight underestimate when one is set - rounded up to whole days).
-  const extraDays = Math.max(1, Math.ceil(overBy / avgHours));
-  const movedTo = new Date(d.dueAt.getTime() + extraDays * 86400000);
+  // Whole days later it has to be for the work to fit your usual hours.
+  const extraDays = daysToFit(load, d.dueAt.getTime(), { ...fitOptions, avgDailyHours: avgHours });
+  const movedTo = new Date(d.dueAt);
+  movedTo.setDate(movedTo.getDate() + extraDays);
   return {
     deadline: d,
     pacePerDay: l.pacePerDay,
+    fitsPerDay: l.fitsPerDay,
     sharedWith: l.sharedWith,
     overBy,
     extraDays,
@@ -270,8 +279,8 @@ function overloadAdvice(active, live, avgHours) {
   };
 }
 
-function OverloadCard({ overload, avgHours }) {
-  const { deadline, pacePerDay, sharedWith, overBy, extraDays, movedTo, canShrink } = overload;
+function OverloadCard({ overload }) {
+  const { deadline, pacePerDay, fitsPerDay, sharedWith, overBy, extraDays, movedTo, canShrink } = overload;
   const dateText = movedTo.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
   return (
     <div className="fd-card fd-overload" role="status">
@@ -283,8 +292,8 @@ function OverloadCard({ overload, avgHours }) {
         </div>
         <span className="fd-overload__vs" aria-hidden="true">vs</span>
         <div>
-          <span className="fd-num fd-overload__big fd-overload__big--dim">{formatHours(avgHours)}</span>
-          <span className="fd-overload__label">you usually do</span>
+          <span className="fd-num fd-overload__big fd-overload__big--dim">{formatHours(fitsPerDay)}</span>
+          <span className="fd-overload__label">your days hold</span>
         </div>
       </div>
       <p className="fd-overload__body">
@@ -559,17 +568,20 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
           workingDays: p.workingDays,
           capacityHours: p.capacityHours,
           loadHours: p.loadHours,
+          fitsPerDay: p.workingDays > 0 ? p.capacityHours / Math.max(p.workingDays, 1 / 24) : p.capacityHours,
+          loadRatio: p.capacityHours > 0 ? p.loadHours / p.capacityHours : p.loadHours > 0 ? Infinity : 0,
           statusKey: p.status,
         },
       ];
     })
   );
-  const overload = overloadAdvice(active, live, avgHours);
+  const weekdayOf = (ms) => new Date(ms).getDay();
+  const overload = overloadAdvice(active, live, avgHours, { weekdayHours, restDayOfWeek, weekdayOf, nowMs });
 
   // From the profile: how your past estimates for this tag compared with
   // the time it really took. A warning only - what you type is kept.
   function estimateHintFor(tag, hours) {
-    const m = estimateMultiplier(profile?.estimates, tag ? Number(tag) : null);
+    const m = estimateMultiplier(profile?.estimates, tag || null);
     if (!m || !(Number(hours) > 0)) return null;
     const expect = Number(hours) * m.ratio;
     const who = m.scope === "tag" ? `${m.name} work` : "your work";
@@ -742,7 +754,13 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
         )}
       </p>
 
-      {overload && <OverloadCard overload={overload} avgHours={avgHours} />}
+      {overload && <OverloadCard overload={overload} />}
+
+      <WhatIfCard
+        items={liveBase.map(({ d, remainingHours }) => ({ id: d.id, title: d.title, remainingHours, dueMs: d.dueAt.getTime() }))}
+        options={{ avgDailyHours: avgHours, weekdayHours, restDayOfWeek, weekdayOf, nowMs }}
+        onChanged={onDataChanged}
+      />
 
       <AnimatePresence>
         {formOpen && (
@@ -842,19 +860,21 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
       <div className="fd-deadline-list">
         <AnimatePresence initial={false}>
           {active.map((d) => {
-            const { liveHours, completedHours, remainingHours, hoursLeftLive, pacePerDay, ownPacePerDay, sharedWith, statusKey } =
+            const { liveHours, completedHours, remainingHours, hoursLeftLive, pacePerDay, fitsPerDay, loadRatio, ownPacePerDay, sharedWith, statusKey } =
               live.get(d.id);
             const pill = STATUS_PILL[statusKey] || STATUS_PILL.unknown;
             const risky = pill.tone === "risk";
-            const scale = Math.max(pacePerDay, avgHours, 0.0001);
+            // Your usual hours over the days this one has left, per day.
+            const usualPerDay = avgHours > 0 ? fitsPerDay : 0;
+            const scale = Math.max(pacePerDay, usualPerDay, 0.0001);
             let advice;
             if (remainingHours <= 0) advice = "all the estimated time is in.";
             else if (hoursLeftLive <= 0) advice = `past due with ${formatHours(remainingHours)} still to go.`;
             else if (hoursLeftLive < 24)
               advice = `needs ${formatHours(remainingHours)} with only ${formatHours(hoursLeftLive)} left.`;
             else if (avgHours <= 0) advice = "log a few days of sessions to judge the pace.";
-            else if (pacePerDay > avgHours * 1.05)
-              advice = `pick up the pace by about ${amountPhrase(pacePerDay - avgHours)} a day.`;
+            else if (loadRatio > 1.05)
+              advice = `pick up the pace by about ${amountPhrase(pacePerDay - usualPerDay)} a day.`;
             else advice = sharedWith > 0 ? "your usual pace covers this and what's due before it." : "your usual pace gets you there.";
             // "This one alone" only matters when it differs from the shared
             // number, i.e. something due earlier is taking a share.
@@ -911,16 +931,16 @@ export default function DeadlinesView({ deadlines, tags, avgDailyFocusSeconds, a
                     <span className="fd-pace-bars__value">{formatHours(pacePerDay)}</span>
                     {avgHours > 0 && (
                       <>
-                        <span className="fd-pace-bars__label">You average</span>
+                        <span className="fd-pace-bars__label">You usually do</span>
                         <div className="fd-pace-bars__track">
                           <motion.div
                             className="fd-pace-bars__fill fd-pace-bars__fill--ink"
                             initial={{ width: 0 }}
-                            animate={{ width: `${Math.min(1, avgHours / scale) * 100}%` }}
+                            animate={{ width: `${Math.min(1, usualPerDay / scale) * 100}%` }}
                             transition={spring.fill}
                           />
                         </div>
-                        <span className="fd-pace-bars__value">{formatHours(avgHours)}</span>
+                        <span className="fd-pace-bars__value">{formatHours(usualPerDay)}</span>
                       </>
                     )}
                   </div>

@@ -1,7 +1,7 @@
 // All the "does the thinking for you" logic lives here, computed from raw
 // session history rather than as a server-side aggregate - see the comment
 // on GET /sessions/history in the backend for why (timezone correctness).
-import { formatDuration, endOfLocalDate } from "./format.js";
+import { formatDuration, endOfLocalDate, formatHourRange } from "./format.js";
 import { computeCapacityPace } from "./capacity.js";
 
 // Formats a decimal-hours number the same "Xh Ym" way session durations
@@ -435,7 +435,7 @@ export function computeComparativeInsights(sessions, now = new Date(), { skipBre
       occurrences: values.length,
       pctDiff,
       direction,
-      text: `You focus ${Math.round(Math.abs(pctDiff) * 100)}% ${direction} on ${WEEKDAY_LABELS_PLURAL[day]} than your daily average.`,
+      text: pctDiff <= -0.9 ? `You rarely focus on ${WEEKDAY_LABELS_PLURAL[day]}.` : `You focus ${Math.round(Math.abs(pctDiff) * 100)}% ${direction} on ${WEEKDAY_LABELS_PLURAL[day]} than your daily average.`,
     });
   });
 
@@ -1328,11 +1328,6 @@ export function computeSummary(sessions, restDayOfWeek = null, graceEnabled = fa
   };
 }
 
-const HOUR_LABEL_OPTS = { hour: "numeric" };
-function hourLabel(hour) {
-  return new Date(2000, 0, 1, hour).toLocaleTimeString(undefined, HOUR_LABEL_OPTS);
-}
-
 // Picks the single most notable, actionable thing to surface right now
 // out of everything the app already knows - a prioritized list of
 // candidate observations, evaluated top-down, first one whose
@@ -1341,7 +1336,7 @@ function hourLabel(hour) {
 // thing to know" last (your best-sustained tag), so the one thing shown
 // is the one most worth seeing today, not whichever happens to compute
 // first.
-export function computeInsightOfTheDay({ summary, budgetsProgress = [], deadlinesProgress = [], displayName = null }) {
+export function computeInsightOfTheDay({ summary, budgetsProgress = [], deadlinesProgress = [], displayName = null, peakWindow = null }) {
   const candidates = [];
 
   const overdue = deadlinesProgress.filter((d) => d.status === "overdue");
@@ -1365,7 +1360,7 @@ export function computeInsightOfTheDay({ summary, budgetsProgress = [], deadline
     if (matchedBudget) {
       candidates.push({
         tone: "warning",
-        message: `"${d.title}" is behind pace, and its "${matchedBudget.name}" budget is behind too. This tag needs more time this week.`,
+        message: `"${d.title}" is ${d.status === "tight" ? "tight" : "behind pace"}, and its "${matchedBudget.name}" budget is behind${d.status === "tight" ? "" : " too"}. This tag needs more time this week.`,
       });
       break; // one compounding example is enough to make the point
     }
@@ -1393,17 +1388,15 @@ export function computeInsightOfTheDay({ summary, budgetsProgress = [], deadline
     });
   }
 
-  if (q.bestHour && q.bestHour.ratePct >= 70) {
-    // Names the actual tag you tend to work on at this hour when
-    // there's a real pattern behind it (same >=3 "not a fluke" bar
-    // used elsewhere), rather than a generic "deep work" -- that read
-    // like a named category/slot you were supposed to already have,
-    // which isn't what it meant.
-    const tagAtBestHour = summary.hourlyTagSuggestions?.[q.bestHour.hour];
-    const activityText = tagAtBestHour && tagAtBestHour.count >= 3 ? tagAtBestHour.name : "your most demanding work";
+  if (peakWindow) {
+    // Names the tag you tend to work on when the window opens, if there's a
+    // real pattern (>=3 sessions). The window is the shared one from
+    // profile.js, so this can't name a different hour than Insights or You.
+    const tagThen = summary.hourlyTagSuggestions?.[peakWindow.startHour];
+    const activityText = tagThen && tagThen.count >= 3 ? tagThen.name : "your most demanding work";
     candidates.push({
       tone: "neutral",
-      message: `You're focused most often around ${hourLabel(q.bestHour.hour)} (${Math.round(q.bestHour.ratePct)}% of rated sessions). Worth protecting that slot for ${activityText}.`,
+      message: `Your best hours are ${formatHourRange(peakWindow.startHour, peakWindow.endHour)}. Worth protecting for ${activityText}.`,
     });
   }
 
@@ -1749,7 +1742,10 @@ export function computeOpenSlots({ todaySeconds, dailyGoalSeconds, tagTypicalSec
   const remainingSeconds = Math.max(0, dailyGoalSeconds - todaySeconds);
   if (remainingSeconds <= 0) return null;
 
-  const typicalValues = [...(tagTypicalSeconds?.values() || [])].filter((v) => v > 0);
+  // computeTagTypicalSeconds holds { medianSeconds, count } per tag. This
+  // used to filter the objects themselves as numbers, which dropped every
+  // one, so slots were always counted as 25-minute sessions.
+  const typicalValues = [...(tagTypicalSeconds?.values() || [])].map((v) => v?.medianSeconds ?? v).filter((v) => v > 0);
   const avgSessionSeconds = typicalValues.length
     ? typicalValues.reduce((sum, v) => sum + v, 0) / typicalValues.length
     : DEFAULT_SESSION_SECONDS;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import HeroCard from "./HeroCard.jsx";
 import { takeAppAction, onAppActionPosted } from "../appActions.js";
@@ -8,12 +8,19 @@ import SessionLog from "./SessionLog.jsx";
 import TasksWidget from "./TasksWidget.jsx";
 import NextUpCard from "./NextUpCard.jsx";
 import TodayTimeline from "./TodayTimeline.jsx";
-import { GamePlanCard, useGamePlan, isoDay } from "./GamePlan.jsx";
+import DayDial from "./DayDial.jsx";
+import { buildDayPlan } from "../dayPlan.js";
+import { startSession } from "../offline.js";
+import { postLearningEvent } from "../api.js";
+import { useDeviceName } from "../hooks/useDeviceName.js";
+import { useToast } from "./Toast.jsx";
+import { haptic } from "../motion.js";
 import Sheet from "./Sheet.jsx";
 
-// Today answers three questions, in order: how am I doing (hero), what
-// am I doing (timer), what's next (one Next up card + tasks). Then a
-// glance at today's sessions. The full session history used to sit at
+// Today answers, in order: how is my day going and what's left of it (the
+// day dial), what's next (Next up, with a Start), then anything else (the
+// Start card, tasks, today's sessions). The dial, Next up and the Start card
+// all follow one plan (dayPlan.js), so they can't suggest different things. The full session history used to sit at
 // the bottom of this tab (search, four filters, ten rows per page) and
 // made it about four and a half phone screens long; it now opens in a
 // sheet from "All sessions".
@@ -34,15 +41,12 @@ export default function TodayView({
   todaySessionCount,
   priorityRanking,
   suggestion,
-  openSlots,
+  planInputs,
+  getSessionImpact,
   onOpenDailyPlan,
   hasRunningSession,
   todaySessions = [],
   history = [],
-  budgetsProgress = [],
-  deadlinesProgress = [],
-  busyBlocks = [],
-  todaySeconds = 0,
   runningSessionId = null,
   runningSession = null,
   profile = null,
@@ -70,16 +74,6 @@ export default function TodayView({
     run();
     return onAppActionPosted((type) => type === "log" && run());
   }, []);
-  // The Game Plan: today's saved plan, and the notification tap (?plan=1)
-  // that opens it.
-  const gamePlan = useGamePlan(isoDay(new Date()));
-  const [planFromLink, setPlanFromLink] = useState(() => new URLSearchParams(window.location.search).get("plan") === "1");
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (!params.has("plan")) return;
-    params.delete("plan");
-    window.history.replaceState({}, "", `${window.location.pathname}${params.toString() ? `?${params}` : ""}`);
-  }, []);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (!params.has("log") && !params.has("logStart")) return;
@@ -87,23 +81,88 @@ export default function TodayView({
     params.delete("logStart");
     window.history.replaceState({}, "", `${window.location.pathname}${params.toString() ? `?${params}` : ""}`);
   }, []);
+
+  // "Not this one" rotates the ranking; the plan, the dial and the Start
+  // card all follow the rotated order.
+  const [skip, setSkip] = useState(0);
+  const order = useMemo(() => {
+    const r = priorityRanking.ranked;
+    const k = r.length ? skip % r.length : 0;
+    return [...r.slice(k), ...r.slice(0, k)];
+  }, [priorityRanking.ranked, skip]);
+  const plan = useMemo(() => buildDayPlan({ ...planInputs, ranked: order }), [planInputs, order]);
+  const first = plan.blocks[0] || null;
+  const next = order[0]
+    ? { title: order[0].task.title, tagId: order[0].task.tag_id || null, minutes: plan.sizes.get(order[0].task.id) || null }
+    : first
+      ? { title: first.title, tagId: first.tagId, minutes: first.startMinutes || null }
+      : suggestion
+        ? { title: null, tagId: suggestion.tagId, minutes: null }
+        : null;
+
+  // Everything drawn on the dial: today's sessions plus the part of a late
+  // one that ran past midnight.
+  const segments = useMemo(() => {
+    const start = new Date(planInputs.now);
+    start.setHours(0, 0, 0, 0);
+    const late = history.filter((s) => s.ended_at && new Date(s.started_at) < start && new Date(s.ended_at) > start);
+    return [...late, ...todaySessions];
+  }, [history, todaySessions, planInputs.now]);
+
+  const [deviceName] = useDeviceName();
+  const toast = useToast();
+  const [startingId, setStartingId] = useState(null);
+  async function startBlock(block) {
+    if (startingId) return;
+    setStartingId(block.id);
+    haptic("medium");
+    if (block.entry) {
+      // Same lesson for the ranking as picking it in Next up.
+      const others = order.filter((e) => e !== block.entry).slice(0, 4).map((e) => e.scores);
+      if (others.length)
+        postLearningEvent({ kind: "nextup_pick", chosen: block.entry.scores, others })
+          .then((st) => st && learned?.onReaction?.(st))
+          .catch(() => {});
+    }
+    try {
+      await startSession(block.tagId, null, block.taskId, deviceName, block.startMinutes);
+      window.dispatchEvent(new Event("fd-session-started-elsewhere"));
+      onSessionStarted?.();
+    } catch (err) {
+      toast({ title: "Couldn't start that", body: err.message, tone: "danger" });
+    } finally {
+      setStartingId(null);
+    }
+  }
+  const bestHours = learned ? learned.peakWindow : profile?.peakWindow || null;
+
   return (
     <div className="fd-view fd-view--today">
-      <HeroCard
-        summary={summary}
+      <HeroCard summary={summary} startTimeAnomaly={summary.startTimeAnomaly} userName={userName} />
+
+      <DayDial
+        segments={segments}
+        tags={allTags}
+        plan={plan}
+        busyBlocks={planInputs.busyBlocks}
+        peakWindow={bestHours}
+        todaySeconds={summary.todaySeconds}
+        weekSeconds={summary.weekSeconds}
+        streakDays={summary.streakDays}
         streakAtRisk={streakAtRisk}
+        graceEnabled={graceEnabled}
+        graceAvailable={summary.streakGraceAvailable}
         dailyGoalSeconds={dailyGoalSeconds}
         goalProjection={goalProjection}
-        startTimeAnomaly={summary.startTimeAnomaly}
-        graceEnabled={graceEnabled}
-        userName={userName}
-        todaySessionCount={todaySessionCount}
+        running={runningSession}
+        onStartBlock={startBlock}
+        startingId={startingId}
       />
 
       <div className="fd-today-grid">
-        <div className="fd-today-grid__main">
-          {/* Starting a session is the core action, so it sits right under
-              the greeting. While a session runs this card shrinks to a
+        <div className={`fd-today-grid__main ${hasRunningSession ? "is-running" : ""} ${next ? "has-next" : ""}`}>
+          {/* Next up (below in the markup, first on screen: see dial.css) has
+              the one-tap Start; this card is for anything else. While a session runs this card shrinks to a
               compact "in focus" summary and the full-screen focus room
               (FocusRoom.jsx, opened by TimerPanel) takes over. */}
           <TimerPanel
@@ -116,7 +175,9 @@ export default function TodayView({
             onRunningChange={onRunningChange}
             todaySeconds={summary.todaySeconds}
             todaySessionCount={todaySessionCount}
-            peakHour={summary.bestHour?.seconds > 0 ? summary.bestHour.hour : null}
+            peakHour={bestHours?.startHour ?? null}
+            next={next}
+            getSessionImpact={getSessionImpact}
             onToggleBackfill={() => setBackfillOpen((v) => !v)}
             initialRunning={runningSession}
             sweetSpot={learned ? learned.sweetSpot : profile?.sweetSpot || null}
@@ -133,12 +194,13 @@ export default function TodayView({
           />
 
           <NextUpCard
-            peakWindow={learned ? learned.peakWindow : profile?.peakWindow || null}
+            peakWindow={bestHours}
             weights={learned?.weights}
             onReaction={learned?.onReaction}
-            ranked={priorityRanking.ranked}
+            order={order}
+            onSkip={() => setSkip((n) => n + 1)}
+            plan={plan}
             suggestion={suggestion}
-            openSlots={openSlots}
             insight={insightOfTheDay}
             hasRunningSession={hasRunningSession}
             onSessionStarted={onSessionStarted}
@@ -152,33 +214,9 @@ export default function TodayView({
         </div>
       </div>
 
-      <GamePlanCard
-        gamePlan={gamePlan}
-        todaySessions={todaySessions}
-        hasRunningSession={hasRunningSession}
-        onSessionStarted={onSessionStarted}
-        startOpen={planFromLink}
-        onStartOpenHandled={() => setPlanFromLink(false)}
-        builderProps={{
-          model: learned?.qualityModel || null,
-          history,
-          todaySessions,
-          budgetsProgress,
-          deadlinesProgress,
-          busyBlocks,
-          priorityRanking,
-          dailyGoalSeconds,
-          todaySeconds,
-          activeStart: activeHoursStart,
-          activeEnd: activeHoursEnd,
-          lengthToday: learned?.lengthToday || null,
-          sweetSpot: learned ? learned.sweetSpot : profile?.sweetSpot || null,
-        }}
-      />
-
       <TodayTimeline
-        plan={gamePlan.plan?.blocks || []}
         model={learned?.qualityModel || null}
+        peakWindow={bestHours}
         history={history}
         sessions={todaySessions}
         tags={allTags}

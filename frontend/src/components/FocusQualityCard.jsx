@@ -1,6 +1,4 @@
-function hourLabel(hour) {
-  return new Date(2000, 0, 1, hour).toLocaleTimeString(undefined, { hour: "numeric" });
-}
+import { formatHourRange } from "../format.js";
 
 function trendTone(deltaPct) {
   if (deltaPct == null) return "dim";
@@ -15,7 +13,8 @@ function trendTone(deltaPct) {
 // aggregated or shown back. This is "how good were my sessions," a
 // different question from every other Insights card, which all answer
 // "how much" or "when," never "how well."
-export default function FocusQualityCard({ quality }) {
+// `window`: { peak, inPct, outPct } from insightLead.js qualityByWindow.
+export default function FocusQualityCard({ quality, window = null }) {
   // Same bar as the Focus rate tile (InsightsView): a rate from one or
   // two ratings is noise.
   const MIN_RATED = 3;
@@ -42,9 +41,10 @@ export default function FocusQualityCard({ quality }) {
               vs. last week ({quality.lastWeekFocusRatePct != null ? `${Math.round(quality.lastWeekFocusRatePct)}%` : "n/a"})
             </div>
           )}
-          {quality.bestHour && (
+          {window && (
             <div className="fd-quality-panel__best-hour">
-              Best focus window: <strong>{hourLabel(quality.bestHour.hour)}</strong> ({Math.round(quality.bestHour.ratePct)}% focused)
+              In your best hours, <strong>{formatHourRange(window.peak.startHour, window.peak.endHour)}</strong>, {Math.round(window.inPct)}% are
+              focused, vs {Math.round(window.outPct)}% at other times.
             </div>
           )}
           {quality.byDuration && Math.round(quality.byDuration.best.ratePct - quality.byDuration.worst.ratePct) >= 10 && (

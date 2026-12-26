@@ -1,11 +1,11 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { postLearningEvent } from "../api.js";
 import { startSession } from "../offline.js";
 import { useDeviceName } from "../hooks/useDeviceName.js";
 import { spring, haptic } from "../motion.js";
 import { PRIORITY_WEIGHTS } from "../priorityWeights.js";
-import { hourLabel } from "../profile.js";
+import { formatHourRange, formatTimeOfDay } from "../format.js";
 import Collapse from "./Collapse.jsx";
 
 // One answer to "what should I do now?". Replaces four cards that used
@@ -16,13 +16,11 @@ import Collapse from "./Collapse.jsx";
 //
 //   - the top-ranked task, with its reason and one Start button
 //     (or, with no tasks, the tag suggestion)
-//   - "then" - the next couple of tasks, sized to the open slots left
+//   - "then" - the rest of today's plan with real times (dayPlan.js)
 //   - one quiet line for the day's insight
 //   - Plan my day / Reflect links for the daily ritual
 //
 // "Not this one" cycles through the ranking like PriorityCard did.
-
-const MAX_THEN = 2;
 
 // Plain-language names for the ranking's factors (priorityEngine.js),
 // for "Why this?". Only factors that pushed this task up are shown.
@@ -33,7 +31,7 @@ const FACTOR_TEXT = {
   effortFit: () => "Fits the time this kind of task usually takes",
   energyFit: () => "You usually do this kind of work at this hour",
   predictedQuality: () => "Sessions like this tend to go well for you now",
-  peakFit: (_t, peak) => (peak ? `It's your peak focus window (${hourLabel(peak.startHour)}–${hourLabel(peak.endHour)})` : "Good time for this kind of work"),
+  peakFit: (_t, peak) => (peak ? `It's your peak focus window (${formatHourRange(peak.startHour, peak.endHour)})` : "Good time for this kind of work"),
 };
 
 function whyList(entry, peak, weights = PRIORITY_WEIGHTS) {
@@ -63,9 +61,12 @@ function PlayGlyph() {
 }
 
 export default function NextUpCard({
-  ranked = [],
+  // The ranking in the order it's shown: skipping rotates it. Owned by
+  // TodayView, because the day plan and the Start card follow it too.
+  order = [],
+  onSkip,
+  plan = null,
   suggestion = null,
-  openSlots = null,
   insight = null,
   hasRunningSession,
   onSessionStarted,
@@ -79,21 +80,16 @@ export default function NextUpCard({
 }) {
   const [whyOpen, setWhyOpen] = useState(false);
   const [deviceName] = useDeviceName();
-  const [skip, setSkip] = useState(0);
   const [startingKey, setStartingKey] = useState(null);
   const [error, setError] = useState("");
 
-  const order = useMemo(() => {
-    if (ranked.length === 0) return [];
-    const k = skip % ranked.length;
-    return [...ranked.slice(k), ...ranked.slice(0, k)];
-  }, [ranked, skip]);
   const current = order[0] || null;
-  // How many more fit today: open slots minus the one you're about to do.
-  const thenCount = openSlots ? Math.max(0, Math.min(MAX_THEN, openSlots.count - 1)) : Math.min(MAX_THEN, order.length - 1);
-  const then = order.slice(1, 1 + thenCount);
+  const leadMinutes = current ? plan?.sizes.get(current.task.id) : undefined;
+  // With no open tasks, a deadline that needs time today leads the plan.
+  const planLead = !current && plan?.blocks[0]?.kind === "deadline" ? plan.blocks[0] : null;
+  const then = (plan?.blocks || []).filter((b) => b !== planLead && (!current || b.taskId !== current.task.id));
 
-  if (!current && !suggestion && !insight) return null;
+  if (!current && !planLead && !suggestion && !insight) return null;
 
   // Reactions teach the ranking what this person actually goes for
   // (backend lib/nextupLearning.js). Fire-and-forget: a failed report
@@ -109,15 +105,16 @@ export default function NextUpCard({
   }
   function skipCurrent() {
     if (order[1]) report({ kind: "nextup_skip", skipped: current.scores, next: order[1].scores });
-    setSkip((n) => n + 1);
+    onSkip?.();
   }
 
-  async function start(key, tagId, taskId) {
+  // minutes: the block's length on the plan; undefined = your usual default.
+  async function start(key, tagId, taskId, minutes) {
     setError("");
     setStartingKey(key);
     haptic("medium");
     try {
-      await startSession(tagId || null, null, taskId || null, deviceName);
+      await startSession(tagId || null, null, taskId || null, deviceName, minutes);
       window.dispatchEvent(new Event("fd-session-started-elsewhere"));
       onSessionStarted?.();
     } catch (err) {
@@ -128,8 +125,8 @@ export default function NextUpCard({
   }
 
   const warn = insight?.tone === "warning";
-  const slotText =
-    openSlots && openSlots.count > 0 ? `${openSlots.count} slot${openSlots.count === 1 ? "" : "s"} left today` : null;
+  const slotText = plan?.finishAt && then.length > 0 ? `Planned until ${formatTimeOfDay(plan.finishAt)}` : null;
+  const startLabel = (minutes) => (minutes ? `Start ${minutes}m` : "Start");
 
   return (
     <section className="fd-card fd-nextup" aria-label="Next up">
@@ -156,15 +153,15 @@ export default function NextUpCard({
                 className="fd-nextup__start"
                 onClick={() => {
                   reportPick(current);
-                  start(`task-${current.task.id}`, current.task.tag_id, current.task.id);
+                  start(`task-${current.task.id}`, current.task.tag_id, current.task.id, leadMinutes);
                 }}
                 disabled={startingKey != null || hasRunningSession}
                 title={hasRunningSession ? "A session is already running" : undefined}
               >
                 <PlayGlyph />
-                {startingKey === `task-${current.task.id}` ? "Starting…" : "Start"}
+                {startingKey === `task-${current.task.id}` ? "Starting…" : startLabel(leadMinutes)}
               </button>
-              {ranked.length > 1 && (
+              {order.length > 1 && (
                 <button type="button" className="fd-nextup__skip" onClick={skipCurrent}>
                   Not this one
                 </button>
@@ -189,6 +186,22 @@ export default function NextUpCard({
                 </Collapse>
               )}
             </AnimatePresence>
+          </motion.div>
+        ) : planLead ? (
+          <motion.div key={planLead.id} className="fd-nextup__main" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <h2 className="fd-nextup__title">{planLead.title}</h2>
+            <p className="fd-nextup__reason">{planLead.reason}</p>
+            <div className="fd-nextup__actions">
+              <button
+                type="button"
+                className="fd-nextup__start"
+                onClick={() => start(planLead.id, planLead.tagId, null, planLead.startMinutes)}
+                disabled={startingKey != null || hasRunningSession}
+              >
+                <PlayGlyph />
+                {startingKey === planLead.id ? "Starting…" : startLabel(planLead.startMinutes)}
+              </button>
+            </div>
           </motion.div>
         ) : suggestion ? (
           <motion.div key="suggestion" className="fd-nextup__main" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
@@ -216,16 +229,23 @@ export default function NextUpCard({
       {then.length > 0 && (
         <div className="fd-nextup__then">
           <span className="fd-nextup__then-label">Then</span>
-          {then.map((entry) => (
-            <div key={entry.task.id} className="fd-nextup__then-row">
-              <span className="fd-nextup__then-title">{entry.task.title}</span>
+          {then.map((b) => (
+            <div key={b.id} className="fd-nextup__then-row">
+              <span className="fd-nextup__then-time">{formatTimeOfDay(b.start)}</span>
+              <span className="fd-nextup__then-title">
+                {b.title}
+                <span className="fd-nextup__then-meta">
+                  {b.minutes}m{b.partial ? " of it" : ""}
+                  {b.inPeak ? ", in your best hours" : ""}
+                </span>
+              </span>
               <button
                 type="button"
                 className="fd-nextup__then-start"
-                aria-label={`Start ${entry.task.title}`}
+                aria-label={`Start ${b.title}`}
                 onClick={() => {
-                  reportPick(entry);
-                  start(`task-${entry.task.id}`, entry.task.tag_id, entry.task.id);
+                  if (b.entry) reportPick(b.entry);
+                  start(b.id, b.tagId, b.taskId, b.startMinutes);
                 }}
                 disabled={startingKey != null || hasRunningSession}
               >

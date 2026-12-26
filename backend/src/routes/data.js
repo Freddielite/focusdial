@@ -29,7 +29,6 @@ const CATEGORY_SQL = {
   budgets: `DELETE FROM budgets WHERE user_id = $1`,
   deadlines: `DELETE FROM deadlines WHERE user_id = $1`,
   reminders: `DELETE FROM reminders WHERE user_id = $1`,
-  plans: `DELETE FROM day_plans WHERE user_id = $1`,
   tasks: `DELETE FROM tasks WHERE user_id = $1`,
   // "preferences" doesn't drop the settings row - it resets the
   // notification/automation toggles back to their defaults (all on) and
@@ -48,13 +47,11 @@ const CATEGORY_SQL = {
       automation_risk_reminders = true,
       automation_idle_nudge = true,
       automation_habit_nudge = true,
-      automation_plan_nudge = true,
       habit_nudge_tag_id = NULL,
       idle_nudge_minutes = 180,
       active_hours_start = 9,
       active_hours_end = 21,
       last_idle_nudge_at = NULL,
-      last_plan_nudge_date = NULL,
       notify_session_completed = true,
       notify_deadline_completed = true,
       notify_budget_reached = true,
