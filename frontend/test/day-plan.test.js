@@ -79,3 +79,21 @@ test("a task keeps its own length after the goal is met", () => {
   assert.equal(p.blocks.length, 0);
   assert.equal(p.sizes.get("a"), 50);
 });
+
+test("stops where your focus usually dips, and says so when you're there", () => {
+  const four = ["a", "b", "c", "d"].map((id) => ({ task: { id, title: id, tag_id: null, estimate_minutes: 25 }, score: 0.5, scores: {} }));
+  const at = (sessionsBeforeDip, extra = {}) => buildDayPlan({ ranked: four, now: new Date(2026, 11, 28, 9), dayEndHour: 21, dailyGoalSeconds: 6 * 3600, sessionsBeforeDip, ...extra });
+  assert.equal(at(null).blocks.length, 4);
+  assert.deepEqual([at(2).blocks.length, at(2).heldBy], [2, "focus"]);
+  assert.deepEqual([at(3, { maxBlocks: 2 }).blocks.length, at(3, { maxBlocks: 2 }).heldBy], [2, "habit"]);
+  assert.deepEqual([at(0).blocks.length, at(0).reason], [0, "focus-dip"]);
+  assert.equal(at(0).sizes.get("a"), 25, "Next up still knows how long to start for");
+});
+
+test("a task without an estimate gets the time similar work took", () => {
+  const ranked = [{ task: { id: "a", title: "a", tag_id: null }, score: 0.5, scores: {} }];
+  const p = (o) => buildDayPlan({ ranked, now: new Date(2026, 11, 28, 9), dayEndHour: 21, ...o }).blocks[0].minutes;
+  assert.equal(p({}), 50);
+  assert.equal(p({ guessByTask: new Map([["a", 70]]) }), 70);
+  assert.equal(p({ guessByTask: new Map([["a", 70]]), loggedByTask: new Map([["a", 1800]]) }), 40);
+});

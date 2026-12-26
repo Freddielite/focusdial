@@ -1197,3 +1197,156 @@
   text-align: center;
   color: var(--parchment-dim);
 }
+
+/* ---------- Tabs as pages side by side (TabPager.jsx) ---------- */
+.fd-pager {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow-x: clip;
+  /* Up and down is the browser's; sideways is ours. */
+  touch-action: pan-y pinch-zoom;
+}
+
+.fd-page {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.fd-page__inner {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+/* A page waiting next to the current one: laid out, not drawn. */
+.fd-page--side {
+  position: fixed;
+  inset: 0;
+  display: block;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.fd-page--side > .fd-page__inner {
+  margin-top: calc(var(--fd-safe-top) - var(--scrolled, 0px));
+}
+
+.fd-page--side.is-shown {
+  visibility: visible;
+}
+
+/* The gap between two pages. */
+.fd-pager.is-moving {
+  background: color-mix(in srgb, var(--page) 86%, #000);
+}
+
+.fd-pager.is-moving > .fd-page {
+  background: var(--page);
+  will-change: transform;
+}
+
+/* Tab bar: --a runs 0 to 1 as a tab becomes the current one. */
+.fd-tabnav__btn {
+  --a: 0;
+  padding: 0 calc(12px + 6px * var(--a)) 0 calc(12px + 2px * var(--a));
+  gap: 0;
+  transition: color 150ms linear;
+}
+
+.fd-tabnav__label {
+  display: block;
+  width: calc(var(--w, 0px) * var(--a));
+  margin-left: calc(9px * var(--a));
+  overflow: hidden;
+  opacity: clamp(0, (var(--a) - 0.35) * 1.8, 1);
+}
+
+.fd-tabnav__label > span {
+  display: inline-block;
+  line-height: 1.25;
+}
+
+.fd-tabnav__indicator {
+  left: 0;
+}
+
+/* ---------- What the typed task says (TasksWidget.jsx) ---------- */
+.fd-task-read {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 16px;
+  font-size: 14px;
+  color: var(--parchment-dim);
+}
+
+.fd-task-read__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fd-task-read__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--parchment);
+  font: 600 14px/1 var(--font-body);
+  cursor: pointer;
+}
+
+.fd-task-read__chip > span:last-child {
+  color: var(--parchment-dim);
+}
+
+.fd-task-read__guess {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+
+.fd-room__stop-note {
+  max-width: 34ch;
+  margin: 0 auto;
+  font-size: 15px;
+  line-height: 1.4;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.fd-task-read__use {
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: var(--parchment);
+  font: 600 14px/1.2 var(--font-body);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.fd-room__wrap .fd-room__stop-note {
+  margin-top: 6px;
+}
+
+/* Holds a finished row on its way into the dial (flyTo.js). */
+.fd-flight {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: block;
+  margin: 0;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  pointer-events: none;
+}

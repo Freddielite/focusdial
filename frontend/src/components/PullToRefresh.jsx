@@ -18,7 +18,7 @@ const MAX_PULL = 64; // px past which further dragging stops adding visual pull 
 // (no rotation - a converging reticle spinning doesn't read right) while
 // the refresh is in flight, and calls onRefresh() when released past
 // THRESHOLD.
-export default function PullToRefresh({ onRefresh, children }) {
+export default function PullToRefresh({ onRefresh, enabled = true, children }) {
   const [pull, setPull] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -28,6 +28,7 @@ export default function PullToRefresh({ onRefresh, children }) {
   const refreshingRef = useRef(false);
 
   useEffect(() => {
+    if (!enabled) return undefined; // a tab page waiting off screen
     function onTouchStart(e) {
       if (window.scrollY > 0 || refreshingRef.current) return;
       if (e.target instanceof Element && e.target.closest(NO_PULL)) return;
@@ -37,6 +38,11 @@ export default function PullToRefresh({ onRefresh, children }) {
 
     function onTouchMove(e) {
       if (!pulling.current || startY.current == null) return;
+      // The pages are being swiped sideways (TabPager.jsx).
+      if (document.querySelector(".fd-pager.is-moving")) {
+        pulling.current = false;
+        return;
+      }
       const delta = e.touches[0].clientY - startY.current;
       // A tap always wobbles a little: do nothing (no state change, no
       // preventDefault) until the finger has clearly dragged down.
@@ -100,7 +106,7 @@ export default function PullToRefresh({ onRefresh, children }) {
       window.removeEventListener("touchend", onTouchEnd);
       window.removeEventListener("touchcancel", onTouchEnd);
     };
-  }, [onRefresh]);
+  }, [onRefresh, enabled]);
 
   const progress = Math.min(pull / THRESHOLD, 1);
   // While an actual finger drag is happening the pull height/offset must

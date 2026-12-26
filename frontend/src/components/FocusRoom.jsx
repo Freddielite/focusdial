@@ -499,6 +499,7 @@ export default function FocusRoom({
                   </div>
 
                   <SessionImpact rows={wrap.impact} color={tag?.color} />
+                  {wrap.stopNote && <p className="fd-room__stop-note">{wrap.stopNote}</p>}
 
                   <h2 className="fd-room__question">
                     <em>How focused</em> were you?

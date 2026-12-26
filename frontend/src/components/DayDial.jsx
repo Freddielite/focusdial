@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
-import { formatDuration, formatHour, formatHourRange, formatTimeOfDay, windowName } from "../format.js";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { animate } from "framer-motion";
+import { formatDuration, formatHour, formatHourRange, formatTimeOfDay, ordinal, windowName } from "../format.js";
 import { prefersReducedMotion, haptic } from "../motion.js";
 import { arcPath, DAY_MIN, minuteOfDay, point as pointAt } from "../dialGeometry.js";
+import { landOnRing } from "../flyTo.js";
 import { BigDuration, FlameIcon } from "./HeroCard.jsx";
 
 // Today as a 24-hour dial, midnight at the top: what you did (solid, in the
@@ -28,13 +30,68 @@ let introPlayed = false;
 const point = (minute, r) => pointAt(minute, r, C);
 const arc = (from, to, r) => arcPath(from, to, r, C);
 
-function Arc({ from, to, color, className, label, selected, onSelect, order }) {
+const spanOf = (from, to) => {
   const mid = (from + to) / 2;
-  const span = Math.max(to - from, MIN_ARC);
-  const a = Math.max(0, mid - span / 2);
-  const b = Math.min(DAY_MIN, mid + span / 2);
+  const half = Math.max(to - from, MIN_ARC) / 2;
+  return [Math.max(0, mid - half), Math.min(DAY_MIN, mid + half)];
+};
+const hitArc = (a, b) => arc(Math.max(0, a - 8), Math.min(DAY_MIN, b + 8), R);
+
+// glide: a planned block that gets a new time travels there along the ring.
+// landing: a session that was just saved flies onto the ring, once whatever
+// covers the dial is out of the way.
+function Arc({ from, to, color, className, label, selected, onSelect, order, glide = false, landing = false, onLanded }) {
+  const [a, b] = spanOf(from, to);
+  const group = useRef(null);
+  const last = useRef(null);
+  useLayoutEffect(() => {
+    const prev = last.current;
+    last.current = [from, to];
+    if (!glide || prefersReducedMotion()) return undefined;
+    if (!prev) {
+      if (introPlayed) group.current.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 300 });
+      return undefined;
+    }
+    if (Math.abs(prev[0] - from) + Math.abs(prev[1] - to) < 1) return undefined;
+    const [hit, line] = group.current.querySelectorAll("path");
+    const at = (k) => {
+      const [x, y] = spanOf(prev[0] + (from - prev[0]) * k, prev[1] + (to - prev[1]) * k);
+      hit.setAttribute("d", hitArc(x, y));
+      line.setAttribute("d", arc(x, y, R));
+    };
+    at(0);
+    const run = animate(0, 1, { duration: 0.55, ease: [0.3, 0.9, 0.3, 1], onUpdate: at });
+    return () => {
+      run.stop();
+      at(1);
+    };
+  }, [from, to, glide]);
+
+  useLayoutEffect(() => {
+    if (!landing) return undefined;
+    const el = group.current;
+    el.style.opacity = "0";
+    const [x, y] = point((from + to) / 2, R);
+    let tries = 0;
+    const t = setInterval(() => {
+      // The focus room is still closing over the dial.
+      if (document.querySelector(".fd-room") && ++tries < 40) return;
+      clearInterval(t);
+      el.style.opacity = "";
+      const r = el.ownerSVGElement.getBoundingClientRect();
+      if (r.bottom > 60 && r.top < window.innerHeight - 60) landOnRing(el, C - x, C - y);
+      onLanded?.();
+    }, 80);
+    return () => {
+      clearInterval(t);
+      el.style.opacity = "";
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [landing]);
+
   return (
     <g
+      ref={group}
       role="button"
       tabIndex={0}
       aria-label={label}
@@ -50,17 +107,21 @@ function Arc({ from, to, color, className, label, selected, onSelect, order }) {
       }}
     >
       {/* Wide invisible stroke: a finger-sized target on a thin block. */}
-      <path d={arc(Math.max(0, a - 8), Math.min(DAY_MIN, b + 8), R)} className="fd-dd__hit" />
+      <path d={hitArc(a, b)} className="fd-dd__hit" />
       <path d={arc(a, b, R)} className="fd-dd__arc" strokeWidth={WIDTH} />
     </g>
   );
 }
 
-function planLine(plan, hasGoal, running, goalMet) {
+function planLine(plan, hasGoal, running, goalMet, stopAfter) {
   if (plan.reason === "goal-met") return running && !goalMet ? "This one gets you to today's goal." : "Goal met. Anything more today is extra.";
   if (plan.reason === "day-over") return running ? "Nothing more fits today after this." : "Nothing more fits before the end of your day.";
+  if (plan.reason === "focus-dip")
+    return running ? `Your focus usually dips after the ${ordinal(stopAfter)} session. Good one to finish on.` : `Your focus usually dips after the ${ordinal(stopAfter)} session. Good place to finish.`;
   if (plan.reason === "nothing-to-plan") return "Add a task and it gets a place on the dial.";
   const n = plan.blocks.length;
+  if (plan.heldTo && plan.heldBy === "focus")
+    return `${n} block${n === 1 ? "" : "s"}, done around ${formatTimeOfDay(plan.finishAt)}. Your focus usually dips after the ${ordinal(stopAfter)} session.`;
   // Kept to what you usually finish (dayReview.js learnPlanHabits).
   if (plan.heldTo) return `${n} block${n === 1 ? "" : "s"}, done around ${formatTimeOfDay(plan.finishAt)}. That's about what you finish in a day.`;
   const head = `${n} block${n === 1 ? "" : "s"} to go, done around ${formatTimeOfDay(plan.finishAt)}`;
@@ -87,6 +148,7 @@ export default function DayDial({
   dailyGoalSeconds = null,
   goalProjection = null,
   running = null,
+  stopAfter = null, // the session after which your focus usually dips
   onStartBlock,
   startingId = null,
 }) {
@@ -100,6 +162,15 @@ export default function DayDial({
     introPlayed = true;
   }, []);
   const [picked, setPicked] = useState(null); // "s:<id>" | "p:<id>" | null
+
+  // The session that was running a moment ago and is now saved.
+  const [landingId, setLandingId] = useState(null);
+  const runningId = running?.id ?? null;
+  const [lastRunning, setLastRunning] = useState(runningId);
+  if (lastRunning !== runningId) {
+    setLastRunning(runningId);
+    if (lastRunning && !runningId && !prefersReducedMotion()) setLandingId(lastRunning);
+  }
 
   const minuteOf = (ms) => minuteOfDay(ms, now);
   const nowMin = now.getHours() * 60 + now.getMinutes();
@@ -179,6 +250,7 @@ export default function DayDial({
               to={minuteOf(b.end)}
               color={b.color || "var(--on-ink-dim)"}
               className="fd-dd__seg--plan"
+              glide
               order={done.length + i}
               label={`Planned: ${b.title}, ${formatTimeOfDay(b.start)}, ${b.minutes} minutes`}
               selected={picked === `p:${b.id}`}
@@ -192,6 +264,8 @@ export default function DayDial({
               to={minuteOf(endOf(s))}
               color={colorOf(s)}
               className={isLive(s) ? "fd-dd__seg--live" : ""}
+              landing={landingId != null && s.id === landingId}
+              onLanded={() => setLandingId(null)}
               order={i}
               label={`${nameOf(s)}, ${formatTimeOfDay(s.started_at)} to ${isLive(s) ? "now" : formatTimeOfDay(s.ended_at)}`}
               selected={picked === `s:${s.id}`}
@@ -266,8 +340,8 @@ export default function DayDial({
           </>
         ) : (
           <span className="fd-dd__row-main">
-            <span className="fd-dd__plan">{planLine(plan, hasGoal, running, goalMet)}</span>
-            {goalProjection && !goalMet && !plan.goalReached && !goalProjection.onPace && <span>{formatDuration(goalProjection.remainingSeconds)} more to catch up</span>}
+            <span className="fd-dd__plan">{planLine(plan, hasGoal, running, goalMet, stopAfter)}</span>
+            {goalProjection && !goalMet && !plan.goalReached && plan.reason !== "focus-dip" && !goalProjection.onPace && <span>{formatDuration(goalProjection.remainingSeconds)} more to catch up</span>}
           </span>
         )}
       </div>

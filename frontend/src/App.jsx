@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import Splash from "./components/Splash.jsx";
 import TopLoadingBar from "./components/TopLoadingBar.jsx";
@@ -26,7 +26,7 @@ const WHATS_NEW_ID = WHATS_NEW.id;
 import { isNativeApp } from "./native.js";
 import DailyPlanModal from "./components/DailyPlanModal.jsx";
 import { maybePushEvent, initNativePush } from "./push.js";
-import { formatDuration, firstName } from "./format.js";
+import { formatDuration, firstName, ordinal } from "./format.js";
 import {
   listTags,
   getSessionHistory,
@@ -93,6 +93,9 @@ import {
 import { useSuggestionDismissals } from "./hooks/useSuggestionDismissals.js";
 import { useDailyRitualSeen } from "./hooks/useDailyRitual.js";
 import Collapse from "./components/Collapse.jsx";
+import { learnDistractions, learnStopPoint } from "./focusLimits.js";
+import { buildWorkLog, guessMinutes } from "./taskGuess.js";
+import TabPager from "./components/TabPager.jsx";
 
 const DEFAULT_SETTINGS = {
   push_enabled: true,
@@ -142,37 +145,16 @@ const VALID_TABS = new Set(["today", "insights", "deadlines", "plan", "settings"
 // somewhere sensible instead of silently falling back to Today.
 const LEGACY_TABS = { budgets: "plan", reminders: "plan" };
 
-// Wraps the active tab's view; keyed by tab in App's render so it
-// remounts on every switch. Plays a short CSS fade-in, then drops the
-// class on a plain timer - see .fd-tab-panel--entering in App.css for
-// why the timer, not the animation, decides when the fade is over.
-// How long the entering class stays on. The slide itself is ~440ms; the
-// class is then removed by a timer regardless of whether the animation
-// reports finishing (see the CSS comment on .fd-tab-panel--entering).
-const TAB_FADE_MS = 480;
 const TAB_ORDER = TABS.map((t) => t.id);
 
-// `dir` is +1 when moving right along the tab bar, -1 when moving left,
-// 0 for the first view shown (no slide). The new content arrives from
-// the side you're travelling towards, like a native pager.
-function TabPanel({ children, dir = 0 }) {
-  const [entering, setEntering] = useState(dir !== 0);
-  useEffect(() => {
-    if (!entering) return undefined;
-    const timer = setTimeout(() => setEntering(false), TAB_FADE_MS);
-    return () => clearTimeout(timer);
-  }, [entering]);
-  return (
-    <div
-      className={entering ? "fd-tab-panel fd-tab-panel--entering" : "fd-tab-panel"}
-      style={entering ? { "--tab-dir": dir } : undefined}
-    >
-      {children}
-    </div>
-  );
-}
-
 const BREAK_DISMISSED_KEY = "focusdial-break-dismissed";
+
+// Sessions that count towards "your focus dips after the third" (same
+// minimum as focusLimits.js), plus the running one.
+const MIN_COUNTED_SECONDS = 5 * 60;
+function countSessions(sessions, running) {
+  return sessions.filter((s) => s.id !== running?.id && (new Date(s.ended_at) - new Date(s.started_at)) / 1000 >= MIN_COUNTED_SECONDS).length + (running ? 1 : 0);
+}
 
 function startOfToday() {
   const d = new Date();
@@ -247,69 +229,25 @@ export default function App({ user, onLogout, onUserUpdated }) {
   // link via ?tab=... - read once at mount rather than defaulting to
   // "today" and switching in an effect, so there's no visible flash of
   // the wrong tab before the switch happens.
-  // The tab and the direction we arrived from travel together, so the
-  // slide direction is always consistent with the tab that rendered it.
-  const [tabState, setTabState] = useState(() => {
+  const [activeTab, setTab] = useState(() => {
     const raw = new URLSearchParams(window.location.search).get("tab");
     const tab = LEGACY_TABS[raw] || raw;
-    return { tab: VALID_TABS.has(tab) ? tab : "today", dir: 0 };
+    return VALID_TABS.has(tab) ? tab : "today";
   });
-  const activeTab = tabState.tab;
+  // The pages slide (TabPager.jsx) and report back once one has taken over.
+  // A link or a notification opens a tab at its top; the tab bar and swipes
+  // bring it back where you left it.
+  const pagerRef = useRef(null);
+  const navRef = useRef(null);
   const setActiveTab = useCallback((next) => {
-    setTabState((prev) => {
-      if (prev.tab === next) return prev;
-      const dir = TAB_ORDER.indexOf(next) >= TAB_ORDER.indexOf(prev.tab) ? 1 : -1;
-      return { tab: next, dir };
-    });
+    if (pagerRef.current) pagerRef.current.goTo(next, { top: true });
+    else setTab(next);
   }, []);
   // Set when a link elsewhere (e.g. Budgets tab's "Manage budgets")
   // wants Settings to open scrolled to and highlighting a specific
   // section, instead of just landing at the top. SettingsView consumes
   // and clears it once it's scrolled there.
   const [settingsScrollTarget, setSettingsScrollTarget] = useState(null);
-  // The page itself is the scroll container (.fd-main has no overflow
-  // of its own), and nothing else resets that scroll position on tab
-  // switches - so scrolling to the bottom of a long tab (Settings) and
-  // then clicking a shorter one (Today) left the window sitting at the
-  // same scrollY, which now lands somewhere in the middle or bottom of
-  // the new tab instead of its top.
-  //
-  // Skipped when landing on Settings with a pending scrollTarget (the
-  // Budgets tab's "Manage budgets" link) - see below.
-  //
-  // useLayoutEffect, not useEffect: plain useEffect fires after the
-  // browser has already painted, so for one frame the new tab's
-  // content would render at whatever scrollY the old tab was left at
-  // (cut off mid-content, or floating in blank space if the new tab is
-  // shorter) before snapping to top - a jump that was only visible
-  // when there was scroll to correct, which made switching tabs feel
-  // inconsistent depending on scroll position. useLayoutEffect runs
-  // synchronously before paint, so the reset lands in the same frame
-  // as the tab swap regardless of where you scrolled from.
-  //
-  // Deliberately keyed on activeTab alone, NOT settingsScrollTarget.
-  // React runs every layout effect in the tree, parent or child, before
-  // any passive effect runs - so on the commit where SettingsView
-  // mounts with a pending scrollTarget, this effect fires first (while
-  // it's still set) and correctly skips. But SettingsView's own
-  // scrollIntoView effect is a passive effect: it starts the smooth
-  // scroll and then immediately calls onScrollTargetConsumed to clear
-  // settingsScrollTarget, which used to be in this effect's dependency
-  // array. That clearing, on its own, re-ran this effect - now with the
-  // guard false - and fired an instant window.scrollTo(0) directly on
-  // top of the still-in-progress smooth scroll, snapping straight back
-  // to the top before the section it had just scrolled to was ever
-  // visible (the "Manage budgets" link looked like it did nothing but
-  // reopen Settings at the top). Depending on activeTab only means
-  // clearing settingsScrollTarget while staying on the same tab no
-  // longer re-triggers this effect at all - it now only ever fires on
-  // an actual tab change, still reading whatever settingsScrollTarget
-  // holds at that moment via closure.
-  useLayoutEffect(() => {
-    if (activeTab === "settings" && settingsScrollTarget) return;
-    window.scrollTo({ top: 0, behavior: "auto" });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab]);
   const [theme, setTheme] = useTheme();
   const [accent, setAccent, accentExtras] = useAccent();
   useStatusBarColor(theme, accent, accentExtras.seed + (accentExtras.systemColor || ""));
@@ -996,6 +934,26 @@ export default function App({ user, onLogout, onUserUpdated }) {
       toast({ title: "Couldn't undo that", body: "Try again in a moment.", tone: "danger" });
     }
   }
+  // After which session your focus drops, and what pulls you away.
+  const { stopPoint, distractions, limits } = useMemo(() => {
+    const now = new Date();
+    const stop = learnStopPoint(history, now);
+    const away = learnDistractions(history, allTags, now);
+    const ok = (key, v) => (v && !isCorrected(corrections, key, signatureFor[key](v)) ? v : null);
+    return { stopPoint: ok("stopPoint", stop), distractions: ok("distractions", away), limits: { stop, away } };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [history, allTags, corrections, dayKey]);
+  // Finished work to compare a new task with (taskGuess.js).
+  const workLog = useMemo(() => buildWorkLog(history, tasks), [history, tasks]);
+  const guessByTask = useMemo(() => {
+    const m = new Map();
+    for (const t of tasks) {
+      if (t.estimate_minutes) continue;
+      const g = guessMinutes(t.title, t.tag_id, workLog);
+      if (g) m.set(t.id, g.minutes);
+    }
+    return m;
+  }, [tasks, workLog]);
   // Everything learned, in one prop for the views that show or use it.
   const learned = {
     weights: rankingWeights,
@@ -1007,6 +965,9 @@ export default function App({ user, onLogout, onUserUpdated }) {
     completionModel,
     peakWindow: rankingPeak,
     onReaction: setLearning,
+    stopPoint, // set aside if corrected; `limits` has them as found, for You
+    distractions,
+    limits,
     planHabits: null, // filled in below, once past plans are read
     onCorrect: handleCorrect,
     onUndoCorrection: handleUndoCorrection,
@@ -1195,6 +1156,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
       tagTypicalSeconds: priorityRanking.tagTypicalSeconds,
       tagEstimateStats: priorityRanking.tagEstimateStats,
       loggedByTask,
+      guessByTask,
       loggedTodayByTag,
       todaySeconds: summary.todaySeconds,
       dailyGoalSeconds: settings.daily_focus_goal_seconds,
@@ -1205,13 +1167,15 @@ export default function App({ user, onLogout, onUserUpdated }) {
       maxBlocks: planHabits.load?.max ?? null,
       lateHour: planHabits.late?.hour ?? null,
       blocksDone: planHabits.load ? blocksDoneToday : 0,
+      // The running one counts: planning starts after it.
+      sessionsBeforeDip: stopPoint ? Math.max(0, stopPoint.after - countSessions(todaySessionsForPlan, runningSession)) : null,
       todayShares: new Map((weekPlan.days[0]?.items || []).filter((i) => i.kind === "deadline").map((i) => [i.id, i.minutes])),
       peakWindow: rankingPeak,
       preferredMinutes: prefs.lengthPicked ? prefs.plannedMinutes : null,
       openEnded: prefs.lengthPicked && !prefs.plannedMinutes,
       running: runningSession,
     };
-  }, [history, liveSessions, deadlinesWithProgress, allTags, priorityRanking.tagTypicalSeconds, priorityRanking.tagEstimateStats, summary.todaySeconds, settings.daily_focus_goal_seconds, settings.active_hours_end, todayBusyBlocks, nowTick, rankingPeak, runningSession, settings.active_hours_start, planHabits, weekPlan, loggedTodayByTag, todayPlan, todaySessionsForPlan]);
+  }, [history, liveSessions, deadlinesWithProgress, allTags, priorityRanking.tagTypicalSeconds, priorityRanking.tagEstimateStats, summary.todaySeconds, settings.daily_focus_goal_seconds, settings.active_hours_end, todayBusyBlocks, nowTick, rankingPeak, runningSession, settings.active_hours_start, planHabits, weekPlan, loggedTodayByTag, todayPlan, todaySessionsForPlan, guessByTask, stopPoint]);
 
   // The home-screen widget and Quick Settings tile (native.js): today's
   // total, what's next, and what a one-tap Start should use (the tag of
@@ -1257,6 +1221,18 @@ export default function App({ user, onLogout, onUserUpdated }) {
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, lastTagId, allTags, defaultLength, todayMinuteBucket, nextUpTitle, dayKey, widgetDial, settings.daily_focus_goal_seconds]);
+
+  // On the wrap-up: is this the session after which your focus usually dips?
+  const getStopNote = (session, endedAtMs) => {
+    if (!stopPoint) return null;
+    const seconds = (endedAtMs - new Date(session.started_at).getTime()) / 1000;
+    const n = countSessions(todaySessionsForPlan.filter((x) => x.id !== session.id), null) + (seconds >= MIN_COUNTED_SECONDS ? 1 : 0);
+    return n >= stopPoint.after && seconds >= MIN_COUNTED_SECONDS
+      ? n === stopPoint.after
+        ? `Your focus usually dips after the ${ordinal(n)} session. Good place to finish.`
+        : `That's ${n} today. Your focus usually dips after the ${ordinal(stopPoint.after)}, so you may get more from a rest.`
+      : null;
+  };
 
   // What the session being saved moved (sessionImpact.js), for the wrap-up.
   const getSessionImpact = (session, endedAtMs) => {
@@ -1788,6 +1764,244 @@ export default function App({ user, onLogout, onUserUpdated }) {
     setHistory((prev) => prev.filter((s) => s.id !== id));
   }
 
+  // Pages waiting off screen don't follow every render, only real changes,
+  // a moment after they happen.
+  const [pageRev, setPageRev] = useState(0);
+  useEffect(() => {
+    if (!loaded) return undefined;
+    const t = setTimeout(() => setPageRev((n) => n + 1), 700);
+    return () => clearTimeout(t);
+  }, [loaded, history, tasks, deadlines, budgets, reminders, allTags, settings, learning, dayPlans, runningSession?.id, dayKey, theme, accent, waking, offlineMode, error]);
+
+  // One tab as a whole page: the brand bar (Today), banners and content, so
+  // all of it moves together when swiping.
+  const renderPage = (id, isActive) => (
+    <>
+      {/* The brand bar (logo, notifications, account) belongs to
+          Today only - every other tab opens on its own editorial
+          headline instead, per the redesign. Notifications that
+          arrive elsewhere still toast; the bell is where they're
+          collected. */}
+      {id === "today" && (
+        <header className="fd-header">
+          <div className="fd-header__brand">
+            <FocusMark size={30} strokeWidth={2.1} className="fd-header__mark" />
+            FocusDial
+          </div>
+          <div className="fd-header__actions">
+            <NotificationBell notifications={notifications} onNavigate={setActiveTab} />
+            <button
+              type="button"
+              className="fd-avatar"
+              onClick={() => setActiveTab("settings")}
+              aria-label="Account and settings"
+              title={user?.email || "Account"}
+            >
+              {(userFirstName || user?.email || "?").trim().charAt(0).toUpperCase()}
+            </button>
+          </div>
+        </header>
+      )}
+
+      <AnimatePresence initial={false}>
+        {offlineMode && (
+          <Collapse className="fd-banner fd-banner--offline" role="status">
+            You&apos;re offline, showing what&apos;s saved on this device.
+            {pendingCount > 0
+              ? ` ${pendingCount} change${pendingCount === 1 ? "" : "s"} will sync when you're back.`
+              : " Sessions and tasks you add now will sync when you're back."}
+          </Collapse>
+        )}
+        {!offlineMode && pendingCount > 0 && (
+          <Collapse className="fd-banner" role="status">
+            Syncing {pendingCount} change{pendingCount === 1 ? "" : "s"} made offline…
+          </Collapse>
+        )}
+        {waking && !offlineMode && (
+          <Collapse
+            className="fd-banner"
+          >
+            {loaded ? "Updating…" : "Loading. Please wait, this can take a moment."}
+          </Collapse>
+        )}
+        {!waking && !offlineMode && error && (
+          <Collapse
+            className="fd-banner fd-banner--error"
+          >
+            {error}
+          </Collapse>
+        )}
+        {!waking && !error && breakNote && (
+          <Collapse
+            className="fd-banner fd-banner--welcome"
+          >
+            <span>
+              {breakNote.ongoing
+                ? `Welcome back! You've been away ${breakNote.days} days. `
+                : `Welcome back! You were away ${breakNote.days} days (${shortDate(breakNote.from)} – ${shortDate(breakNote.to)}). `}
+              Your stats skip that time, so averages pick up where you left off.
+            </span>
+            <span className="fd-banner__actions">
+              <button type="button" className="fd-banner__btn" onClick={() => dismissBreakNote(false)}>
+                Got it
+              </button>
+              <button type="button" className="fd-banner__btn fd-banner__btn--quiet" onClick={() => dismissBreakNote(true)}>
+                Count it anyway
+              </button>
+            </span>
+          </Collapse>
+        )}
+        {!waking && !error && streakAtRisk && (
+          <Collapse
+            className="fd-banner fd-banner--streak"
+          >
+            Your {summary.streakDays}-day streak is at risk. Log a session before midnight to
+            keep it going.
+          </Collapse>
+        )}
+      </AnimatePresence>
+
+      <main className="fd-main">
+        <PullToRefresh onRefresh={loadAll} enabled={isActive}>
+        {!loaded ? (
+          <TodaySkeleton />
+        ) : (
+          <>
+            {id === "today" && (
+              <TodayView
+                key="today"
+                tags={tags}
+                allTags={allTags}
+                summary={summary}
+                streakAtRisk={streakAtRisk}
+                sessionsVersion={sessionsVersion}
+                tasks={tasks}
+                insightOfTheDay={insightOfTheDay}
+                dailyGoalSeconds={settings.daily_focus_goal_seconds}
+                goalProjection={goalProjection}
+                graceEnabled={settings.streak_recovery_grace_enabled}
+                tagVocabulary={tagVocabulary}
+                userName={userFirstName}
+                todaySessionCount={todaySessions.length}
+                priorityRanking={priorityRanking}
+                planInputs={planInputs}
+                getSessionImpact={getSessionImpact}
+                getStopNote={getStopNote}
+                workLog={workLog}
+                onPlanShown={rememberPlan}
+                planSaved={!!todayPlan?.planned_at}
+                reminders={reminders}
+                onReminderCreated={refreshReminders}
+                onOpenDailyPlan={setDailyRitualMode}
+                suggestion={suggestion}
+                hasRunningSession={!!runningSession}
+                todaySessions={todaySessions}
+                history={history}
+                runningSessionId={runningSession?.id ?? null}
+                runningSession={runningSession?.id != null ? runningSession : null}
+                profile={profile}
+                learned={learned}
+                activeHoursStart={settings.active_hours_start ?? 9}
+                activeHoursEnd={settings.active_hours_end ?? 21}
+                onRunningChange={setRunningSession}
+                onSessionCompleted={handleSessionCompleted}
+                onSessionCreated={handleSessionCreated}
+                onSessionStarted={handleSessionStarted}
+                onSessionUpdated={handleSessionUpdated}
+                onDismissSuggestion={dismissSuggestion}
+                onSessionDeleted={handleSessionDeleted}
+                onDataChanged={loadAll}
+              />
+            )}
+            {id === "insights" && (
+              <InsightsView
+                key="insights"
+                summary={summary}
+                riskDigest={riskDigest}
+                weeklyReview={weeklyReview}
+                monthlyReview={monthlyReview}
+                deadlineTrackRecord={deadlineTrackRecord}
+                history={history}
+                userName={userFirstName}
+                tagEstimateStats={priorityRanking.tagEstimateStats}
+                allTags={allTags}
+                profile={profile}
+                learned={learned}
+                deadlines={deadlinesWithProgress}
+                lengthInUse={effectivePlannedMinutes()}
+                onNavigate={setActiveTab}
+                reminders={reminders}
+                onReminderCreated={refreshReminders}
+              />
+            )}
+            {id === "deadlines" && (
+              <DeadlinesView
+                key="deadlines"
+                deadlines={deadlinesWithProgress}
+                tags={tags}
+                avgDailyFocusSeconds={summary.avgDailyFocusSeconds}
+                avgDailyFocusWindowDays={summary.avgDailyFocusWindowDays}
+                restDayOfWeek={settings.rest_day_of_week ?? null}
+                weekdayProfile={weekdayProfile}
+                profile={profile}
+                onDataChanged={loadAll}
+                onSessionStarted={() => {
+                  // The session is running now; Today is where the
+                  // focus room lives, and TimerPanel picks the new
+                  // session up on mount and opens the room.
+                  refreshTasks();
+                  setActiveTab("today");
+                  window.dispatchEvent(new Event("fd-session-started-elsewhere"));
+                }}
+              />
+            )}
+            {id === "plan" && (
+              <PlanView
+                key="plan"
+                budgets={budgetsWithProgress}
+                weekCommitment={weekCommitment}
+                weekPlan={weekPlan}
+                hasWeekPins={hasWeekPins}
+                onMoveWork={applyPins}
+                onResetWeek={clearWeekPins}
+                reminders={reminders}
+                tags={tags}
+                onDataChanged={loadAll}
+                onManageBudgets={() => {
+                  setSettingsScrollTarget("budgets");
+                  setActiveTab("settings");
+                }}
+              />
+            )}
+            {id === "settings" && (
+              <SettingsView
+                key="settings"
+                settings={settings}
+                onUpdateSetting={updateSetting}
+                onUpdateSettings={updateSettingsBatch}
+                theme={theme}
+                onThemeChange={setTheme}
+                accent={accent}
+                onAccentChange={setAccent}
+                accentExtras={accentExtras}
+                tags={tags}
+                budgets={budgetsWithProgress}
+                onDataChanged={loadAll}
+                onTagsRefresh={refreshTags}
+                user={user}
+                onUserUpdated={onUserUpdated}
+                onLogout={onLogout}
+                scrollTarget={isActive ? settingsScrollTarget : null}
+                onScrollTargetConsumed={() => setSettingsScrollTarget(null)}
+              />
+            )}
+          </>
+        )}
+        </PullToRefresh>
+      </main>
+    </>
+  );
+
   return (
     <div className="fd-app">
       {locked && <AppLockScreen askSignal={lockAsk} onUnlocked={() => setLocked(false)} />}
@@ -1802,242 +2016,26 @@ export default function App({ user, onLogout, onUserUpdated }) {
         >
           <TopLoadingBar active={!loaded || waking} />
 
-          {/* The brand bar (logo, notifications, account) belongs to
-              Today only - every other tab opens on its own editorial
-              headline instead, per the redesign. Notifications that
-              arrive elsewhere still toast; the bell is where they're
-              collected. */}
-          {activeTab === "today" && (
-            <header className="fd-header">
-              <div className="fd-header__brand">
-                <FocusMark size={30} strokeWidth={2.1} className="fd-header__mark" />
-                FocusDial
-              </div>
-              <div className="fd-header__actions">
-                <NotificationBell notifications={notifications} onNavigate={setActiveTab} />
-                <button
-                  type="button"
-                  className="fd-avatar"
-                  onClick={() => setActiveTab("settings")}
-                  aria-label="Account and settings"
-                  title={user?.email || "Account"}
-                >
-                  {(userFirstName || user?.email || "?").trim().charAt(0).toUpperCase()}
-                </button>
-              </div>
-            </header>
-          )}
-
-          <AnimatePresence>
-            {offlineMode && (
-              <Collapse className="fd-banner fd-banner--offline" role="status">
-                You&apos;re offline, showing what&apos;s saved on this device.
-                {pendingCount > 0
-                  ? ` ${pendingCount} change${pendingCount === 1 ? "" : "s"} will sync when you're back.`
-                  : " Sessions and tasks you add now will sync when you're back."}
-              </Collapse>
-            )}
-            {!offlineMode && pendingCount > 0 && (
-              <Collapse className="fd-banner" role="status">
-                Syncing {pendingCount} change{pendingCount === 1 ? "" : "s"} made offline…
-              </Collapse>
-            )}
-            {waking && !offlineMode && (
-              <Collapse
-                className="fd-banner"
-              >
-                {loaded ? "Updating…" : "Loading. Please wait, this can take a moment."}
-              </Collapse>
-            )}
-            {!waking && !offlineMode && error && (
-              <Collapse
-                className="fd-banner fd-banner--error"
-              >
-                {error}
-              </Collapse>
-            )}
-            {!waking && !error && breakNote && (
-              <Collapse
-                className="fd-banner fd-banner--welcome"
-              >
-                <span>
-                  {breakNote.ongoing
-                    ? `Welcome back! You've been away ${breakNote.days} days. `
-                    : `Welcome back! You were away ${breakNote.days} days (${shortDate(breakNote.from)} – ${shortDate(breakNote.to)}). `}
-                  Your stats skip that time, so averages pick up where you left off.
-                </span>
-                <span className="fd-banner__actions">
-                  <button type="button" className="fd-banner__btn" onClick={() => dismissBreakNote(false)}>
-                    Got it
-                  </button>
-                  <button type="button" className="fd-banner__btn fd-banner__btn--quiet" onClick={() => dismissBreakNote(true)}>
-                    Count it anyway
-                  </button>
-                </span>
-              </Collapse>
-            )}
-            {!waking && !error && streakAtRisk && (
-              <Collapse
-                className="fd-banner fd-banner--streak"
-              >
-                Your {summary.streakDays}-day streak is at risk. Log a session before midnight to
-                keep it going.
-              </Collapse>
-            )}
-          </AnimatePresence>
-
-          <main className="fd-main">
-            <PullToRefresh onRefresh={loadAll}>
-            {!loaded ? (
-              <TodaySkeleton />
-            ) : (
-              // No AnimatePresence here on purpose. It used to be
-              // mode="wait", which only mounts the next tab once the old
-              // tab's exit animation reports finished - on iOS/installed
-              // PWAs that signal can stall when the browser throttles
-              // animations, leaving the old tab invisible and the new
-              // one never mounted (the blank-screen-on-tab-switch bug).
-              // Tabs now swap in the same commit; TabPanel's fade-in gives
-              // the transition without anything having to "finish" first.
-              <TabPanel key={activeTab} dir={tabState.dir}>
-                {activeTab === "today" && (
-                  <TodayView
-                    key="today"
-                    tags={tags}
-                    allTags={allTags}
-                    summary={summary}
-                    streakAtRisk={streakAtRisk}
-                    sessionsVersion={sessionsVersion}
-                    tasks={tasks}
-                    insightOfTheDay={insightOfTheDay}
-                    dailyGoalSeconds={settings.daily_focus_goal_seconds}
-                    goalProjection={goalProjection}
-                    graceEnabled={settings.streak_recovery_grace_enabled}
-                    tagVocabulary={tagVocabulary}
-                    userName={userFirstName}
-                    todaySessionCount={todaySessions.length}
-                    priorityRanking={priorityRanking}
-                    planInputs={planInputs}
-                    getSessionImpact={getSessionImpact}
-                    onPlanShown={rememberPlan}
-                    planSaved={!!todayPlan?.planned_at}
-                    reminders={reminders}
-                    onReminderCreated={refreshReminders}
-                    onOpenDailyPlan={setDailyRitualMode}
-                    suggestion={suggestion}
-                    hasRunningSession={!!runningSession}
-                    todaySessions={todaySessions}
-                    history={history}
-                    runningSessionId={runningSession?.id ?? null}
-                    runningSession={runningSession?.id != null ? runningSession : null}
-                    profile={profile}
-                    learned={learned}
-                    activeHoursStart={settings.active_hours_start ?? 9}
-                    activeHoursEnd={settings.active_hours_end ?? 21}
-                    onRunningChange={setRunningSession}
-                    onSessionCompleted={handleSessionCompleted}
-                    onSessionCreated={handleSessionCreated}
-                    onSessionStarted={handleSessionStarted}
-                    onSessionUpdated={handleSessionUpdated}
-                    onDismissSuggestion={dismissSuggestion}
-                    onSessionDeleted={handleSessionDeleted}
-                    onDataChanged={loadAll}
-                  />
-                )}
-                {activeTab === "insights" && (
-                  <InsightsView
-                    key="insights"
-                    summary={summary}
-                    riskDigest={riskDigest}
-                    weeklyReview={weeklyReview}
-                    monthlyReview={monthlyReview}
-                    deadlineTrackRecord={deadlineTrackRecord}
-                    history={history}
-                    userName={userFirstName}
-                    tagEstimateStats={priorityRanking.tagEstimateStats}
-                    allTags={allTags}
-                    profile={profile}
-                    learned={learned}
-                    deadlines={deadlinesWithProgress}
-                    lengthInUse={effectivePlannedMinutes()}
-                    onNavigate={setActiveTab}
-                    reminders={reminders}
-                    onReminderCreated={refreshReminders}
-                  />
-                )}
-                {activeTab === "deadlines" && (
-                  <DeadlinesView
-                    key="deadlines"
-                    deadlines={deadlinesWithProgress}
-                    tags={tags}
-                    avgDailyFocusSeconds={summary.avgDailyFocusSeconds}
-                    avgDailyFocusWindowDays={summary.avgDailyFocusWindowDays}
-                    restDayOfWeek={settings.rest_day_of_week ?? null}
-                    weekdayProfile={weekdayProfile}
-                    profile={profile}
-                    onDataChanged={loadAll}
-                    onSessionStarted={() => {
-                      // The session is running now; Today is where the
-                      // focus room lives, and TimerPanel picks the new
-                      // session up on mount and opens the room.
-                      refreshTasks();
-                      setActiveTab("today");
-                    }}
-                  />
-                )}
-                {activeTab === "plan" && (
-                  <PlanView
-                    key="plan"
-                    budgets={budgetsWithProgress}
-                    weekCommitment={weekCommitment}
-                    weekPlan={weekPlan}
-                    hasWeekPins={hasWeekPins}
-                    onMoveWork={applyPins}
-                    onResetWeek={clearWeekPins}
-                    reminders={reminders}
-                    tags={tags}
-                    onDataChanged={loadAll}
-                    onManageBudgets={() => {
-                      setSettingsScrollTarget("budgets");
-                      setActiveTab("settings");
-                    }}
-                  />
-                )}
-                {activeTab === "settings" && (
-                  <SettingsView
-                    key="settings"
-                    settings={settings}
-                    onUpdateSetting={updateSetting}
-                    onUpdateSettings={updateSettingsBatch}
-                    theme={theme}
-                    onThemeChange={setTheme}
-                    accent={accent}
-                    onAccentChange={setAccent}
-                    accentExtras={accentExtras}
-                    tags={tags}
-                    budgets={budgetsWithProgress}
-                    onDataChanged={loadAll}
-                    onTagsRefresh={refreshTags}
-                    user={user}
-                    onUserUpdated={onUserUpdated}
-                    onLogout={onLogout}
-                    scrollTarget={settingsScrollTarget}
-                    onScrollTargetConsumed={() => setSettingsScrollTarget(null)}
-                  />
-                )}
-              </TabPanel>
-            )}
-            </PullToRefresh>
-          </main>
+          <TabPager
+            ref={pagerRef}
+            order={TAB_ORDER}
+            active={activeTab}
+            onActive={setTab}
+            renderPage={renderPage}
+            nav={navRef}
+            warm={loaded}
+            rev={pageRev}
+          />
 
           <TabNav
+            ref={navRef}
             active={activeTab}
             onChange={(id) => {
               // Re-tapping the tab you're already on scrolls back to the
               // top (standard tab-bar behaviour) instead of doing nothing.
               haptic("tick");
               if (id === activeTab) window.scrollTo({ top: 0, behavior: "smooth" });
-              else setActiveTab(id);
+              else pagerRef.current?.goTo(id);
             }}
           />
         </motion.div>

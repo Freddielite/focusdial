@@ -395,5 +395,7 @@ export const signatureFor = {
   rhythmShift: (r) => (r ? r.signature : null),
   planLoad: (l) => (l ? String(l.max) : null),
   planLate: (l) => (l ? String(l.hour) : null),
+  stopPoint: (s) => (s ? String(s.after) : null),
+  distractions: (d) => (d ? `${d.tag?.name ?? "-"}:${d.minute ? Math.round(d.minute.at / 10) : "-"}`.slice(0, 120) : null),
   lengthToday: (l) => (l ? `${l.dayKey}:${l.minutes}` : null),
 };

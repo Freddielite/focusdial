@@ -1,7 +1,6 @@
-import { useEffect, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
-import { spring } from "../motion.js";
-import { freezeScroll } from "../scrollLock.js";
+import { useRef, useState } from "react";
+import GrowModal from "./GrowModal.jsx";
+import { AnimatePresence } from "framer-motion";
 import { formatDuration } from "../format.js";
 import { startOfLocalDay } from "../analytics.js";
 import { QUALITY_LABEL } from "./SessionLog.jsx";
@@ -56,7 +55,7 @@ function keyOf(d) {
 // caps the expanded view at 12 weeks.
 export default function CalendarHeatmap({ daily, streakDays, history }) {
   const [selectedDay, setSelectedDay] = useState(null);
-  useEffect(() => (selectedDay ? freezeScroll() : undefined), [selectedDay]);
+  const fromRef = useRef(null); // the tapped cell or bar, for GrowModal
   const [weeksShown, setWeeksShown] = useState(4);
   const byKey = new Map(daily.map((d) => [d.dateKey, d]));
   const maxSeconds = Math.max(...daily.map((d) => d.seconds), 1);
@@ -124,7 +123,10 @@ export default function CalendarHeatmap({ daily, streakDays, history }) {
               className={`fd-heatmap__cell fd-heatmap__cell--${levelFor(day.seconds)}${day.isToday ? " fd-heatmap__cell--today" : ""}`}
               title={`${day.date.toLocaleDateString()}: ${formatDuration(day.seconds)}`}
               aria-label={`${dayLabel(day)}: ${formatDuration(day.seconds)}`}
-              onClick={() => setSelectedDay(day)}
+              onClick={(e) => {
+                fromRef.current = e.currentTarget;
+                setSelectedDay(day);
+              }}
               disabled={!day.known}
             />
           )
@@ -147,22 +149,7 @@ export default function CalendarHeatmap({ daily, streakDays, history }) {
 
       <AnimatePresence>
         {selectedDay && (
-          <motion.div
-            className="fd-modal-overlay"
-            onClick={() => setSelectedDay(null)}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18, ease: "easeOut" }}
-          >
-            <motion.div
-              className="fd-panel fd-modal-panel fd-day-detail-panel"
-              onClick={(e) => e.stopPropagation()}
-              initial={{ opacity: 0, scale: 0.95, y: 8 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.97, y: 6 }}
-              transition={spring.bouncy}
-            >
+          <GrowModal from={fromRef.current} onClose={() => setSelectedDay(null)} label={dayLabel(selectedDay)} className="fd-day-detail-panel">
               <div className="fd-panel__label" style={{ marginBottom: 0 }}>
                 {dayLabel(selectedDay)}
               </div>
@@ -213,8 +200,7 @@ export default function CalendarHeatmap({ daily, streakDays, history }) {
               <button type="button" className="fd-link-btn fd-day-detail__close" onClick={() => setSelectedDay(null)}>
                 Close
               </button>
-            </motion.div>
-          </motion.div>
+          </GrowModal>
         )}
       </AnimatePresence>
     </section>

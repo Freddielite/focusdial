@@ -1,8 +1,12 @@
-import { useEffect, useState } from "react";
+import { useMemo, useEffect, useState } from "react";
 import { takeAppAction, onAppActionPosted } from "../appActions.js";
 import { motion, AnimatePresence } from "framer-motion";
-import { haptic, spring } from "../motion.js";
+import { haptic } from "../motion.js";
 import { deleteTask, bumpTask } from "../api.js";
+import { parseTask } from "../taskParse.js";
+import { guessMinutes } from "../taskGuess.js";
+import { matchTagForText } from "../analytics.js";
+import { shrinkIntoDial } from "../flyTo.js";
 // Offline-aware: adding and finishing tasks works with no connection.
 import { createTask, updateTask } from "../offline.js";
 import { useConfirm } from "./ConfirmDialog.jsx";
@@ -118,7 +122,7 @@ function daysStale(task, now) {
   return (now.getTime() - new Date(task.last_touched_at).getTime()) / (24 * 60 * 60 * 1000);
 }
 
-export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChanged }) {
+export default function TasksWidget({ tasks, tags, tagEstimateStats, tagVocabulary, workLog, onDataChanged }) {
   const [title, setTitle] = useState("");
   // "Add task" from the launcher shortcut, or text shared from another app
   // (appActions.js): open the form, filled in with what was shared.
@@ -178,16 +182,42 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChang
   // Feature 2's "based on your history, this usually takes ~X" hint -
   // purely informational, never overwrites what was typed (see
   // estimateHintMinutes's own comment in priorityEngine.js).
-  const enteredMinutes = Number(estimateMinutes) || null;
-  const hint = tagId && enteredMinutes ? estimateHintMinutes(tagId, enteredMinutes, tagEstimateStats) : null;
+  //
+  // What the typed line says (taskParse.js): "Fix login bug tomorrow 45m
+  // research". Anything set with the buttons wins; tapping a chip away puts
+  // its words back in the title. With no tag named, the one you've used for
+  // tasks like this (same matching as the timer's quick start).
+  const [ignored, setIgnored] = useState(() => new Set());
+  const parsed = useMemo(() => parseTask(title, { tags, now: new Date(), ignore: ignored }), [title, tags, ignored]);
+  const usualTag = !tagId && !parsed.tagId && !ignored.has("usualTag") && tagVocabulary ? matchTagForText(parsed.title, tagVocabulary) : null;
+  const usedTagId = tagId || parsed.tagId || (tags.some((t) => t.id === usualTag) ? usualTag : null);
+  const usedDue = dueDate || parsed.dueDate;
+  const usedRepeat = dueDate ? recurrence : parsed.recurrence;
+  const enteredMinutes = Number(estimateMinutes) || parsed.minutes || null;
+  const guess = useMemo(() => (parsed.title.length > 2 ? guessMinutes(parsed.title, usedTagId, workLog) : null), [parsed.title, usedTagId, workLog]);
+  const showGuess = guess && (!enteredMinutes || Math.abs(Math.log(enteredMinutes / guess.minutes)) > 0.35);
+  const without = (key) => () => setIgnored((prev) => new Set(prev).add(key));
+  const chips = title.trim()
+    ? [
+        !dueDate && parsed.dueDate && {
+          key: parsed.found.repeat ? "repeat" : "date",
+          text: parsed.found.repeat ? `${parsed.recurrence[0].toUpperCase()}${parsed.recurrence.slice(1)}, from ${relativeDay(parsed.dueDate).replace(/^To/, "to")}` : relativeDay(parsed.dueDate),
+        },
+        !Number(estimateMinutes) && parsed.minutes && { key: "length", text: estimateLabel(parsed.minutes) },
+        !tagId && parsed.tagId && { key: "tag", text: tags.find((t) => t.id === parsed.tagId)?.name, color: tags.find((t) => t.id === parsed.tagId)?.color },
+        !tagId && !parsed.tagId && usedTagId && { key: "usualTag", text: `${tags.find((t) => t.id === usedTagId)?.name}, as usual`, color: tags.find((t) => t.id === usedTagId)?.color },
+      ].filter(Boolean)
+    : [];
+  const hint = !guess && usedTagId && enteredMinutes ? estimateHintMinutes(usedTagId, enteredMinutes, tagEstimateStats) : null;
 
   async function handleAdd(e) {
     e.preventDefault();
     if (!title.trim() || busy) return;
     setBusy(true);
     try {
-      await createTask(title.trim(), dueDate || null, dueDate ? recurrence : "none", tagId || null, enteredMinutes);
+      await createTask(parsed.title.slice(0, 100), usedDue || null, usedDue ? usedRepeat : "none", usedTagId || null, enteredMinutes);
       setTitle("");
+      setIgnored(new Set());
       setDueDate("");
       setShowDueDate(false);
       setRecurrence("none");
@@ -221,6 +251,8 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChang
       next.delete(task.id);
       return next;
     });
+    // It shrinks into the dial as its place in the list closes up.
+    shrinkIntoDial(document.querySelector(`[data-task-row="${task.id}"]`));
     setOptimisticDoneIds((prev) => new Set(prev).add(task.id));
     try {
       await request;
@@ -279,11 +311,15 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChang
       <form className="fd-quick-task-form" onSubmit={handleAdd}>
         <input
           type="text"
-          placeholder="Add a task…"
+          placeholder="Call the bank Friday 20m"
+          aria-label="New task"
           autoFocus
           value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          maxLength={100}
+          onChange={(e) => {
+            setTitle(e.target.value);
+            if (!e.target.value.trim()) setIgnored(new Set());
+          }}
+          maxLength={160}
           disabled={busy}
         />
         <div className="fd-quick-task-form__actions">
@@ -322,6 +358,31 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChang
           </button>
         </div>
       </form>
+      {(chips.length > 0 || showGuess || hint) && (
+        <div className="fd-task-read" aria-live="polite">
+          {chips.length > 0 && (
+            <div className="fd-task-read__chips">
+              {chips.map((c) => (
+                <button key={c.key} type="button" className="fd-task-read__chip" onClick={without(c.key)} aria-label={`${c.text}. Tap to remove`}>
+                  {c.color && <span className="fd-tag-dot" style={{ background: c.color }} />}
+                  {c.text}
+                  <span aria-hidden="true">×</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {parsed.title !== title.trim() && <span className="fd-task-read__title">Saves as “{parsed.title}”</span>}
+          {showGuess && (
+            <span className="fd-task-read__guess">
+              Similar tasks took you about {estimateLabel(guess.minutes)}.
+              <button type="button" className="fd-task-read__use" onClick={() => setEstimateMinutes(String(guess.minutes))}>
+                Use {estimateLabel(guess.minutes)}
+              </button>
+            </span>
+          )}
+          {hint && <span className="fd-task-read__guess">Tasks like this usually take you about {estimateLabel(hint)}.</span>}
+        </div>
+      )}
       {showTag && (
         <div className="fd-quick-task-due">
           <Dropdown className="fd-select fd-select--sm" value={tagId} onChange={(e) => setTagId(e.target.value)}>
@@ -349,7 +410,6 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChang
             value={estimateMinutes}
             onChange={(e) => setEstimateMinutes(e.target.value)}
           />
-          {hint && <span className="fd-quick-task-estimate-hint">Usually takes ~{hint}m for you</span>}
           {estimateMinutes && (
             <button type="button" className="fd-link-btn" onClick={() => setEstimateMinutes("")}>
               Clear
@@ -408,6 +468,7 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, onDataChang
                   leftAction={{ icon: <SwipeTrashIcon />, color: "var(--rust, #a33f2e)" }}
                 >
                   <div
+                    data-task-row={t.id}
                     className={`fd-task-row fd-check-card${t.deadline_id ? " fd-task-row--deadline" : ""}${
                       overdue ? " fd-task-row--overdue" : ""
                     }`}

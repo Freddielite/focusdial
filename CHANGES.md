@@ -1,5 +1,25 @@
 # FocusDial upgrade: what changed
 
+## Round 9: swiping between tabs, typed tasks, and knowing when to stop (push only)
+
+- **Swipe between tabs** (`components/TabPager.jsx`, `pagerMath.js`): pages lie
+  side by side with a small gap and follow the finger 1:1; a flick or half-way
+  goes on, with no bounce. The bar stays put and its highlight moves with the
+  pages. Tabs keep their scroll position and state. Replaces `TabPanel`.
+- **Typed tasks** (`taskParse.js`): "Fix login bug tomorrow 45m research" gives a
+  date, length, repeat and tag, shown as chips; tapping one puts its words back.
+- **Length from similar work** (`taskGuess.js`): shown while adding a task, and
+  used by the day plan for tasks without an estimate.
+- **When to stop** and **what pulls you away** (`focusLimits.js`): on You,
+  correctable. The plan ends where focus usually dips and the wrap-up says so.
+  Migration 021 stores the minute of each distraction (server side, no new APK).
+- **Animations:** a saved session lands on the dial's ring; planned blocks glide
+  to new times; a finished task shrinks into the dial and the next one rises;
+  days and bars open into their details (`flyTo.js`, `components/GrowModal.jsx`).
+- **Migrations are checked by name too** (`migrate.js`): if a number was already
+  used by another change, the new one still runs, recorded under its file name.
+- **Fixed: "+ Budget" on Plan** opened Settings without scrolling to the budgets.
+
 ## Fix: Pause failed on the live server
 
 - Migration 013 didn't take effect on the live database ("column paused_at does

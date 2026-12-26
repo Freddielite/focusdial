@@ -2,28 +2,24 @@
 // announcing (the date works); keep it to a few short, plain lines - the
 // full history lives in CHANGES.md.
 export const WHATS_NEW = {
-  id: "2026-12-26-b",
+  id: "2026-12-26-c",
   title: "What's new",
   items: [
     {
-      title: "Look back at your plan",
-      body: "\"Reflect on today\" shows what you planned next to what you did, and moves unfinished tasks to tomorrow in one tap.",
+      title: "Swipe between tabs",
+      body: "Drag sideways anywhere on a page. It follows your finger, and each tab stays where you left it.",
     },
     {
-      title: "Plans that learn from you",
-      body: "After a week or so, your day plan stops at what you really finish, and before the hour things stop happening. You can correct it on Insights, You.",
+      title: "Type a task the way you'd say it",
+      body: "\"Fix login bug tomorrow 45m research\" fills in the date, length and tag. Tap one to undo it.",
     },
     {
-      title: "The next seven days",
-      body: "Plan spreads your deadlines and budgets over the week by how much you usually do each day. Drag work sideways to move it.",
+      title: "How long it will really take",
+      body: "New tasks are compared with similar ones you've finished, and your day plan uses that time.",
     },
     {
-      title: "+10 min, Pause and Resume",
-      body: "In the focus room, and on the session notification in the updated Android app. Time away is never counted.",
-    },
-    {
-      title: "Share your week",
-      body: "A picture of your week's dials, from Insights. The updated Android app also has the day dial as a home-screen widget.",
+      title: "When to stop",
+      body: "Once there's a clear pattern, your plan ends where your focus usually dips. Insights, You also shows what pulls you away, and when.",
     },
   ],
 };

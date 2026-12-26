@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { spring } from "../motion.js";
 
@@ -41,10 +41,10 @@ export const TABS = [
 ];
 
 // A floating dark pill at the bottom of the screen on every size. Only
-// the active tab shows its label; the orange highlight behind it is one
-// shared element whose left/width are measured from the active button
-// (offsetLeft/offsetWidth, which are relative to the nav and unaffected
-// by page scroll) and sprung into place.
+// the active tab shows its label. The orange highlight is one element that
+// travels with the pages: TabPager calls setProgress(from, to, 0..1) on every
+// frame of a swipe or slide, and each button opens or closes its label by the
+// same amount (--a in dial.css).
 // Fields that bring up the on-screen keyboard.
 const TEXT_TYPES = /^(text|search|number|email|tel|url|password)$/;
 function opensKeyboard(el) {
@@ -53,7 +53,7 @@ function opensKeyboard(el) {
   return el.tagName === "INPUT" && TEXT_TYPES.test(el.getAttribute("type") || "text");
 }
 
-export default function TabNav({ active, onChange }) {
+const TabNav = forwardRef(function TabNav({ active, onChange }, ref) {
   const navRef = useRef(null);
   // The bar rides up on top of the keyboard and covers the field being
   // typed into; slide it away while a text field has focus.
@@ -96,44 +96,69 @@ export default function TabNav({ active, onChange }) {
     };
   }, []);
   const btnRefs = useRef({});
-  const [indicator, setIndicator] = useState(null);
+  const indicatorRef = useRef(null);
+  const state = useRef({ from: active, to: active, p: 0 });
+
+  const draw = () => {
+    const { from, to, p } = state.current;
+    const i = TABS.findIndex((t) => t.id === from);
+    const j = TABS.findIndex((t) => t.id === to);
+    // Between neighbours the highlight reaches over to the next tab, then
+    // lets go of the old one, so neither icon is ever off its background.
+    // Across several tabs it simply travels.
+    const stretch = Math.abs(i - j) <= 1;
+    const leave = stretch ? 0.5 : 0.12;
+    const arrive = stretch ? 0.5 : 0.88;
+    const share = (id) => (from === to ? (id === from ? 1 : 0) : id === from ? 1 - p : id === to ? p : 0);
+    for (const { id } of TABS) {
+      const el = btnRefs.current[id];
+      if (!el) return;
+      el.style.setProperty("--a", share(id).toFixed(4));
+      el.classList.toggle("fd-tabnav__btn--active", id === from ? from === to || p < leave : id === to && p >= arrive);
+    }
+    const a = btnRefs.current[from];
+    const b = btnRefs.current[to];
+    const [al, ar, bl, br] = [a.offsetLeft, a.offsetLeft + a.offsetWidth, b.offsetLeft, b.offsetLeft + b.offsetWidth];
+    const ahead = stretch ? Math.min(1, p * 2) : p; // the edge facing the new tab
+    const behind = stretch ? Math.max(0, p * 2 - 1) : p;
+    const left = al + (bl - al) * (j > i ? behind : ahead);
+    const right = ar + (br - ar) * (j > i ? ahead : behind);
+    const pill = indicatorRef.current;
+    pill.style.transform = `translateX(${left}px)`;
+    pill.style.width = `${right - left}px`;
+  };
+  useImperativeHandle(ref, () => ({
+    setProgress(from, to, p) {
+      state.current = { from, to, p };
+      draw();
+    },
+  }));
 
   useLayoutEffect(() => {
     function measure() {
-      const btn = btnRefs.current[active];
-      if (!btn) return;
-      setIndicator({ left: btn.offsetLeft, width: btn.offsetWidth });
+      for (const { id } of TABS) {
+        const el = btnRefs.current[id];
+        if (el) el.style.setProperty("--w", `${Math.ceil(el.querySelector(".fd-tabnav__label > span").offsetWidth)}px`);
+      }
+      draw();
     }
     measure();
     window.addEventListener("resize", measure);
-    const ro = new ResizeObserver(measure);
-    if (navRef.current) ro.observe(navRef.current);
-    // Inter loads async; the active label's width changes once it lands.
+    // Inter loads async; the labels' widths change once it lands.
     document.fonts?.ready?.then(measure).catch(() => {});
-    return () => {
-      window.removeEventListener("resize", measure);
-      ro.disconnect();
-    };
-  }, [active]);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
 
   return (
     <nav className={`fd-tabnav ${typing ? "fd-tabnav--away" : ""}`} aria-label="Sections" aria-hidden={typing || undefined} ref={navRef}>
-      {indicator && (
-        <motion.div
-          className="fd-tabnav__indicator"
-          aria-hidden="true"
-          initial={false}
-          animate={{ left: indicator.left, width: indicator.width }}
-          transition={spring.bouncy}
-        />
-      )}
+      <div className="fd-tabnav__indicator" aria-hidden="true" ref={indicatorRef} />
       {TABS.map((tab) => {
         const isActive = active === tab.id;
         return (
           <motion.button
             key={tab.id}
             ref={(el) => (btnRefs.current[tab.id] = el)}
-            className={`fd-tabnav__btn ${isActive ? "fd-tabnav__btn--active" : ""}`}
+            className="fd-tabnav__btn"
             onClick={() => onChange(tab.id)}
             aria-current={isActive ? "page" : undefined}
             aria-label={tab.label}
@@ -141,19 +166,14 @@ export default function TabNav({ active, onChange }) {
             transition={spring.snappy}
           >
             <span className="fd-tabnav__icon"><TabIcon id={tab.id} /></span>
-            {isActive && (
-              <motion.span
-                className="fd-tabnav__label"
-                initial={{ opacity: 0, scale: 0.6, x: -6 }}
-                animate={{ opacity: 1, scale: 1, x: 0 }}
-                transition={spring.bouncy}
-              >
-                {tab.label}
-              </motion.span>
-            )}
+            <span className="fd-tabnav__label" aria-hidden="true">
+              <span>{tab.label}</span>
+            </span>
           </motion.button>
         );
       })}
     </nav>
   );
-}
+});
+
+export default TabNav;

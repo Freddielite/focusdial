@@ -57,10 +57,11 @@ export function freeGaps(from, to, busyBlocks = []) {
 
 // Minutes still needed for a task: your estimate, corrected by how
 // estimates for that tag really turn out, minus what's already logged on
-// it. Null when there's no estimate.
-export function taskMinutesLeft(task, tagEstimateStats, loggedSeconds = 0) {
+// it. With no estimate, what similar finished work took (taskGuess.js); null
+// when there's neither.
+export function taskMinutesLeft(task, tagEstimateStats, loggedSeconds = 0, guessed = null) {
   const est = Number(task.estimate_minutes) || 0;
-  if (est <= 0) return null;
+  if (est <= 0) return guessed ? Math.max(15, round5(guessed - loggedSeconds / 60)) : null;
   const st = tagEstimateStats?.get(task.tag_id);
   const scale = st && st.samples >= ESTIMATE_HINT_MIN_SAMPLES && Math.abs(st.ratio - 1) >= 0.15 ? Math.min(3, Math.max(0.5, st.ratio)) : 1;
   return Math.max(15, round5(est * scale - loggedSeconds / 60));
@@ -82,6 +83,7 @@ export function buildDayPlan({
   tagTypicalSeconds = new Map(),
   tagEstimateStats = new Map(),
   loggedByTask = new Map(),
+  guessByTask = new Map(), // task id -> minutes, for tasks without an estimate
   loggedTodayByTag = new Map(),
   todaySeconds = 0,
   dailyGoalSeconds = null,
@@ -93,6 +95,8 @@ export function buildDayPlan({
   // finish, and the hour from which planned blocks rarely happen.
   maxBlocks = null,
   lateHour = null,
+  // Sessions left today before your focus usually dips (focusLimits.js).
+  sessionsBeforeDip = null,
   // Minutes for each deadline today from the week view (weekPlan.js), if the
   // week has been laid out: Map deadline id -> minutes still to do today.
   todayShares = null,
@@ -122,14 +126,15 @@ export function buildDayPlan({
   // How long each task should run if started, planned today or not (the goal
   // may be met already): taskId -> minutes, null = open-ended.
   const sizes = new Map();
-  const result = (blocks, reason, heldTo = null) => {
+  const result = (blocks, reason, heldTo = null, heldBy = null) => {
     const planned = blocks.reduce((sum, b) => sum + b.minutes * 60, 0);
     const projectedSeconds = base + planned;
     return {
       blocks,
       sizes,
       heldTo, // the learned block limit, when it cut the plan short
-      reason, // null, "goal-met", "day-over" or "nothing-to-plan"
+      heldBy, // which one: "habit" (blocks you finish in a day) or "focus"
+      reason, // null, "goal-met", "day-over", "focus-dip" or "nothing-to-plan"
       dayEnd: dayEnd.getTime(),
       finishAt: blocks.length ? blocks[blocks.length - 1].end : null,
       projectedSeconds,
@@ -145,7 +150,7 @@ export function buildDayPlan({
   const candidates = ranked
     .filter((e) => e.task.id !== running?.task_id)
     .map((e, i) => {
-      const left = taskMinutesLeft(e.task, tagEstimateStats, loggedByTask.get(e.task.id) || 0);
+      const left = taskMinutesLeft(e.task, tagEstimateStats, loggedByTask.get(e.task.id) || 0, guessByTask.get(e.task.id));
       const minutes = left ?? (preferredMinutes || usual(e.task.tag_id));
       return {
         id: `task-${e.task.id}`,
@@ -165,6 +170,7 @@ export function buildDayPlan({
     });
   for (const c of candidates) sizes.set(c.taskId, c.startOpen ? null : c.minutes);
   if (hasGoal && base >= dailyGoalSeconds) return result([], "goal-met");
+  if (sessionsBeforeDip != null && sessionsBeforeDip <= 0) return result([], "focus-dip");
   const gaps = freeGaps(ceilFive(from), dayEnd.getTime(), busyBlocks).filter((g) => g.end - g.start >= MIN_BLOCK_MINUTES * 60000);
   if (gaps.length === 0) return result([], "day-over");
 
@@ -201,7 +207,9 @@ export function buildDayPlan({
 
   const usualMax = hasGoal ? MAX_BLOCKS_WITH_GOAL : MAX_BLOCKS_NO_GOAL;
   // The limit is for the whole day, so blocks already behind you count.
-  const max = maxBlocks != null ? Math.min(usualMax, Math.max(1, maxBlocks - blocksDone)) : usualMax;
+  const byHabit = maxBlocks != null ? Math.max(1, maxBlocks - blocksDone) : Infinity;
+  const byFocus = sessionsBeforeDip ?? Infinity;
+  const max = Math.min(usualMax, byHabit, byFocus);
   let need = hasGoal ? (dailyGoalSeconds - base) / 60 : Infinity;
   const left = [...candidates];
   const blocks = [];
@@ -244,5 +252,5 @@ export function buildDayPlan({
     }
   }
   const cut = max < usualMax && blocks.length === max && left.length > 0 && need >= MIN_BLOCK_MINUTES;
-  return result(blocks, blocks.length ? null : "day-over", cut ? max : null);
+  return result(blocks, blocks.length ? null : "day-over", cut ? max : null, cut ? (byFocus <= byHabit ? "focus" : "habit") : null);
 }

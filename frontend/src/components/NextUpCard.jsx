@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { postLearningEvent } from "../api.js";
 import { startSession } from "../offline.js";
@@ -60,6 +60,12 @@ function PlayGlyph() {
   );
 }
 
+const NEXT = {
+  from: (up) => (up ? { opacity: 0, y: 36 } : { opacity: 0, x: 16 }),
+  here: { opacity: 1, x: 0, y: 0 },
+  gone: (up) => (up ? { opacity: 0, scale: 0.9, y: -18, transition: { duration: 0.18 } } : { opacity: 0, x: -16 }),
+};
+
 export default function NextUpCard({
   // The ranking in the order it's shown: skipping rotates it. Owned by
   // TodayView, because the day plan and the Start card follow it too.
@@ -88,6 +94,16 @@ export default function NextUpCard({
   // With no open tasks, a deadline that needs time today leads the plan.
   const planLead = !current && plan?.blocks[0]?.kind === "deadline" ? plan.blocks[0] : null;
   const then = (plan?.blocks || []).filter((b) => b !== planLead && (!current || b.taskId !== current.task.id));
+
+  // Skipping moves sideways. When the task that was here is finished, the
+  // next one comes up from below instead.
+  const lastId = useRef(current?.task.id ?? null);
+  const rises = useRef(false);
+  if (lastId.current !== (current?.task.id ?? null)) {
+    rises.current = lastId.current != null && !order.some((e) => e.task.id === lastId.current);
+    lastId.current = current?.task.id ?? null;
+  }
+  const up = rises.current;
 
   if (!current && !planLead && !suggestion && !insight) return null;
 
@@ -135,14 +151,16 @@ export default function NextUpCard({
         {slotText && <span className="fd-nextup__slots">{slotText}</span>}
       </div>
 
-      <AnimatePresence mode="popLayout" initial={false}>
+      <AnimatePresence mode="popLayout" initial={false} custom={up}>
         {current ? (
           <motion.div
             key={`task-${current.task.id}`}
             className="fd-nextup__main"
-            initial={{ opacity: 0, x: 16 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -16 }}
+            custom={up}
+            variants={NEXT}
+            initial="from"
+            animate="here"
+            exit="gone"
             transition={spring.smooth}
           >
             <h2 className="fd-nextup__title">{current.task.title}</h2>

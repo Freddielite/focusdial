@@ -46,6 +46,8 @@ export default function TodayView({
   suggestion,
   planInputs,
   getSessionImpact,
+  getStopNote,
+  workLog = null,
   onPlanShown,
   planSaved = false,
   reminders = [],
@@ -179,6 +181,7 @@ export default function TodayView({
         dailyGoalSeconds={dailyGoalSeconds}
         goalProjection={goalProjection}
         running={runningSession}
+        stopAfter={learned?.stopPoint?.after ?? null}
         onStartBlock={startBlock}
         startingId={startingId}
       />
@@ -203,6 +206,8 @@ export default function TodayView({
             peakLabel={windowName(bestHours)}
             next={next}
             getSessionImpact={getSessionImpact}
+            getStopNote={getStopNote}
+            distractions={learned?.distractions || null}
             paused={paused}
             onSessionUpdated={onSessionUpdated}
             onToggleBackfill={() => setBackfillOpen((v) => !v)}
@@ -237,7 +242,7 @@ export default function TodayView({
         </div>
 
         <div className="fd-today-grid__side">
-          <TasksWidget tasks={tasks} tags={tags} tagEstimateStats={priorityRanking.tagEstimateStats} onDataChanged={onDataChanged} />
+          <TasksWidget tasks={tasks} tags={tags} tagEstimateStats={priorityRanking.tagEstimateStats} tagVocabulary={tagVocabulary} workLog={workLog} onDataChanged={onDataChanged} />
         </div>
       </div>
 

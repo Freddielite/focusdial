@@ -220,9 +220,13 @@ sessionsRouter.post("/sessions/:id/quality", async (req, res) => {
 // seconds around Stop. Capped by the column's CHECK (1000).
 sessionsRouter.post("/sessions/:id/pulled-away", async (req, res) => {
   const { rows } = await pool.query(
-    `UPDATE sessions SET pulled_away = LEAST(pulled_away + 1, 1000), updated_at = now()
+    // pulled_minutes: how far into the session it was, for the first 50.
+    `UPDATE sessions SET pulled_away = LEAST(pulled_away + 1, 1000), updated_at = now(),
+            pulled_minutes = CASE WHEN cardinality(pulled_minutes) < 50
+              THEN pulled_minutes || LEAST(1440, GREATEST(0, floor(EXTRACT(EPOCH FROM LEAST(now(), COALESCE(ended_at, now())) - started_at) / 60)))::smallint
+              ELSE pulled_minutes END
      WHERE id = $1 AND user_id = $2
-     RETURNING id, pulled_away`,
+     RETURNING id, pulled_away, pulled_minutes`,
     [req.params.id, req.userId]
   );
   if (rows.length === 0) return res.status(404).json({ error: "session not found" });
@@ -366,7 +370,7 @@ sessionsRouter.post("/sessions", async (req, res) => {
 sessionsRouter.get("/sessions/history", async (req, res) => {
   try {
     const { rows } = await pool.query(
-      `SELECT s.id, s.tag_id, s.task_id, s.started_at, s.ended_at, s.source, s.quality, s.note, s.planned_minutes, s.extended_minutes, s.pulled_away,
+      `SELECT s.id, s.tag_id, s.task_id, s.started_at, s.ended_at, s.source, s.quality, s.note, s.planned_minutes, s.extended_minutes, s.pulled_away, s.pulled_minutes,
               s.paused_at, s.paused_left,
               t.name AS tag_name, t.color AS tag_color, tk.title AS task_title
        FROM sessions s LEFT JOIN tags t ON t.id = s.tag_id LEFT JOIN tasks tk ON tk.id = s.task_id

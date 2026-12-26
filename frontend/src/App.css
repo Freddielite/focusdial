@@ -4220,17 +4220,10 @@ button {
   gap: 20px;
 }
 
-/* Tab switch: the new tab slides in from the side you're travelling
-   towards (--tab-dir is +1 or -1, set by TabPanel in App.jsx) and lands
-   with a spring overshoot, while a short fade hides the swap.
-   The class is removed by a timer after ~480ms - deliberately not left
-   to the animation to finish. When a browser freezes animations
-   (iOS/installed PWAs do this under throttling), a paused animation sits
-   on its first frame indefinitely; dropping the class unconditionally
-   guarantees the tab ends up visible and in place either way. The same
-   timer also limits the window in which the transform makes the panel
-   the containing block for position:fixed descendants to that ~480ms;
-   every modal in the app is rendered outside the panel anyway. */
+/* Tab switch on big screens (phones slide whole pages, TabPager.jsx): the new
+   tab eases in from the side you're travelling towards. A timer takes the
+   class off, so a browser that holds animations back can't leave a tab
+   hidden. */
 .fd-tab-panel--entering {
   animation:
     fd-view-slide 440ms var(--ease-spring),
@@ -6127,7 +6120,6 @@ body {
 
 .fd-tabnav__btn--active {
   color: var(--on-accent);
-  padding: 0 18px 0 14px;
 }
 
 .fd-tabnav__icon {

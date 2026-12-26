@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
-import { spring } from "../motion.js";
-import { freezeScroll } from "../scrollLock.js";
+import GrowModal from "./GrowModal.jsx";
+import { AnimatePresence } from "framer-motion";
 import { formatDuration } from "../format.js";
 
 // Fixed width per bar column so labels always have enough room to sit
@@ -71,7 +70,7 @@ export default function TrendChart({ weeklyTotals, monthlyTotals, weekOverWeek, 
   // (week/month) since a selection from one view's bars doesn't map to
   // anything meaningful in the other.
   const [selected, setSelected] = useState(null);
-  useEffect(() => (selected ? freezeScroll() : undefined), [selected]);
+  const fromRef = useRef(null); // the tapped cell or bar, for GrowModal
   const now = new Date();
   const data = view === "week" ? weeklyTotals : monthlyTotals;
 
@@ -175,7 +174,10 @@ export default function TrendChart({ weeklyTotals, monthlyTotals, weekOverWeek, 
                 className={`fd-trend-bar ${d.isCurrent ? "fd-trend-bar--current" : ""}`}
                 style={{ height: `${Math.max((d.seconds / maxSeconds) * 100, d.seconds > 0 ? 3 : 0)}%` }}
                 title={`${view === "week" ? weekLabel(d.periodStart) : monthLabel(d.periodStart, now)}: ${formatDuration(d.seconds)}${d.isCurrent ? " (in progress)" : ""}`}
-                onClick={() => setSelected(d)}
+                onClick={(e) => {
+                fromRef.current = e.currentTarget;
+                setSelected(d);
+              }}
               />
               <div className="fd-trend-bar-label">
                 {view === "week" ? weekLabel(d.periodStart) : monthLabel(d.periodStart, now)}
@@ -193,22 +195,7 @@ export default function TrendChart({ weeklyTotals, monthlyTotals, weekOverWeek, 
             const maxTagSeconds = Math.max(...detailTags.map((t) => t.seconds), 1);
             const label = view === "week" ? weekLabel(selected.periodStart) : monthLabel(selected.periodStart, now);
             return (
-              <motion.div
-                className="fd-modal-overlay"
-                onClick={() => setSelected(null)}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.18, ease: "easeOut" }}
-              >
-                <motion.div
-                  className="fd-panel fd-modal-panel fd-day-detail-panel"
-                  onClick={(e) => e.stopPropagation()}
-                  initial={{ opacity: 0, scale: 0.95, y: 8 }}
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.97, y: 6 }}
-                  transition={spring.bouncy}
-                >
+              <GrowModal from={fromRef.current} onClose={() => setSelected(null)} label={label} className="fd-day-detail-panel">
                   <div className="fd-panel__label" style={{ marginBottom: 0 }}>
                     {view === "week" ? `Week of ${label}` : label}
                     {selected.isCurrent ? " (in progress)" : ""}
@@ -250,8 +237,7 @@ export default function TrendChart({ weeklyTotals, monthlyTotals, weekOverWeek, 
                   >
                     Close
                   </button>
-                </motion.div>
-              </motion.div>
+              </GrowModal>
             );
           })()}
       </AnimatePresence>

@@ -176,3 +176,6 @@ export function formatTimeDisplay(value) {
   const h12 = t.hour24 % 12 === 0 ? 12 : t.hour24 % 12;
   return `${h12}:${String(t.minute).padStart(2, "0")} ${period}`;
 }
+
+const ORDINALS = ["zeroth", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+export const ordinal = (n) => ORDINALS[n] || `${n}th`;

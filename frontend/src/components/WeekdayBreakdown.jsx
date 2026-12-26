@@ -1,7 +1,6 @@
-import { useEffect, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
-import { spring } from "../motion.js";
-import { freezeScroll } from "../scrollLock.js";
+import { useRef, useState } from "react";
+import GrowModal from "./GrowModal.jsx";
+import { AnimatePresence } from "framer-motion";
 import { formatDuration } from "../format.js";
 
 // Matches the Monday-first order analytics.js already reorders `weekday`
@@ -56,7 +55,7 @@ function tagBreakdownFor(sessions) {
 
 export default function WeekdayBreakdown({ weekday, bestWeekday, history }) {
   const [selected, setSelected] = useState(null); // the clicked weekday entry, or null
-  useEffect(() => (selected ? freezeScroll() : undefined), [selected]);
+  const fromRef = useRef(null); // the tapped cell or bar, for GrowModal
   const maxSeconds = Math.max(...weekday.map((d) => d.seconds), 1);
 
   const detailSessions = selected ? sessionsForWeekday(history, selected.day) : [];
@@ -78,7 +77,10 @@ export default function WeekdayBreakdown({ weekday, bestWeekday, history }) {
                   height: `${Math.max((d.seconds / maxSeconds) * 100, d.seconds > 0 ? 3 : 0)}%`,
                 }}
                 title={`${DAY_LABELS[i]}: ${formatDuration(d.seconds)}`}
-                onClick={() => setSelected(d)}
+                onClick={(e) => {
+                fromRef.current = e.currentTarget;
+                setSelected(d);
+              }}
               />
               <div className="fd-weekday-bar-label">{DAY_LABELS[i]}</div>
             </div>
@@ -88,22 +90,7 @@ export default function WeekdayBreakdown({ weekday, bestWeekday, history }) {
 
       <AnimatePresence>
         {selected && (
-          <motion.div
-            className="fd-modal-overlay"
-            onClick={() => setSelected(null)}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18, ease: "easeOut" }}
-          >
-            <motion.div
-              className="fd-panel fd-modal-panel fd-day-detail-panel"
-              onClick={(e) => e.stopPropagation()}
-              initial={{ opacity: 0, scale: 0.95, y: 8 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.97, y: 6 }}
-              transition={spring.bouncy}
-            >
+          <GrowModal from={fromRef.current} onClose={() => setSelected(null)} label={DAY_LABELS_FULL[weekday.indexOf(selected)]} className="fd-day-detail-panel">
               <div className="fd-panel__label" style={{ marginBottom: 0 }}>
                 {DAY_LABELS_FULL[weekday.indexOf(selected)]}
               </div>
@@ -140,8 +127,7 @@ export default function WeekdayBreakdown({ weekday, bestWeekday, history }) {
               <button type="button" className="fd-link-btn fd-day-detail__close" onClick={() => setSelected(null)}>
                 Close
               </button>
-            </motion.div>
-          </motion.div>
+          </GrowModal>
         )}
       </AnimatePresence>
     </div>

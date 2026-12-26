@@ -21,6 +21,7 @@ import Dropdown from "./Dropdown.jsx";
 import OverflowMenu from "./OverflowMenu.jsx";
 import { DatePicker, TimePicker } from "./DateTimeField.jsx";
 import Collapse from "./Collapse.jsx";
+import { usePageActive } from "../hooks/usePageActive.js";
 
 // How often to re-check whether a timer is running, while this tab is
 // open. Independent of TimerPanel's own state (which lives on the Today
@@ -33,10 +34,13 @@ const RUNNING_POLL_MS = 15000;
 // shared by every card in the list rather than one interval per card.
 function useLiveNow() {
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const onScreen = usePageActive();
   useEffect(() => {
+    if (!onScreen) return undefined;
+    setNowMs(Date.now());
     const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [onScreen]);
   return nowMs;
 }
 
@@ -44,7 +48,9 @@ function useRunningSession() {
   const [running, setRunning] = useState(null);
   const pollRef = useRef(null);
   const refresh = useRef(() => {});
+  const onScreen = usePageActive();
   useEffect(() => {
+    if (!onScreen) return undefined;
     refresh.current = () => {
       getRunningSession()
         .then((s) => setRunning(s || null))
@@ -57,7 +63,7 @@ function useRunningSession() {
       clearInterval(pollRef.current);
       document.removeEventListener("visibilitychange", refresh.current);
     };
-  }, []);
+  }, [onScreen]);
   // Exposing this lets a card that just started a session (see
   // handleStartOnTag below) update the running-session indicator/live
   // hours right away, instead of waiting up to RUNNING_POLL_MS for the

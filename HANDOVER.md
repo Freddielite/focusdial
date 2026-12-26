@@ -4581,7 +4581,31 @@ browser and installed-web-app versions.
   small stubs for androidx and Capacitor. The Gradle build and a phone test are
   still to do.
 
-**Migration numbers:** applied migrations are tracked by number alone, so a
-number that's already in `schema_migrations` is skipped in silence. Before adding
-one, check the live table (`SELECT * FROM schema_migrations ORDER BY version`);
-the next free number is 021.
+**Migration numbers:** see "Migrations by name" below; the next free number is 022.
+
+## Pages side by side (Dec 26, 2026, third round)
+
+- **`TabPager.jsx` owns tab changes.** `setActiveTab(id)` in App.jsx slides there
+  and opens the tab at its top; the bar and swipes go to where it was left.
+  `activeTab` changes only when the page has arrived.
+- **All five tabs stay mounted.** The current one is in normal flow (the window
+  still scrolls); the others are fixed, hidden, `inert` layers, mounted one by
+  one when idle and frozen: they re-render only when `rev` changes (App.jsx
+  `pageRev`), also one by one. So a view's mount effects run once per app start,
+  not on each visit. For timers and polls use `usePageActive()`.
+- **In tests and `querySelector`,** scope to `.fd-page:not(.fd-page--side)`.
+- **Hand-over uses `useInstantLayoutTransition`.** Without it every framer
+  `layout` row slid in by the scroll difference.
+- **A new sideways gesture** must be added to `NO_SWIPE` there (or carry
+  `data-no-swipe`). Boxes that scroll sideways keep the gesture until their end.
+- **Never depend on the animation finishing:** a timer lands the page anyway.
+- Nothing here repeats: every animation in `flyTo.js` / `GrowModal.jsx` runs once.
+- **`sessionsBeforeDip`** limits the day plan; at 0 the reason is `focus-dip`.
+- **Task length order:** your estimate, else similar work (`guessByTask`), else the
+  length you picked or the tag's usual.
+
+**Migrations by name:** applied means number and name both match. From 021 on, a
+number taken by something else doesn't hide a migration: it runs and is recorded
+as e.g. `021_pulled_minutes`. Up to 020 a different name is only logged.
+**Not verified on a phone:** the swipe was tested with real touch events in
+Chrome at phone sizes, not in the Android app.

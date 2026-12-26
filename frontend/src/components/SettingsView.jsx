@@ -801,18 +801,21 @@ export default function SettingsView({
     if (!scrollTarget || !sectionRefs[scrollTarget]) return undefined;
     const target = scrollTarget;
     setOpenSections((prev) => new Set(prev).add(target));
-    onScrollTargetConsumed?.();
     const scrollTimer = setTimeout(() => {
       sectionRefs[target].current?.scrollIntoView({ behavior: "smooth", block: "start" });
       setHighlightSection(target);
+      // Last: this changes scrollTarget, which runs the cleanup below. Done
+      // first, it cancelled the scroll it was announcing.
+      onScrollTargetConsumed?.();
     }, 60);
-    const clearTimer = setTimeout(() => setHighlightSection(null), 1700);
-    return () => {
-      clearTimeout(scrollTimer);
-      clearTimeout(clearTimer);
-    };
+    return () => clearTimeout(scrollTimer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scrollTarget]);
+  useEffect(() => {
+    if (!highlightSection) return undefined;
+    const t = setTimeout(() => setHighlightSection(null), 1650);
+    return () => clearTimeout(t);
+  }, [highlightSection]);
 
   // ---- One-line summaries -------------------------------------------
   const goalSeconds = settings?.daily_focus_goal_seconds;

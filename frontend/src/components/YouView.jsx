@@ -1,7 +1,7 @@
 import { cloneElement } from "react";
 import { motion } from "framer-motion";
 import { spring, haptic } from "../motion.js";
-import { formatDuration, formatHour, formatHourRange } from "../format.js";
+import { formatDuration, formatHour, formatHourRange, ordinal } from "../format.js";
 import { WEEKDAYS, rhythmShiftText } from "../profile.js";
 import { isCorrected, signatureFor, describeRankingShift } from "../learning.js";
 
@@ -94,6 +94,8 @@ const CORRECTED_LABEL = {
   lengthToday: "today's session length",
   planLoad: "how many blocks you finish",
   planLate: "when your plans stop happening",
+  stopPoint: "when your focus dips",
+  distractions: "what pulls you away",
 };
 
 export default function YouView({ profile, userName, learned = null }) {
@@ -192,6 +194,54 @@ export default function YouView({ profile, userName, learned = null }) {
         evidence={`${l.kept} of ${l.planned} blocks planned from then on got done. Your day plan now ends there.`}
         confidence={l.planned >= 12 ? "high" : l.planned >= 8 ? "medium" : "low"}
         onCorrect={correct("planLate", l)}
+      />
+    );
+  }
+
+  const stop = learned?.limits?.stop || null;
+  if (stop && shows("stopPoint", stop)) {
+    learning.push(
+      <Note
+        key="stop"
+        statement={
+          <>
+            Your focus dips after the <em>{ordinal(stop.after)} session</em> of a day.
+          </>
+        }
+        evidence={`${Math.round(stop.beforePct)}% feel focused up to then, ${Math.round(stop.afterPct)}% after, from ${stop.rated} rated sessions. Your day plan now stops there.`}
+        confidence={stop.rated >= 60 ? "high" : stop.rated >= 30 ? "medium" : "low"}
+        onCorrect={correct("stopPoint", stop)}
+      />
+    );
+  }
+
+  const away = learned?.limits?.away || null;
+  if (away && shows("distractions", away)) {
+    const { tag, minute } = away;
+    const often = tag && `It happened in ${pct(tag.share)} of ${tag.name} sessions, ${pct(tag.otherShare)} of the rest.`;
+    learning.push(
+      <Note
+        key="away"
+        statement={
+          minute ? (
+            <>
+              You usually get pulled away around <em>minute {minute.at}</em>.
+            </>
+          ) : (
+            <>
+              <em>{tag.name}</em> is where you get pulled away most.
+            </>
+          )
+        }
+        evidence={[
+          often,
+          minute?.suggest ? `A ${minute.suggest}-minute session would end before it.` : null,
+          `From ${away.sessions} sessions where the app had to bring you back.`,
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        confidence={away.sessions >= 20 ? "high" : away.sessions >= 10 ? "medium" : "low"}
+        onCorrect={correct("distractions", away)}
       />
     );
   }

@@ -91,6 +91,10 @@ export default function TimerPanel({
   // out matching it, so the two never suggest different things.
   next = null,
   getSessionImpact = null,
+  // (session, endedAtMs) => a line when this is a good place to stop, or null.
+  getStopNote = null,
+  // What usually pulls you away (focusLimits.js).
+  distractions = null,
   // The last session, if it was ended by Pause and can be picked up again.
   paused = null,
   onSessionUpdated,
@@ -791,7 +795,7 @@ export default function TimerPanel({
     setEditing(false);
     setRoomOpen(true);
     const stopAtMs = Date.now();
-    setWrap({ stopAtMs, elapsed, todayAfter: todaySeconds, impact: getSessionImpact?.(running, stopAtMs) || [] });
+    setWrap({ stopAtMs, elapsed, todayAfter: todaySeconds, impact: getSessionImpact?.(running, stopAtMs) || [], stopNote: getStopNote?.(running, stopAtMs) || null });
   }
 
   async function commitWrap(withBreakMinutes = null) {
@@ -1135,6 +1139,13 @@ export default function TimerPanel({
                   Use {lengthToday.minutes}m
                 </button>
               )}
+            </div>
+          ) : distractions?.minute?.suggest && (!plannedMinutes || plannedMinutes >= distractions.minute.at) ? (
+            <div className="fd-length__hint">
+              You usually get pulled away around minute {distractions.minute.at}. A {distractions.minute.suggest}-minute session ends before that.
+              <button type="button" onClick={() => pickLength(distractions.minute.suggest)}>
+                Use {distractions.minute.suggest}m
+              </button>
             </div>
           ) : sweetSpot && (
             <div className="fd-length__hint">
