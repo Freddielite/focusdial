@@ -39,10 +39,11 @@ export async function retrainUserModels(userId, { tz, now = new Date() } = {}) {
      ORDER BY started_at DESC LIMIT ${TRAIN_WINDOW_SESSIONS}`,
     [userId]
   );
-  const quality = trainQualityModel(sessions, { tz: zone, now });
-  const completion = trainCompletionModel(sessions, { tz: zone, now });
-
   const { rows: existing } = await pool.query(`SELECT model, completion_model FROM quality_models WHERE user_id = $1`, [userId]);
+  // The kind in use now stays while it's still ahead (lib/modelContest.js).
+  const quality = trainQualityModel(sessions, { tz: zone, now, previousKind: existing[0]?.model?.kind });
+  const completion = trainCompletionModel(sessions, { tz: zone, now, previousKind: existing[0]?.completion_model?.kind });
+
   const keep = (fresh, old, version) => fresh || (old?.version === version ? old : null);
   const nextQuality = keep(quality, existing[0]?.model, QUALITY_MODEL_VERSION);
   const nextCompletion = keep(completion, existing[0]?.completion_model, COMPLETION_MODEL_VERSION);

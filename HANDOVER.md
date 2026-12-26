@@ -4581,7 +4581,7 @@ browser and installed-web-app versions.
   small stubs for androidx and Capacitor. The Gradle build and a phone test are
   still to do.
 
-**Migration numbers:** see "Migrations by name" below; the next free number is 022.
+**Migration numbers:** see "Migrations by name" below; the next free number is 023.
 
 ## Pages side by side (Dec 26, 2026, third round)
 
@@ -4609,3 +4609,87 @@ number taken by something else doesn't hide a migration: it runs and is recorded
 as e.g. `021_pulled_minutes`. Up to 020 a different name is only logged.
 **Not verified on a phone:** the swipe was tested with real touch events in
 Chrome at phone sizes, not in the Android app.
+
+## A brain that checks itself (Dec 26, 2026, fourth round)
+
+Step 1 of the machine learning plan below. The owner confirmed that the earlier
+rounds (tab swiping, dial widget, pause, notification buttons) work on the phone.
+
+- **The guess.** `POST /sessions/start` answers first, then `schedulePrediction`
+  saves one `session_predictions` row: `p_focus` and `p_finish`, what the usual
+  result said at that moment, and which model spoke. First write wins; never
+  update it. A failure is logged and can't affect the session.
+- **The score is worked out when read** (`predictionScore.js`, sent as `score`
+  with `GET /quality-model`), so rating or editing a session later counts.
+  Unrated sessions don't count for focus; open-ended and paused ones don't count
+  for finishing (Pause clears `planned_minutes`).
+- **The contest** (`modelContest.js`): `usual`, `patterns` (the old logistic
+  model), `recent` (same, 10-day memory), `tags` (tag, part of day, length as
+  groups), `blend`. Up to 120 outcomes are predicted in 10 steps, each by models
+  fitted only on earlier sessions and seeing only what is known at the start.
+  To win, a model must beat `usual` by 1 standard error on its odds (Brier score).
+  Don't also ask it for more right calls: that was tried, and it threw out models
+  that knew mornings went well 97% of the time and evenings 42%. The card explains
+  such cases with `sure` / `doubt` instead. A winner stays while it is ahead (`previousKind`), so suggestions don't
+  flicker. `check` on the model holds the result.
+- **`kind: "usual"` must steer nothing** (`knowsNoBetter` in learning.js): Next
+  up's focus factor is neutral, no length for today, flat forecast. Any new use
+  of these models needs the same check.
+- **Measured on simulated people:** with no pattern, about 1 in 20 got a model
+  that wasn't `usual`. Real patterns were found for 41 to 59 in 100 after 20
+  days, 71 to 88 after 40, 88 to 98 after 90. After a complete change of rhythm
+  it took about a month to trust the new one; it says `usual` until then.
+- **The test score is slightly flattering**, because the best of several models
+  is shown on the same sessions that picked it. The live score isn't, which is
+  why it replaces the test after 10 guesses.
+- **Don't show the guess before or during a session, or before it's rated.** It
+  would change what it predicts.
+- `groupKeys` / `predictKind` exist in both `modelContest.js` and `learning.js`;
+  `track-record.test.js` fails if they drift. Models are now `quality-3` and
+  `completion-2`; older ones are ignored and refit by the next session or cron.
+- **Not verified on a phone or on real data:** checked in desktop Chrome at phone
+  sizes with made-up sessions.
+
+## Proposed: more machine learning (Dec 26, 2026) - STEP 1 BUILT, 2 TO 4 NOT
+
+A plan Claude proposed when the owner asked for intelligence "close to AI or
+better". Step 1 is built (section above). The owner chose only step 1 for now, so
+ask before building 2, 3 or 4. **The paid AI coach was turned down: "never, drop
+it from the plan". Don't propose it again.**
+
+**What is realistic.** The app can beat a general chatbot at predicting its own
+user, because it has all their sessions. It can't hold a conversation or
+understand free text from that data alone; that takes a real language model.
+A person makes only a few sessions a day, so large networks would memorise.
+Prefer small models that say when they're unsure. More focus ratings help more
+than a fancier model.
+
+**Already there, to build on:** `backend/src/lib/qualityModel.js` (session goes
+well / gets finished) and `modelTraining.js` (refit after each change),
+`nextupLearning.js` (Next up picks), `nudgeBandit.js` and `habitModel.js`
+(reminders), and in `frontend/src` `learning.js`, `taskGuess.js`,
+`focusLimits.js`, `forecast.js`.
+
+Suggested order; none of it has a running cost:
+
+1. **A brain that checks itself. BUILT.** Store a prediction before each session, score
+   it afterwards, and show the score ("Right about 8 of your last 10 sessions").
+   Several models compete on past sessions, always tested on sessions later than
+   the ones they learned from; the most accurate one is used. Comes first:
+   without it nobody can tell whether 2 to 4 made the app smarter. Compare with
+   simply guessing the person's usual result, and say so when no model beats it.
+2. **Real odds for deadlines.** Play out the coming days many times using how the
+   person really works: "78% chance you finish by Wednesday. Two more hours
+   tomorrow makes it 91%." Must agree with the day plan, the week view and
+   what-if (one plan, one answer).
+3. **Small experiments.** Today the app only notices patterns. This would test
+   them, e.g. 35 against 50 minutes on similar days, and keep what works. The
+   person can see an experiment, skip it or turn it off.
+4. **Understanding meaning, on the phone.** A small language model that knows
+   "send the bill" and "client invoice" are alike, for `taskGuess.js` and tag
+   matching. Free and private. One download of roughly 25 MB (an estimate: check
+   the model picked), so Wi-Fi or by choice, with today's word matching as the
+   fallback. Speed in the Android WebView is unknown; try that before the rest.
+
+**Rules for all of it:** every finding on You stays correctable, nothing is
+claimed below its minimum data, and new tables start at migration 023.

@@ -27,6 +27,7 @@ test("on a real database: runs it, records it, and only once", async () => {
   const { rows } = await pool.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'sessions' AND column_name = 'pulled_minutes'");
   assert.equal(rows.length, 1);
   assert.deepEqual(await migrateUp(), []);
+  assert.equal(await migrateDown(), "022_session_predictions.js");
   assert.equal(await migrateDown(), "021_pulled_minutes.js");
   await pool.query("DELETE FROM schema_migrations WHERE version = '021'");
   await migrateUp();

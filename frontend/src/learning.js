@@ -19,8 +19,8 @@
 import { durationSeconds, startOfLocalDay } from "./analytics.js";
 import { PRIORITY_WEIGHTS, DEEP_WORK_MIN_MEDIAN_MINUTES, NEUTRAL_FACTOR_SCORE } from "./priorityWeights.js";
 
-export const QUALITY_MODEL_VERSION = "quality-2";
-export const COMPLETION_MODEL_VERSION = "completion-1";
+export const QUALITY_MODEL_VERSION = "quality-3";
+export const COMPLETION_MODEL_VERSION = "completion-2";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -106,14 +106,55 @@ export function contextNow(sessions, now) {
   return { minutesLoggedTodayBefore, hoursSinceLastSession };
 }
 
-export function predict(model, raw) {
-  if (!model || !Array.isArray(model.weights) || model.weights.length !== raw.length) return null;
+// Several models compete on the backend (lib/modelContest.js) and model.kind
+// names the winner. groupKeys and predictKind mirror that file.
+export function groupKeys(raw, logMinutes, tagId) {
+  const hour = ((Math.atan2(raw[1], raw[2]) / (2 * Math.PI)) * 24 + 24 + 1e-6) % 24;
+  const part = hour < 5 || hour >= 22 ? "night" : hour < 9 ? "early" : hour < 12 ? "morning" : hour < 15 ? "midday" : hour < 18 ? "afternoon" : "evening";
+  const minutes = (logMinutes ? Math.exp(raw[4]) : raw[4]) - 1e-6;
+  const keys = [`part:${part}`, `length:${minutes <= 30 ? "short" : minutes <= 60 ? "medium" : "long"}`];
+  if (raw[3]) keys.push("weekend");
+  if (tagId) keys.push(`tag:${tagId}`);
+  return keys;
+}
+
+function patternsLogit(model, raw) {
+  if (!Array.isArray(model.weights) || model.weights.length !== raw.length) return null;
   let z = 0;
-  for (let j = 0; j < raw.length; j++) {
-    const x = j === 0 ? raw[j] : (raw[j] - model.mean[j]) / (model.std[j] || 1);
-    z += x * model.weights[j];
+  for (let j = 0; j < raw.length; j++) z += (j === 0 ? raw[j] : (raw[j] - model.mean[j]) / (model.std[j] || 1)) * model.weights[j];
+  return z;
+}
+
+function tagsLogit(model, raw, tagId) {
+  if (!model.groups) return null;
+  let z = model.groups.bias;
+  for (const k of groupKeys(raw, model.logMinutes, tagId)) z += model.groups.effects[k] || 0;
+  return z;
+}
+
+export function predictKind(kind, model, raw, tagId = null) {
+  if (kind === "usual") return model.baseRate ?? null;
+  if (kind === "recent") {
+    const z = model.recent ? patternsLogit(model.recent, raw) : null;
+    return z == null ? null : sigmoid(z);
   }
-  return sigmoid(z);
+  const a = kind === "tags" ? null : patternsLogit(model, raw);
+  const b = kind === "patterns" ? null : tagsLogit(model, raw, tagId);
+  if (kind === "patterns") return a == null ? null : sigmoid(a);
+  if (kind === "tags") return b == null ? null : sigmoid(b);
+  if (kind === "blend") return a == null || b == null ? null : sigmoid((a + b) / 2);
+  return null;
+}
+
+export function predict(model, raw, tagId = null) {
+  if (!model) return null;
+  return predictKind(model.kind || "patterns", model, raw, tagId);
+}
+
+// Tested, and nothing did better than the person's usual result: the model
+// has no say in what to suggest or when.
+export function knowsNoBetter(model) {
+  return model?.kind === "usual";
 }
 
 export function usableQualityModel(model) {
@@ -128,7 +169,7 @@ export function usableCompletionModel(model) {
 // ranking a little, a well-fed one a lot.
 export function qualityFactorForTask(model, { task, sessionMinutes, sessions, tagMedians, now, ctx = null }) {
   const m = usableQualityModel(model);
-  if (!m) return NEUTRAL_FACTOR_SCORE;
+  if (!m || knowsNoBetter(m)) return NEUTRAL_FACTOR_SCORE;
   const p = predict(
     m,
     qualityVector({
@@ -138,7 +179,8 @@ export function qualityFactorForTask(model, { task, sessionMinutes, sessions, ta
       hasTask: true,
       ctx: ctx || contextNow(sessions, now),
       deepWork: isDeepWork(task.tag_id, tagMedians),
-    })
+    }),
+    task.tag_id
   );
   if (p == null) return NEUTRAL_FACTOR_SCORE;
   const c = Math.max(0, Math.min(1, m.confidence ?? 0.5));
@@ -156,7 +198,7 @@ export const LENGTH_MIN_CONFIDENCE = 0.25;
 
 export function suggestLengthToday(model, { sessions, now = new Date(), sweetSpotMinutes = null, tagId = null, tagMedians = null } = {}) {
   const m = usableCompletionModel(model);
-  if (!m || (m.confidence ?? 0) < LENGTH_MIN_CONFIDENCE) return null;
+  if (!m || knowsNoBetter(m) || (m.confidence ?? 0) < LENGTH_MIN_CONFIDENCE) return null;
   const ctx = contextNow(sessions, now);
   const medians = tagMedians || buildTagMedians(sessions);
   // Only lengths it has seen you plan (backend stores the range): it
@@ -176,7 +218,8 @@ export function suggestLengthToday(model, { sessions, now = new Date(), sweetSpo
           hasTask: false,
           ctx,
           deepWork: isDeepWork(tagId, medians),
-        })
+        }),
+        tagId
       ),
     }))
     .filter((o) => o.p != null);

@@ -1,5 +1,25 @@
 # FocusDial upgrade: what changed
 
+## Round 10: a brain that checks itself (push only)
+
+- **Every session now gets a guess as it starts** (migration 022
+  `session_predictions`, `lib/predictions.js`): will it feel focused, and will
+  you finish the length. It is never changed afterwards, and it is scored by
+  what happens (`lib/predictionScore.js`).
+- **Insights, You shows the score** (`trackRecord.js`,
+  `components/TrackRecord.jsx`): "I called 16 of your last 20 sessions right",
+  always next to what guessing your usual result would get, with the latest
+  guesses listed. Until 10 guesses are checked it shows a test on past sessions.
+- **Models compete** (`lib/modelContest.js`): four small models against your
+  usual result, tested on sessions later than the ones they learned from. One
+  can see tags, one has a short memory for a new routine.
+- **If nothing beats your usual result, the app says so** and stops using the
+  model for Next up, session length and the forecast.
+- **Fixed: the focus model learned from how long a session ran.** Sessions
+  stopped early are short because they went badly, so it learned "short is
+  bad". It now learns from the length you planned.
+- Fits are exact instead of approximate, and local times are worked out faster.
+
 ## Round 9: swiping between tabs, typed tasks, and knowing when to stop (push only)
 
 - **Swipe between tabs** (`components/TabPager.jsx`, `pagerMath.js`): pages lie

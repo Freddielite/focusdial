@@ -104,7 +104,7 @@ test("quality model learns in local time: 9am in New York is 9am", () => {
   const { sessions, now } = morningPerson();
   const model = backend.trainQualityModel(sessions, { tz: TZ, now });
   assert.ok(model, "model should train");
-  assert.equal(model.version, "quality-2");
+  assert.equal(model.version, "quality-3");
   const at = (h) =>
     learning.predict(
       model,

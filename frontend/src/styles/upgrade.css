@@ -1728,6 +1728,98 @@ textarea:focus-visible {
   margin-top: 4px;
 }
 
+/* How often the app's own guesses were right (TrackRecord.jsx). */
+.fd-record {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.fd-record__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  align-items: baseline;
+  font-size: 15px;
+  line-height: 1.35;
+  color: var(--parchment);
+}
+
+.fd-record__count {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.fd-record__usual {
+  font-size: 13px;
+  color: var(--parchment-dim);
+}
+
+.fd-record__marks {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(20, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.fd-record__mark {
+  height: 14px;
+  box-sizing: border-box;
+  border: 1.5px solid color-mix(in srgb, var(--parchment) 38%, transparent);
+  border-radius: 4px;
+}
+
+.fd-record__mark--right {
+  border-color: var(--orange);
+  background: var(--orange);
+}
+
+.fd-record__toggle {
+  align-self: flex-start;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--parchment);
+  font: 600 14px/1.2 var(--font-body);
+  text-decoration: underline;
+  text-decoration-color: var(--line);
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+
+.fd-record__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fd-record__list li {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--parchment-dim);
+}
+
+.fd-record__list strong {
+  display: block;
+  font-weight: 600;
+  color: var(--parchment);
+}
+
+.fd-record__list span {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.fd-record__list b {
+  flex: none;
+  font-weight: 700;
+  color: var(--parchment);
+}
+
 /* Offline (offline.js): the saved copy is on screen. Calm, not an error. */
 .fd-banner--offline {
   background: color-mix(in srgb, var(--parchment) 10%, transparent);

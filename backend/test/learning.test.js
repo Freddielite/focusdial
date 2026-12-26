@@ -6,6 +6,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { startServer, signUp, pool } from "./helpers.js";
 import { flushRetrains } from "../src/lib/modelTraining.js";
+import { settlePredictions } from "../src/lib/predictions.js";
 import { checkHabitNudge, checkQualityModelTraining, _setNudgeRngForTests } from "../src/routes/cron.js";
 
 let srv;
@@ -53,8 +54,8 @@ test("models refit after a session changes, in the user's time zone", async () =
   await flushRetrains();
 
   res = await c.get("/api/quality-model");
-  assert.equal(res.body.model.version, "quality-2");
-  assert.equal(res.body.completionModel.version, "completion-1");
+  assert.equal(res.body.model.version, "quality-3");
+  assert.equal(res.body.completionModel.version, "completion-2");
   assert.ok(res.body.model.confidence > 0 && res.body.model.confidence < 1);
   assert.ok(res.body.model.ratings >= 60);
 });
@@ -69,7 +70,7 @@ test("an old-version model is hidden and replaced by the cron fallback", async (
   ]);
   assert.equal((await c.get("/api/quality-model")).body.model, null, "a UTC-trained quality-1 model isn't served");
   assert.equal(await checkQualityModelTraining(user.id, { timezone: "America/New_York" }), true);
-  assert.equal((await c.get("/api/quality-model")).body.model.version, "quality-2");
+  assert.equal((await c.get("/api/quality-model")).body.model.version, "quality-3");
   assert.equal(await checkQualityModelTraining(user.id, { timezone: "America/New_York" }), false, "fresh and current: nothing to do");
 });
 
@@ -146,13 +147,78 @@ test("reset of sessions forgets what was learned; export includes it", async () 
 
   const exp = await c.get("/api/account/export");
   assert.equal(exp.status, 200);
-  assert.equal(exp.body.learned_models.model.version, "quality-2");
+  assert.equal(exp.body.learned_models.model.version, "quality-3");
   assert.ok(exp.body.learned_preferences.corrections.sweetSpot);
   assert.equal(exp.body.learning_events[0].kind, "correction");
 
   assert.equal((await c.post("/api/data/reset", { categories: ["sessions"] })).status, 200);
   assert.equal((await c.get("/api/quality-model")).body.model, null);
   assert.deepEqual((await c.get("/api/learning")).body.corrections, {});
+});
+
+// ---- predictions that get checked ----------------------------------------
+test("a prediction is saved as a session starts, never changed, and scored by what happens", async () => {
+  const { c, user } = await signUp(srv.base);
+  await c.put("/api/settings", { timezone: "America/New_York" });
+  await seedHistory(user.id);
+  await checkQualityModelTraining(user.id, { timezone: "America/New_York" });
+
+  let res = await c.get("/api/quality-model");
+  assert.notEqual(res.body.model.kind, "usual", "mornings really are better here");
+  assert.ok(res.body.model.check.right > res.body.model.check.usualRight);
+  assert.deepEqual([res.body.score.focus.n, res.body.score.finish.n], [0, 0], "nothing predicted yet");
+
+  const start = await c.post("/api/sessions/start", { planned_minutes: 50 });
+  assert.equal(start.status, 201);
+  await settlePredictions();
+  const saved = async () => (await pool.query(`SELECT * FROM session_predictions WHERE session_id = $1`, [start.body.id])).rows[0];
+  const before = await saved();
+  assert.ok(before.p_focus > 0 && before.p_focus < 1);
+  assert.ok(before.p_finish > 0 && before.p_finish < 1);
+  assert.equal(before.planned_minutes, 50);
+  assert.equal((await c.get("/api/quality-model")).body.score.focus.n, 0, "a running session has no result");
+
+  await c.post(`/api/sessions/${start.body.id}/stop`);
+  res = await c.get("/api/quality-model");
+  assert.equal(res.body.score.focus.n, 0, "unrated: nobody can say");
+  assert.equal(res.body.score.finish.n, 1);
+  assert.equal(res.body.score.finish.calls[0].happened, false, "stopped after a second");
+
+  await c.post(`/api/sessions/${start.body.id}/quality`, { quality: "focused" });
+  await flushRetrains();
+  const first = (await c.get("/api/quality-model")).body.score.focus;
+  await c.post(`/api/sessions/${start.body.id}/quality`, { quality: "distracted" });
+  await flushRetrains();
+  const second = (await c.get("/api/quality-model")).body.score.focus;
+  assert.equal(first.n, 1);
+  assert.equal(first.right + second.right, 1, "changing the rating changes the score");
+  assert.deepEqual(await saved(), before, "but not the prediction");
+
+  const exp = await c.get("/api/account/export");
+  assert.equal(exp.body.session_predictions.length, 1);
+  await c.del(`/api/sessions/${start.body.id}`);
+  assert.equal(await saved(), undefined, "goes with its session");
+});
+
+test("a paused session counts neither way, and other people's predictions stay theirs", async () => {
+  const a = await signUp(srv.base);
+  const b = await signUp(srv.base);
+  await seedHistory(a.user.id);
+  await checkQualityModelTraining(a.user.id, { timezone: "UTC" });
+  const start = await a.c.post("/api/sessions/start", { planned_minutes: 25 });
+  await settlePredictions();
+  await a.c.post(`/api/sessions/${start.body.id}/pause`);
+  assert.equal((await a.c.get("/api/quality-model")).body.score.finish.n, 0);
+  await pool.query(`UPDATE sessions SET quality = 'focused' WHERE id = $1`, [start.body.id]);
+  assert.equal((await a.c.get("/api/quality-model")).body.score.focus.n, 1);
+  assert.equal((await b.c.get("/api/quality-model")).body.score.focus.n, 0);
+});
+
+test("with no model yet, starting a session works and predicts nothing", async () => {
+  const { c, user } = await signUp(srv.base);
+  assert.equal((await c.post("/api/sessions/start", { planned_minutes: 25 })).status, 201);
+  await settlePredictions();
+  assert.equal((await pool.query(`SELECT 1 FROM session_predictions WHERE user_id = $1`, [user.id])).rowCount, 0);
 });
 
 // ---- learned nudge timing ----------------------------------------------

@@ -1,6 +1,7 @@
 import { pool } from "../db.js";
 import { asyncRouter } from "../lib/asyncRouter.js";
 import { scheduleRetrain } from "../lib/modelTraining.js";
+import { schedulePrediction } from "../lib/predictions.js";
 
 export const sessionsRouter = asyncRouter();
 
@@ -123,6 +124,8 @@ sessionsRouter.post("/sessions/start", async (req, res) => {
       ]);
     }
     res.status(201).json(rows[0]);
+    // What the app expects of this session, checked against how it goes.
+    schedulePrediction(req.userId, rows[0]);
   } catch (err) {
     // The SELECT-then-INSERT above has a race window: two requests from
     // two devices, milliseconds apart, can both pass the "existing"

@@ -3,7 +3,9 @@ import { motion } from "framer-motion";
 import { spring, haptic } from "../motion.js";
 import { formatDuration, formatHour, formatHourRange, ordinal } from "../format.js";
 import { WEEKDAYS, rhythmShiftText } from "../profile.js";
-import { isCorrected, signatureFor, describeRankingShift } from "../learning.js";
+import { isCorrected, signatureFor, describeRankingShift, knowsNoBetter } from "../learning.js";
+import { describeTrackRecord } from "../trackRecord.js";
+import TrackRecord from "./TrackRecord.jsx";
 
 // The "You" page: the focus profile (profile.js) as a portrait rather
 // than a dashboard. Plain statements in the display serif, each with the
@@ -275,7 +277,29 @@ export default function YouView({ profile, userName, learned = null }) {
   }
 
   const qm = learned?.qualityModel || null;
-  if (qm) {
+  const record = describeTrackRecord({ score: learned?.predictionScore, focusModel: qm, finishModel: learned?.completionModel });
+  if (record) {
+    // First: how far to trust everything below it.
+    learning.unshift(
+      <Note
+        key="record"
+        statement={
+          record.live ? (
+            <>
+              I called <em>{record.right} of your last {record.n}</em> sessions right.
+            </>
+          ) : (
+            <>
+              Tested on {record.n} past sessions, I&apos;d have called <em>{record.right} right</em>.
+            </>
+          )
+        }
+        evidence={record.evidence}
+      >
+        <TrackRecord record={record} />
+      </Note>
+    );
+  } else if (qm) {
     const parts = [];
     if (qm.ratings) parts.push(`${qm.ratings} focus rating${qm.ratings === 1 ? "" : "s"}`);
     if (qm.implicit) parts.push(`${qm.implicit} timer session${qm.implicit === 1 ? "" : "s"} you finished or stopped early`);
@@ -283,7 +307,11 @@ export default function YouView({ profile, userName, learned = null }) {
       <Note
         key="model"
         statement={
-          qm.confidence >= 0.65 ? (
+          knowsNoBetter(qm) ? (
+            <>
+              I can&apos;t tell yet <em>when your sessions go well</em>.
+            </>
+          ) : qm.confidence >= 0.65 ? (
             <>
               I know <em>when your sessions go well</em>, and Next up leans on it.
             </>

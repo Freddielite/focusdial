@@ -298,6 +298,8 @@ export default function App({ user, onLogout, onUserUpdated }) {
   // P(you finish the length you planned), same source; drives "today
   // looks like a 25-minute day" (learning.js suggestLengthToday).
   const [completionModel, setCompletionModel] = useState(null);
+  // How the predictions made at the start of each session turned out.
+  const [predictionScore, setPredictionScore] = useState(null);
   // What the app learned from your reactions (backend routes/learning.js):
   // { nextup: { theta, picks, skips }, corrections }. Null until loaded.
   const [learning, setLearning] = useState(null);
@@ -342,6 +344,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
     setGoogleConnected(Boolean(d.busy?.connected));
     setQualityModel(usableQualityModel(d.qualityModel?.model));
     setCompletionModel(usableCompletionModel(d.qualityModel?.completionModel));
+    setPredictionScore(d.qualityModel?.score || null);
     if (d.learning) setLearning(d.learning);
     if (d.dayPlans) setDayPlans(d.dayPlans);
   }
@@ -963,6 +966,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
     sweetSpot: sweetSpotTrusted ? profile.sweetSpot : null,
     qualityModel,
     completionModel,
+    predictionScore,
     peakWindow: rankingPeak,
     onReaction: setLearning,
     stopPoint, // set aside if corrected; `limits` has them as found, for You
@@ -1013,6 +1017,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
   // lib/modelTraining.js). Pick up the new fit shortly after, so what the
   // app suggests follows what you just did without a reload.
   const historyLen = history.length;
+  const ratedLen = useMemo(() => history.filter((s) => s.quality).length, [history]);
   useEffect(() => {
     if (!loaded) return undefined;
     const t = setTimeout(() => {
@@ -1020,11 +1025,12 @@ export default function App({ user, onLogout, onUserUpdated }) {
         .then((d) => {
           setQualityModel(usableQualityModel(d?.model));
           setCompletionModel(usableCompletionModel(d?.completionModel));
+          setPredictionScore(d?.score || null);
         })
         .catch(() => {});
     }, 8000);
     return () => clearTimeout(t);
-  }, [historyLen, loaded]);
+  }, [historyLen, ratedLen, loaded]);
 
 
   // In-app version of the same "streak at risk" check the backend cron

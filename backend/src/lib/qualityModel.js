@@ -33,10 +33,25 @@
 // file and checks that, so a drift fails a test instead of silently
 // misscoring forever.
 
-import { shiftToLocal, localDateISO } from "./time.js";
+// What changed in quality-3 / completion-2 ("A brain that checks itself"):
+// - Each outcome now has several contestants (lib/modelContest.js); `kind`
+//   says which one predicts best on sessions it hadn't seen, and `check`
+//   how it did. `kind: "usual"` means nothing beats the person's usual rate,
+//   and the app then makes no claim about better hours or lengths.
+// - The quality model learns from the length a session was *planned* for, not
+//   how long it ran. A session stopped early is short because it went badly,
+//   so learning from the real length taught "short sessions go badly", while
+//   the app only ever knows the planned length when it asks.
 
-export const QUALITY_MODEL_VERSION = "quality-2";
-export const COMPLETION_MODEL_VERSION = "completion-1";
+import { shiftToLocal, localDateISO } from "./time.js";
+import { fitAll, runContest, predict } from "./modelContest.js";
+
+export { sigmoid, trainLogisticRegression, predict, predictKind, groupKeys, PRIOR_STRENGTH } from "./modelContest.js";
+
+export const QUALITY_MODEL_VERSION = "quality-3";
+export const COMPLETION_MODEL_VERSION = "completion-2";
+// A session's length when nothing says otherwise.
+export const DEFAULT_SESSION_MINUTES = 30;
 
 export const QUALITY_FEATURES = [
   "bias",
@@ -71,6 +86,12 @@ export const DEEP_WORK_MIN_MEDIAN_MINUTES = 25;
 
 // Sample weighting.
 export const RECENCY_HALF_LIFE_DAYS = 30;
+// The contest forgets faster than the models: after a new job or timetable a
+// model spends weeks being wrong before it catches up, and that shouldn't
+// count against it for long once it has.
+export const CHECK_HALF_LIFE_DAYS = 14;
+// The `recent` contestant's memory (RECENCY_HALF_LIFE_DAYS for the others).
+export const SHORT_MEMORY_DAYS = 10;
 export const IMPLICIT_LABEL_WEIGHT = 0.4;
 // Implicit labels from planned length: at least this share of the plan
 // counts as finished; below STOPPED_EARLY_FRACTION as stopped early. In
@@ -89,8 +110,6 @@ export const MIN_COMPLETION_SESSIONS = 12;
 // Kept for anything still importing the old name.
 export const MIN_LABELED_SESSIONS = MIN_EFFECTIVE_LABELS;
 export const MIN_MINORITY_CLASS_FRACTION = 0.1;
-// Strength of the "no effect" prior (L2 on everything but the bias).
-export const PRIOR_STRENGTH = 2;
 // confidence = n / (n + CONFIDENCE_HALF): 0.5 at 25 effective labels.
 export const CONFIDENCE_HALF = 25;
 
@@ -107,16 +126,6 @@ export function localParts(date, tz) {
 
 function minutesBetween(a, b) {
   return (new Date(b).getTime() - new Date(a).getTime()) / 60000;
-}
-
-export function sigmoid(z) {
-  // Clamped before exponentiating so a large |z| can't overflow to NaN.
-  if (z >= 0) {
-    const e = Math.exp(-Math.min(z, 500));
-    return 1 / (1 + e);
-  }
-  const e = Math.exp(Math.max(z, -500));
-  return e / (1 + e);
 }
 
 // ---------------------------------------------------------------------
@@ -196,9 +205,9 @@ export function buildContexts(sessions, tz) {
   return byId;
 }
 
-export function recencyWeight(startedAt, now) {
+export function recencyWeight(startedAt, now, halfLifeDays = RECENCY_HALF_LIFE_DAYS) {
   const ageDays = Math.max(0, (now.getTime() - new Date(startedAt).getTime()) / DAY_MS);
-  return Math.pow(0.5, ageDays / RECENCY_HALF_LIFE_DAYS);
+  return Math.pow(0.5, ageDays / halfLifeDays);
 }
 
 // What a session says about focus quality, or null if nothing.
@@ -219,154 +228,139 @@ export function qualityLabel(s) {
 // ---------------------------------------------------------------------
 // Training
 // ---------------------------------------------------------------------
-// Weighted z-score standardization; the bias column is left alone.
-function weightedMoments(X, w) {
-  const d = X[0].length;
-  const W = w.reduce((a, b) => a + b, 0);
-  const mean = Array(d).fill(0);
-  const std = Array(d).fill(1);
-  for (let j = 1; j < d; j++) {
-    let sum = 0;
-    for (let i = 0; i < X.length; i++) sum += w[i] * X[i][j];
-    mean[j] = sum / W;
-    let sq = 0;
-    for (let i = 0; i < X.length; i++) sq += w[i] * (X[i][j] - mean[j]) ** 2;
-    // A constant column would divide by zero; 1 leaves it inert.
-    std[j] = Math.sqrt(sq / W) || 1;
-  }
-  return { mean, std };
+function median(values) {
+  if (values.length === 0) return null;
+  const v = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(v.length / 2);
+  return v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
 }
 
-function applyStandardization(row, mean, std) {
-  return row.map((v, j) => (j === 0 ? v : (v - mean[j]) / (std[j] || 1)));
+// The length to expect from a session that is about to start.
+export function expectedMinutes({ plannedMinutes, tagMedian, overallMedian }) {
+  return plannedMinutes || tagMedian || overallMedian || DEFAULT_SESSION_MINUTES;
 }
 
-// Batch gradient descent on weighted log-loss plus a Gaussian prior (L2)
-// on every weight but the bias. The penalty is NOT divided away as data
-// grows: with little data it dominates and keeps the model near "predict
-// the base rate"; with lots of data the evidence outweighs it.
-export function trainLogisticRegression(X, y, { iterations = 800, learningRate = 0.3, l2 = PRIOR_STRENGTH, weights: w = null } = {}) {
-  const n = X.length;
-  const d = X[0].length;
-  const sw = w || Array(n).fill(1);
-  const W = sw.reduce((a, b) => a + b, 0);
-  const theta = Array(d).fill(0);
-  for (let iter = 0; iter < iterations; iter++) {
-    const grad = Array(d).fill(0);
-    for (let i = 0; i < n; i++) {
-      let z = 0;
-      for (let j = 0; j < d; j++) z += X[i][j] * theta[j];
-      const err = (sigmoid(z) - y[i]) * sw[i];
-      for (let j = 0; j < d; j++) grad[j] += err * X[i][j];
-    }
-    for (let j = 0; j < d; j++) {
-      const reg = j === 0 ? 0 : l2 * theta[j];
-      theta[j] -= (learningRate * (grad[j] + reg)) / W;
-    }
-  }
-  return theta;
-}
-
-// rows: [{ x, y, w }]. Returns null below the gates.
-function fitModel(rows, { version, featureNames, minEffective }) {
-  const W = rows.reduce((a, r) => a + r.w, 0);
-  if (rows.length === 0 || W < minEffective) return null;
-  const positive = rows.reduce((a, r) => a + r.w * r.y, 0) / W;
+// items: one per session with a known outcome, oldest first:
+//   { s, y, w, shown, hour, weekday, ctx }
+// vectorFor(item, { minutes, deepWork }) builds the features.
+function fitModel(items, { version, featureNames, minEffective, vectorFor, logMinutes, now, previousKind }) {
+  const weight = (it, at, halfLife) => it.w * recencyWeight(it.s.started_at, at, halfLife);
+  const W = items.reduce((a, it) => a + weight(it, now), 0);
+  if (items.length === 0 || W < minEffective) return null;
+  const positive = items.reduce((a, it) => a + weight(it, now) * it.y, 0) / W;
   if (Math.min(positive, 1 - positive) < MIN_MINORITY_CLASS_FRACTION) return null;
 
-  const X = rows.map((r) => r.x);
-  const w = rows.map((r) => r.w);
-  const { mean, std } = weightedMoments(X, w);
-  const Xs = X.map((row) => applyStandardization(row, mean, std));
-  const weights = trainLogisticRegression(
-    Xs,
-    rows.map((r) => r.y),
-    { weights: w }
-  );
+  // Rows for sessions whose length is known (training)...
+  const trainRows = (list, tagStats, at) =>
+    list.map((it) => ({
+      x: vectorFor(it, {
+        minutes: it.s.planned_minutes > 0 ? it.s.planned_minutes : minutesBetween(it.s.started_at, it.s.ended_at),
+        deepWork: isDeepWork(it.s.tag_id, tagStats),
+      }),
+      y: it.y,
+      w: weight(it, at),
+      wRecent: Math.max(1e-6, weight(it, at, SHORT_MEMORY_DAYS)),
+      tagId: it.s.tag_id,
+    }));
+  // ...and for sessions seen only as they start (the contest's test).
+  const testRows = (list, tagStats, overallMedian) =>
+    list.map((it) => ({
+      x: vectorFor(it, {
+        minutes: expectedMinutes({ plannedMinutes: it.s.planned_minutes, tagMedian: tagStats.get(it.s.tag_id)?.medianMinutes, overallMedian }),
+        deepWork: isDeepWork(it.s.tag_id, tagStats),
+      }),
+      tagId: it.s.tag_id,
+    }));
+
+  const { kind, check } = runContest(items, {
+    logMinutes,
+    previousKind,
+    weightOf: (it) => recencyWeight(it.s.started_at, now, CHECK_HALF_LIFE_DAYS),
+    rowsFor(trainItems, testItems) {
+      const at = new Date(testItems[0].s.started_at);
+      const past = trainItems.map((it) => it.s);
+      const tagStats = buildTagStats(past);
+      const overall = median(past.map((s) => minutesBetween(s.started_at, s.ended_at)));
+      return { train: trainRows(trainItems, tagStats, at), test: testRows(testItems, tagStats, overall) };
+    },
+  });
+
   const effectiveN = Math.round(W * 10) / 10;
   return {
     version,
     featureNames,
-    weights,
-    mean,
-    std,
-    trainedOn: rows.length,
+    kind,
+    check,
+    ...fitAll(trainRows(items, items.tagStats, now), { logMinutes }),
+    trainedOn: items.length,
     effectiveN,
-    baseRate: positive,
     confidence: Math.round((W / (W + CONFIDENCE_HALF)) * 1000) / 1000,
   };
 }
 
-export function trainQualityModel(sessions, { tz = null, now = new Date() } = {}) {
-  const done = sessions.filter((s) => s.ended_at);
-  const tagStats = buildTagStats(done);
+// Finished sessions with an outcome according to labelOf(s) -> { y, w,
+// shown } | null, oldest first, with everything the features need.
+function buildItems(sessions, tz, labelOf) {
+  const done = sessions.filter((s) => s.ended_at).sort((a, b) => new Date(a.started_at) - new Date(b.started_at));
   const contexts = buildContexts(done, tz);
-  const rows = [];
-  let ratings = 0;
-  let implicit = 0;
+  const items = [];
   for (const s of done) {
-    const label = qualityLabel(s);
+    const label = labelOf(s);
     if (!label) continue;
-    if (label.kind === "rating") ratings += 1;
-    else implicit += 1;
     const { hour, weekday } = localParts(s.started_at, tz);
-    rows.push({
-      x: qualityVector({
-        hour,
-        weekday,
-        sessionMinutes: minutesBetween(s.started_at, s.ended_at),
-        hasTask: Boolean(s.task_id),
-        ctx: contexts.get(s.id),
-        deepWork: isDeepWork(s.tag_id, tagStats),
-      }),
-      y: label.y,
-      w: label.w * recencyWeight(s.started_at, now),
-    });
+    items.push({ s, ...label, hour, weekday, ctx: contexts.get(s.id) });
   }
-  const model = fitModel(rows, { version: QUALITY_MODEL_VERSION, featureNames: QUALITY_FEATURES, minEffective: MIN_EFFECTIVE_LABELS });
-  return model ? { ...model, ratings, implicit } : null;
+  // Tag medians come from every finished session, with an outcome or not.
+  items.tagStats = buildTagStats(done);
+  return items;
 }
 
-export function trainCompletionModel(sessions, { tz = null, now = new Date() } = {}) {
-  const done = sessions.filter((s) => s.ended_at);
-  const tagStats = buildTagStats(done);
-  const contexts = buildContexts(done, tz);
-  const rows = [];
-  for (const s of done) {
-    if (s.source !== "timer" || !(s.planned_minutes > 0)) continue;
-    const { hour, weekday } = localParts(s.started_at, tz);
-    rows.push({
-      x: completionVector({
-        hour,
-        weekday,
-        plannedMinutes: s.planned_minutes,
-        hasTask: Boolean(s.task_id),
-        ctx: contexts.get(s.id),
-        deepWork: isDeepWork(s.tag_id, tagStats),
-      }),
-      y: minutesBetween(s.started_at, s.ended_at) >= s.planned_minutes * FINISHED_FRACTION ? 1 : 0,
-      w: recencyWeight(s.started_at, now),
-    });
-  }
-  if (rows.length < MIN_COMPLETION_SESSIONS) return null;
+export function trainQualityModel(sessions, { tz = null, now = new Date(), previousKind = null } = {}) {
+  const items = buildItems(sessions, tz, (s) => {
+    const label = qualityLabel(s);
+    return label && { ...label, shown: label.kind === "rating" };
+  });
+  const model = fitModel(items, {
+    version: QUALITY_MODEL_VERSION,
+    featureNames: QUALITY_FEATURES,
+    minEffective: MIN_EFFECTIVE_LABELS,
+    logMinutes: false,
+    now,
+    previousKind,
+    vectorFor: (it, { minutes, deepWork }) =>
+      qualityVector({ hour: it.hour, weekday: it.weekday, sessionMinutes: minutes, hasTask: Boolean(it.s.task_id), ctx: it.ctx, deepWork }),
+  });
+  if (!model) return null;
+  const ratings = items.filter((it) => it.shown).length;
+  return { ...model, ratings, implicit: items.length - ratings };
+}
+
+export function trainCompletionModel(sessions, { tz = null, now = new Date(), previousKind = null } = {}) {
+  const items = buildItems(sessions, tz, (s) =>
+    s.source === "timer" && s.planned_minutes > 0
+      ? { y: minutesBetween(s.started_at, s.ended_at) >= s.planned_minutes * FINISHED_FRACTION ? 1 : 0, w: 1, shown: true }
+      : null
+  );
+  if (items.length < MIN_COMPLETION_SESSIONS) return null;
   // Recency weights can push the weighted count under the raw gate; the
   // raw count above is the real "enough sessions" test, so the weighted
   // gate here only needs to be positive.
-  const model = fitModel(rows, { version: COMPLETION_MODEL_VERSION, featureNames: COMPLETION_FEATURES, minEffective: 1 });
+  const model = fitModel(items, {
+    version: COMPLETION_MODEL_VERSION,
+    featureNames: COMPLETION_FEATURES,
+    minEffective: 1,
+    logMinutes: true,
+    now,
+    previousKind,
+    vectorFor: (it, { minutes, deepWork }) =>
+      completionVector({ hour: it.hour, weekday: it.weekday, plannedMinutes: minutes, hasTask: Boolean(it.s.task_id), ctx: it.ctx, deepWork }),
+  });
   if (!model) return null;
   // The lengths it has actually seen planned. Suggestions stay inside
   // this range: a model that has only seen 25s and 50s knows nothing
   // about 90-minute sessions, whatever the curve says.
-  const planned = done.filter((s) => s.source === "timer" && s.planned_minutes > 0).map((s) => s.planned_minutes);
+  const planned = items.map((it) => it.s.planned_minutes);
   return { ...model, plannedMin: Math.min(...planned), plannedMax: Math.max(...planned) };
-}
-
-export function predict(model, raw) {
-  if (!model || !Array.isArray(model.weights) || model.weights.length !== raw.length) return null;
-  const x = applyStandardization(raw, model.mean, model.std);
-  let z = 0;
-  for (let j = 0; j < x.length; j++) z += x[j] * model.weights[j];
-  return sigmoid(z);
 }
 
 // Backwards-compatible single-session prediction (used by tests).
@@ -382,7 +376,8 @@ export function predictQuality(model, session, context, tagStats, tz = null) {
       hasTask: Boolean(session.task_id),
       ctx: context,
       deepWork: isDeepWork(session.tag_id, tagStats),
-    })
+    }),
+    session.tag_id
   );
 }
 

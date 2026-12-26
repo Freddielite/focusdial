@@ -18,7 +18,7 @@
 //   values stretched to the day's own lowest and highest hour, since it
 //   shows which hours are better than which, not an absolute probability.
 
-import { qualityVector, predict, usableQualityModel, buildTagMedians, isDeepWork } from "./learning.js";
+import { qualityVector, predict, usableQualityModel, buildTagMedians, isDeepWork, knowsNoBetter } from "./learning.js";
 import { NEUTRAL_FACTOR_SCORE } from "./priorityWeights.js";
 import { durationSeconds } from "./analytics.js";
 import { formatHour, usesHour12 } from "./format.js";
@@ -121,7 +121,8 @@ export function buildForecast(model, { sessions = [], date = new Date(), startHo
         hasTask: typical.hasTask,
         ctx: { minutesLoggedTodayBefore: minutesLoggedBefore(sessions, date, hour), hoursSinceLastSession: ASSUMED_GAP_HOURS },
         deepWork,
-      })
+      }),
+      typical.tagId
     );
     if (p == null) return { state: "learning", points: [], shape: [], peak: null, dip: null, confidence, typical };
     points.push({ hour, raw: p, p: NEUTRAL_FACTOR_SCORE + confidence * (p - NEUTRAL_FACTOR_SCORE) });
@@ -145,6 +146,7 @@ export function buildForecast(model, { sessions = [], date = new Date(), startHo
     });
   }
   const flat = { state: "flat", reason: "few-hours", spread: null, points, shape: [], peak: null, dip: null, confidence, typical };
+  if (knowsNoBetter(m)) return { ...flat, reason: "no-better" };
   if (windows.length === 0) return flat;
   // Your usual best hours (profile.js computePeakWindow), when known, are the
   // peak here too: the app gives one answer to "when am I at my best?". The
@@ -226,6 +228,7 @@ export function dipAdvice(dip, peak) {
 export function flatMessage(fc) {
   if (fc.reason === "few-hours") return "Your sessions fall in too few hours to compare yet.";
   if (fc.reason === "usual") return "Today's forecast has nothing to add to your usual best hours.";
+  if (fc.reason === "no-better") return "No hour is reliably better for you yet, so there's no best time to point at.";
   const pts = Math.round((fc.spread ?? 0) * 100);
   return `No hour stands out yet: your best and worst hours differ by ${pts < 1 ? "under 1 point" : pts === 1 ? "1 point" : `${pts} points`}.`;
 }
