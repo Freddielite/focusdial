@@ -4580,3 +4580,8 @@ browser and installed-web-app versions.
   written, so it was type-checked with javac against android-34's android.jar and
   small stubs for androidx and Capacitor. The Gradle build and a phone test are
   still to do.
+
+**Migration numbers:** applied migrations are tracked by number alone, so a
+number that's already in `schema_migrations` is skipped in silence. Before adding
+one, check the live table (`SELECT * FROM schema_migrations ORDER BY version`);
+the next free number is 021.

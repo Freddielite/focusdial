@@ -1,5 +1,12 @@
 # FocusDial upgrade: what changed
 
+## Fix: Pause failed on the live server
+
+- Migration 013 didn't take effect on the live database ("column paused_at does
+  not exist"), which broke Pause, +10 min, saved plans and loading history.
+  `020_day_plans_repair.js` runs it again under an unused number; harmless where
+  013 did run.
+
 ## Round 8: plans that look back, a week ahead, and the dial outside the app (push + new APK)
 
 - **Evening review** (`dayReview.js`, `components/DayReview.jsx`): "Reflect on
