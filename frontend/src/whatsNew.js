@@ -2,20 +2,24 @@
 // announcing (the date works); keep it to a few short, plain lines - the
 // full history lives in CHANGES.md.
 export const WHATS_NEW = {
-  id: "2026-12-26-h",
+  id: "2026-12-28-a",
   title: "What's new",
   items: [
     {
+      title: "See your whole week",
+      body: "Insights, When: your sessions, missed plans, calendar and distractions in one picture. Tap a day for details.",
+    },
+    {
       title: "The brain can run your day",
-      body: "It sets an aim, plans your blocks, changes the plan as your day changes, and closes the evening. Turn it on from Today.",
+      body: "It sets a daily target, plans your day, and updates the plan when things change. Turn it on from Today.",
     },
     {
       title: "It plans the week too",
-      body: "Your weekly budget is shared over the days left, and you hear early if it's slipping. On Sunday it reviews the week, its own mistakes included.",
+      body: "It spreads your weekly budget over the days left and tells you early if you're behind. On Sunday it looks back at the week.",
     },
     {
-      title: "It learns by trial and error",
-      body: "When your blocks get done, when to remind you, when to suggest one more. See what it has learned in its log, and correct it.",
+      title: "It learns what works for you",
+      body: "Your best hours, and when to remind you. You can see what it has learned and correct it.",
     },
   ],
 };

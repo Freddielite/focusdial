@@ -2097,6 +2097,18 @@ export default function App({ user, onLogout, onUserUpdated }) {
                 onNavigate={setActiveTab}
                 reminders={reminders}
                 onReminderCreated={refreshReminders}
+                weekMap={{
+                  plans: dayPlans,
+                  todayBlocks: brainToday ? brainToday.blocks.filter((b) => !b.dropped) : null,
+                  running: runningSession,
+                  calendar: googleConnected && !offlineMode,
+                  activeStart: settings.active_hours_start ?? 9,
+                  activeEnd: settings.active_hours_end ?? 21,
+                  brainOn,
+                  avoid: corrections?.avoidHours && isCorrected(corrections, "avoidHours") ? corrections.avoidHours.signature : null,
+                  onAvoid: (hours) => handleCorrect("avoidHours", hours),
+                  onUndoAvoid: () => handleUndoCorrection("avoidHours"),
+                }}
               />
             )}
             {id === "deadlines" && (

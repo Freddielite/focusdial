@@ -139,7 +139,6 @@ export function getCalendarClient(authClient) {
 // time being measured. All-day events are excluded too (no real
 // start/end to treat as a busy block).
 export async function fetchTodaysBusyBlocks(userId, authClient, dayEndHour = 21) {
-  const calendar = getCalendarClient(authClient);
   const now = new Date();
   // "Today until 9pm" in the *user's* timezone. This used to call
   // setHours() on the server clock, i.e. 9pm UTC on Render - an hour off
@@ -153,10 +152,20 @@ export async function fetchTodaysBusyBlocks(userId, authClient, dayEndHour = 21)
   const dayEnd = zonedTimeToday(now, dayEndHour, prefs.timezone, prefs.timezone_offset_minutes || 0);
   if (dayEnd <= now) return []; // already past the configured end of day - no remaining window to check
 
-  const { data } = await calendar.events.list({
-    calendarId: prefs.calendar_id || "primary",
-    timeMin: now.toISOString(),
-    timeMax: dayEnd.toISOString(),
+  return fetchBusyBetween(authClient, prefs.calendar_id, now, dayEnd);
+}
+
+/** The same for any stretch of time (the Week map). Nothing is stored. */
+export async function fetchBusyBlocks(userId, authClient, from, to) {
+  const { rows } = await pool.query(`SELECT calendar_id FROM google_account WHERE user_id = $1`, [userId]);
+  return fetchBusyBetween(authClient, rows[0]?.calendar_id, from, to);
+}
+
+async function fetchBusyBetween(authClient, calendarId, from, to) {
+  const { data } = await getCalendarClient(authClient).events.list({
+    calendarId: calendarId || "primary",
+    timeMin: from.toISOString(),
+    timeMax: to.toISOString(),
     singleEvents: true,
     orderBy: "startTime",
   });

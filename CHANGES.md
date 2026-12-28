@@ -1,5 +1,23 @@
 # FocusDial upgrade: what changed
 
+## Round 21: the Week map (push only)
+
+- **The Consistency card now zooms**: Week, 4 weeks, 12 weeks. Week shows each day by
+  the hour: focus in tag colours, planned sessions that were missed, what's still
+  planned, calendar events, and when you were pulled away (`weekMap.js`,
+  `components/WeekMap.jsx`). Arrows go back 12 weeks. It's first under "When".
+- **Tapping a day**, in any zoom, also shows task, rating, note, missed plans and calendar.
+- **"Planned afternoon sessions rarely happen"**, said only when it's clear, with a
+  button (brain on) that plans fewer then. It can be undone and wears off after 60 days.
+- New: `GET /calendar/week-busy`. Read when the week is on screen, never stored.
+
+## Round 20: the brain in plain words (push only)
+
+- **Shorter, simpler sentences** in its card, log, messages and Sunday review.
+  One word for each thing: "target" (was aim) and "session" (was block).
+- Fewer percentages: "you'll probably miss it" instead of "20% chance".
+- Only words changed. What the brain decides, and when, is the same.
+
 ## Round 19: the brain's weak spots (push only)
 
 - **A new routine is noticed within days** (`routineChange`), and older hours stop

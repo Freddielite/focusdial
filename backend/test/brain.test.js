@@ -87,7 +87,7 @@ test("a good day: planned in the morning, left alone while it goes well, closed 
   assert.ok(brain.target >= 120 && brain.target <= 240, `${brain.target}`);
   assert.equal(local(brain.blocks[0].start), "10:00", "at an hour this person works");
   assert.deepEqual(sent.map((s) => s.title), ["Your day is planned"]);
-  assert.match(sent[0].body, /Aim for .* today\. First: Dev at 10:00/i);
+  assert.match(sent[0].body, /Today's target: .*\. Start with Dev at 10:00/i);
 
   // Works each block as planned.
   let logged = 0;
@@ -103,7 +103,7 @@ test("a good day: planned in the morning, left alone while it goes well, closed 
   await p.run(at(14, 21, 10));
   const close = (await p.log()).at(-1);
   assert.equal(close.kind, "close");
-  assert.match(close.text, /^Aim reached: /);
+  assert.match(close.text, /^Target reached: /);
   assert.equal(sent.length, 1, "all went well: nothing to say in the evening");
 });
 
@@ -113,7 +113,7 @@ test("a bad day: every missed block is moved, messages stay few, and it ends", a
   const log = await p.log();
   const replans = log.filter((l) => l.kind === "replan");
   assert.ok(replans.length >= 2 && replans.length <= 14, `${replans.length} changes`);
-  assert.match(replans[0].why, /didn't start on time|passed without/);
+  assert.match(replans[0].why, /didn't start/);
   assert.equal(sent.filter((s) => /^(Now: |In \d+ minutes: |Still time for )/.test(s.title)).length, 1);
   assert.equal(sent.length, 3, sent.map((s) => s.title).join(" / "));
   assert.match(sent.at(-1).body, /Nothing logged today\. Worked without the timer\?/i);
@@ -141,7 +141,7 @@ test("the calendar, a finished task and a task due today all change the plan", a
   assert.ok(withNew.blocks.some((b) => b.title === "Invoice"));
   const again = await p.run(at(14, 9, 40));
   assert.equal(again.brain.rev, withNew.rev, "settled");
-  assert.deepEqual((await p.log()).filter((l) => l.kind === "replan").map((l) => l.why), ["Something in your calendar is in the way of “Report”.", "You finished a planned task.", "“Invoice” is due today and wasn't in the plan."]);
+  assert.deepEqual((await p.log()).filter((l) => l.kind === "replan").map((l) => l.why), ["“Report” clashed with your calendar.", "You finished a task.", "“Invoice” is due today."]);
 });
 
 test("evening: unfinished tasks go to days with room; repeating and deadline ones stay; undo works once", async () => {
@@ -312,7 +312,7 @@ test("a slump: said once, small days while it lasts", async () => {
   const slow = (await s.run(at(14, 9))).brain;
   assert.ok(slow.slump.recent < slow.slump.usual * 0.6);
   assert.ok(slow.target < normal.target, `${slow.target} against ${normal.target}`);
-  assert.equal(sent[0].title, "You're slowing down");
+  assert.equal(sent[0].title, "An easier day today");
   assert.match(sent[0].body, /down from 2h/);
   await add(s.user.id, at(14, 10), 20, s.tag);
   await day(s, 15, 8, 11);
@@ -409,8 +409,8 @@ test("the week: a budget is shared out, raises the aim, and slipping is said onc
   }
   const news = (await q.log()).filter((e) => e.kind === "week");
   assert.equal(news.length, 1);
-  assert.match(news[0].text, /Dev work: .* of 20h, \d days left\..*chance/);
-  assert.equal(sent.filter((x) => x.title === "The week is slipping").length, 1);
+  assert.match(news[0].text, /of 20h for Dev work, with \d days left\. .*probably miss it/);
+  assert.equal(sent.filter((x) => x.title === "You're behind this week").length, 1);
   const { rows } = await pool.query(`SELECT weekly_target_seconds AS t FROM budgets WHERE id = $1`, [b.id]);
   assert.equal(rows[0].t, 72000);
 });
@@ -426,7 +426,7 @@ test("Sunday: the day is closed, the week reviewed once, in one message", async 
   const reviews = (await p.log()).filter((e) => e.kind === "review");
   assert.equal(reviews.length, 1);
   assert.equal(sent.filter((x) => x.title === "Your week").length, 1);
-  assert.equal(sent.filter((x) => x.title === "Your day is closed").length, 0);
+  assert.equal(sent.filter((x) => x.title === "How today went").length, 0);
   const { review } = (await p.c.get("/api/brain")).body;
   assert.equal(review.week, "2026-12-14");
   assert.equal(review.aims.days, 7);

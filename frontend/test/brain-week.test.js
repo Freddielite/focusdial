@@ -97,10 +97,10 @@ test("the review: too few days says nothing; otherwise what was wrong and what f
   assert.equal(r.last, 420);
   assert.deepEqual(r.aims, { hit: 1, days: 5 });
   assert.deepEqual(r.budget, { name: "Dev work", target: 900, done: 360 });
-  assert.match(r.wrong[0], /too high: you reached 1 of 5/);
-  assert.match(r.wrong[1], /2 PM to 4 PM: 1 of 4/);
+  assert.match(r.wrong[0], /too much: about 3h a day/);
+  assert.match(r.wrong[1], /2 PM to 4 PM .* 1 of 4/);
   assert.equal(r.next.length, 4);
-  assert.match(r.next[2], /missed in 4 of your last 4/);
+  assert.match(r.next[2], /Dev work may be too much/);
   assert.match(r.next[3], /Saturday/);
   const good = review({ sessions: [...past(200)], plans: [14, 15, 16].map((d) => closed(d, 100, 105)) });
   assert.deepEqual(good.wrong, []);

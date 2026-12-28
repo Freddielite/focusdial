@@ -9,6 +9,7 @@ import {
   fetchConnectedEmail,
   getCalendarClient,
   fetchSyncTokenBaseline,
+  fetchBusyBlocks,
   fetchTodaysBusyBlocks,
   pushItemToGoogle,
   getAuthedClient,
@@ -146,6 +147,27 @@ export async function completeCalendarLink(userId, code) {
     return "error";
   }
 }
+
+// One week of calendar events for the Week map: ?from=&to= as instants, because
+// where a week starts depends on the person's time zone, which the app knows.
+const WEEK_LIMIT_MS = 8 * 86400000;
+const REACH_MS = 100 * 86400000;
+googleAuthRouter.get("/calendar/week-busy", async (req, res) => {
+  const from = new Date(String(req.query.from));
+  const to = new Date(String(req.query.to));
+  const far = (d) => Math.abs(d - Date.now()) > REACH_MS;
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to <= from || to - from > WEEK_LIMIT_MS || far(from) || far(to))
+    return res.status(400).json({ error: "from and to must be times up to 8 days apart, within the last 100 days" });
+  if (!googleConfigured) return res.json({ connected: false, blocks: [] });
+  try {
+    const authClient = await getAuthedClient(req.userId);
+    if (!authClient) return res.json({ connected: false, blocks: [] });
+    res.json({ connected: true, blocks: await fetchBusyBlocks(req.userId, authClient, from, to) });
+  } catch (err) {
+    log.error("failed to fetch a week of calendar events", { message: err.message });
+    res.json({ connected: true, blocks: [], error: "calendar_unavailable" });
+  }
+});
 
 googleAuthRouter.get("/calendar/today-busy", async (req, res) => {
   if (!googleConfigured) return res.json({ connected: false, blocks: [] });

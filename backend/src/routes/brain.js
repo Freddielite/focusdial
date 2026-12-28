@@ -44,7 +44,7 @@ brainRouter.put("/brain/today", async (req, res) => {
   await pool.query(`INSERT INTO brain_log (user_id, day, kind, text) VALUES ($1, $2, 'you', $3)`, [
     req.userId,
     state.day,
-    paused ? "You took over for today." : "You handed today back to me.",
+    paused ? "You chose to plan today yourself." : "You let me plan today again.",
   ]);
   res.json(await current(req.userId));
 });

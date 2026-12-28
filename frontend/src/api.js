@@ -291,6 +291,7 @@ export const sessionsExportUrl = (format) => `${BASE_URL}/sessions/export?format
 
 export const getGoogleAuthStatus = () => apiFetch("/auth/google/status");
 export const getTodayBusyBlocks = () => apiFetch("/calendar/today-busy");
+export const getWeekBusyBlocks = (from, to) => apiFetch(`/calendar/week-busy?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`);
 // Not an apiFetch call - this is a full-page redirect to Google's
 // consent screen (and back to /api/auth/google/callback), not a JSON
 // request/response.

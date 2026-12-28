@@ -115,6 +115,7 @@ export default function InsightsView({
   onNavigate,
   reminders = [],
   onReminderCreated,
+  weekMap = null,
 }) {
   const [period, setPeriod] = useState("week");
   // Which groups are open. All closed at first: the screen opens on the
@@ -227,8 +228,8 @@ export default function InsightsView({
           open={!!open.when}
           onToggle={() => toggle("when")}
         >
+          <CalendarHeatmap daily={summary.daily} streakDays={summary.streakDays} history={history} weekMap={weekMap} />
           <HourDial hourly={summary.hourly} bestHour={summary.bestHour} peak={peak} quality={windowQuality} />
-          <CalendarHeatmap daily={summary.daily} streakDays={summary.streakDays} history={history} />
           <WeekdayBreakdown weekday={summary.weekday} bestWeekday={summary.bestWeekday} history={history} />
           <ComparativeInsightsCard insights={summary.comparativeInsights} />
         </Fold>

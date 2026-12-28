@@ -141,10 +141,10 @@ export function reviewWeek({ monday, sessions, plans, events, budgets, tags, res
   const hit = closed.filter((c) => c.done >= c.target * 0.95).length;
   const aim = sum(closed.map((c) => c.target)) / closed.length;
   const did = sum(closed.map((c) => c.done)) / closed.length;
-  if (hit / closed.length < 0.4) wrong.push(`My aims were too high: you reached ${hit} of ${closed.length}. They averaged ${dur(aim)}, your days ${dur(did)}.`);
-  else if (did > aim * 1.3) wrong.push(`My aims were too low: they averaged ${dur(aim)}, and you did ${dur(did)}.`);
-  if (record.days >= 3 && record.factor < 0.8) next.push("Easier aims, until you reach more of them.");
-  if (record.days >= 3 && record.factor > 1.2) next.push("Harder aims. You reach most of them.");
+  if (hit / closed.length < 0.4) wrong.push(`I asked for too much: about ${dur(aim)} a day. You did about ${dur(did)}.`);
+  else if (did > aim * 1.3) wrong.push(`I asked for too little: about ${dur(aim)} a day. You did about ${dur(did)}.`);
+  if (record.days >= 3 && record.factor < 0.8) next.push("Smaller daily targets, until you reach more of them.");
+  if (record.days >= 3 && record.factor > 1.2) next.push("Bigger daily targets, because you reach most of them.");
 
   // Two-hour stretches: single hours hold too few blocks in a week.
   const slots = new Map();
@@ -158,8 +158,8 @@ export function reviewWeek({ monday, sessions, plans, events, budgets, tags, res
   }
   const bad = [...slots.values()].filter((x) => x.n >= 3 && x.done / x.n <= 1 / 3).sort((a, b) => b.n - b.done - (a.n - a.done))[0];
   if (bad) {
-    wrong.push(`I kept planning ${h12(bad.s)} to ${h12((bad.s + 2) % 24)}: ${bad.done} of ${bad.n} blocks got done.`);
-    next.push("Fewer blocks at that time, if it goes on like this.");
+    wrong.push(`${h12(bad.s)} to ${h12((bad.s + 2) % 24)} was a bad time to plan: you did ${bad.done} of ${bad.n} sessions.`);
+    next.push("Fewer sessions at that time, if it stays like this.");
   }
 
   const list = open(budgets, tags);
@@ -167,12 +167,12 @@ export function reviewWeek({ monday, sessions, plans, events, budgets, tags, res
   if (budget) {
     const missed = budget.past.filter((v) => v < budget.target).length;
     if (budget.past.length === 4 && missed >= 3 && budget.done < budget.target)
-      next.push(`${dur(budget.target)} of ${budget.name} was missed in ${missed} of your last 4 working weeks. They averaged ${dur(sum(budget.past) / 4)}. The target is yours to change.`);
+      next.push(`${dur(budget.target)} a week for ${budget.name} may be too much. You usually do about ${dur(sum(budget.past) / 4)}. You can change it in Settings.`);
     delete budget.past;
   }
   if (restDay != null && weeks.length >= 3) {
     const worked = weeks.filter((m) => weekMinutes(sessions, m)[(restDay + 6) % 7] >= 60).length;
-    if (worked >= 3) next.push(`You worked on ${worked} of your last ${weeks.length} rest days. If ${DAY_NAMES[restDay]} isn't one any more, change it in Settings.`);
+    if (worked >= 3) next.push(`You worked on ${worked} of your last ${weeks.length} rest days. If ${DAY_NAMES[restDay]} isn't your rest day any more, change it in Settings.`);
   }
   return {
     week: keys[0],

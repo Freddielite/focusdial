@@ -114,7 +114,7 @@ function Arc({ from, to, color, className, label, selected, onSelect, order, gli
 }
 
 function planLine(plan, hasGoal, running, goalMet, stopAfter) {
-  if (plan.reason === "aim-met") return "Today's aim is reached. Anything more is extra.";
+  if (plan.reason === "aim-met") return "Today's target is reached. Anything more is a bonus.";
   if (plan.reason === "goal-met") return running && !goalMet ? "This one gets you to today's goal." : "Goal met. Anything more today is extra.";
   if (plan.reason === "day-over") return running ? "Nothing more fits today after this." : "Nothing more fits before the end of your day.";
   if (plan.reason === "focus-dip")

@@ -22,7 +22,7 @@ export function nextMove({ taps = [], reached = false, dip = false, elapsedSecon
   const pick = can.reduce((a, m) => (score(m) > score(a) ? m : a), rule);
   const why =
     pick !== rule
-      ? "It's what you usually pick here."
-      : { stop: reached ? "Today's aim is reached." : "Your focus usually dips from here.", break: "A short break, then the next one.", go: "That was a short one. There's room for another." }[rule];
+      ? "It's what you usually pick."
+      : { stop: reached ? "You've reached today's target." : "You usually lose focus after this.", break: "Take a short break, then do the next one.", go: "That was a short one. You can do another." }[rule];
   return { pick, why, next };
 }

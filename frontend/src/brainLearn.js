@@ -174,6 +174,18 @@ export function hourWorth({ results, usualHours, weekday, now }) {
   return worth.map((v) => v / top);
 }
 
+/** "Plan fewer afternoon sessions" (the Week map's button): hours is "12-17", or
+ *  "22-5" past midnight. Those hours are worth nothing then, but still get used on
+ *  a day with no other room. The others are worth at least a little, or someone
+ *  who only ever worked at three times of day would see nothing change. */
+const STAND_IN = 0.25;
+export function avoidHours(weights, hours) {
+  const m = /^(\d{1,2})-(\d{1,2})$/.exec(hours || "");
+  if (!m) return weights;
+  const [from, to] = [Number(m[1]), Number(m[2])];
+  return weights.map((w, h) => ((from < to ? h >= from && h < to : h >= from || h < to) ? 0 : Math.max(w, STAND_IN)));
+}
+
 // ---------------------------------------------------------------------
 // Messages
 // ---------------------------------------------------------------------
@@ -224,7 +236,7 @@ const SHUFFLES = 200;
 const LUCK_ALLOWED = 0.02; // looked at again every day, hence strict
 
 // groups: [{ key, items: [[index into ys, weight]] }]
-function clearDifference(groups, ys, seedText) {
+export function clearDifference(groups, ys, seedText) {
   if (groups.length < 2) return null;
   const rates = (y) => groups.map((g) => {
     let sum = 0;

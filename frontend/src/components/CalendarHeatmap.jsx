@@ -1,11 +1,19 @@
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import GrowModal from "./GrowModal.jsx";
 import { AnimatePresence } from "framer-motion";
 import { formatDuration } from "../format.js";
 import { startOfLocalDay } from "../analytics.js";
 import { QUALITY_LABEL } from "./SessionLog.jsx";
+import WeekMap from "./WeekMap.jsx";
+import { buildWeekMap, findWeakPart, mondayBack, partFromHours } from "../weekMap.js";
+import { getWeekBusyBlocks } from "../api.js";
 
-const WEEKS = 12;
+const ZOOMS = [
+  [1, "Week"],
+  [4, "4 weeks"],
+  [12, "12 weeks"],
+];
+const NO_PLANS = [];
 const DAYS = 7;
 
 function timeRange(session) {
@@ -15,11 +23,6 @@ function timeRange(session) {
   ).toLocaleTimeString(undefined, opts)}`;
 }
 
-// `history` only carries id/tag_id/started_at/ended_at/source/quality/
-// tag_name/tag_color (see /sessions/history's own comment on why it's a
-// separate, leaner shape from the paginated Session Log endpoint) -
-// no note or task title here, so the modal doesn't show either.
-//
 // A session is included for a given day if it overlaps that day's
 // [00:00, 24:00) window at all, not just if it started there - the same
 // "which sessions touch this day" question splitSessionByLocalDay
@@ -53,10 +56,56 @@ function keyOf(d) {
 // outlined; days still to come this week are dashed placeholders.
 // `daily` (from computeSummary) covers the last 84 days, which is what
 // caps the expanded view at 12 weeks.
-export default function CalendarHeatmap({ daily, streakDays, history }) {
+//
+// Three zooms on the same days: one week by the hour (WeekMap.jsx), four weeks
+// or twelve. `weekMap` is what the week needs besides sessions (App.jsx).
+const clockTime = (t) => new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
+export default function CalendarHeatmap({ daily, streakDays, history, weekMap = null }) {
   const [selectedDay, setSelectedDay] = useState(null);
   const fromRef = useRef(null); // the tapped cell or bar, for GrowModal
-  const [weeksShown, setWeeksShown] = useState(4);
+  const [weeksShown, setWeeksShown] = useState(1);
+  const [back, setBack] = useState(0); // weeks before this one, in the week view
+
+  const now = new Date();
+  const minute = Math.floor(now.getTime() / 60000);
+  const running = weekMap?.running;
+  const live = useMemo(
+    () => (running ? [...history, { ...running, ended_at: new Date().toISOString() }] : history),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [history, running, minute]
+  );
+  const plans = weekMap?.plans || NO_PLANS;
+  const weak = useMemo(() => findWeakPart({ plans, sessions: history }), [plans, history]);
+
+  // The week's calendar, once per week looked at. Without it the rest still shows.
+  const [busyByWeek, setBusyByWeek] = useState({});
+  const monday = mondayBack(now, back);
+  const weekKey = keyOf(monday);
+  const wanted = weeksShown === 1 && Boolean(weekMap?.calendar);
+  useEffect(() => {
+    if (!wanted) return undefined;
+    let gone = false;
+    const from = mondayBack(new Date(), back);
+    const to = new Date(from.getFullYear(), from.getMonth(), from.getDate() + 7);
+    getWeekBusyBlocks(from, to)
+      .then((d) => !gone && setBusyByWeek((m) => ({ ...m, [keyOf(from)]: { blocks: d.blocks || [], failed: Boolean(d.error) } })))
+      .catch(() => !gone && setBusyByWeek((m) => ({ ...m, [keyOf(from)]: { blocks: m[keyOf(from)]?.blocks || [], failed: true } })));
+    return () => {
+      gone = true;
+    };
+  }, [wanted, back, weekKey]);
+  const mapOf = (start) =>
+    buildWeekMap({
+      monday: start,
+      sessions: live,
+      plans,
+      today: weekMap?.todayBlocks || null,
+      busy: weekMap?.calendar ? busyByWeek[keyOf(start)]?.blocks || [] : [],
+      now,
+      activeStart: weekMap?.activeStart,
+      activeEnd: weekMap?.activeEnd,
+    });
   const byKey = new Map(daily.map((d) => [d.dateKey, d]));
   const maxSeconds = Math.max(...daily.map((d) => d.seconds), 1);
 
@@ -107,6 +156,32 @@ export default function CalendarHeatmap({ daily, streakDays, history }) {
           {streakDays > 0 ? `${streakDays}-day streak` : "No streak yet"}
         </span>
       </div>
+      <div className="fd-segmented fd-heatmap-zoom" role="group" aria-label="How much to show">
+        {ZOOMS.map(([n, name]) => (
+          <button key={n} type="button" aria-pressed={weeksShown === n} className={`fd-segmented__btn ${weeksShown === n ? "fd-segmented__btn--on" : ""}`} onClick={() => setWeeksShown(n)}>
+            {name}
+          </button>
+        ))}
+      </div>
+      {weeksShown === 1 ? (
+        <WeekMap
+          map={mapOf(monday)}
+          back={back}
+          onBack={setBack}
+          now={now}
+          weak={weak}
+          brainOn={Boolean(weekMap?.brainOn)}
+          avoiding={partFromHours(weekMap?.avoid)}
+          onAvoid={weekMap?.onAvoid}
+          onUndoAvoid={weekMap?.onUndoAvoid}
+          calendarFailed={wanted && Boolean(busyByWeek[weekKey]?.failed)}
+          onOpenDay={(d, el) => {
+            fromRef.current = el;
+            setSelectedDay({ date: d.date, seconds: d.seconds });
+          }}
+        />
+      ) : (
+        <>
       <div className="fd-heatmap" style={{ "--weeks": weeksShown }}>
         {WEEKDAY_LETTERS.map((l, i) => (
           <div key={`h${i}`} className="fd-heatmap__head">
@@ -138,14 +213,9 @@ export default function CalendarHeatmap({ daily, streakDays, history }) {
           <span key={l} className={`fd-heatmap__swatch fd-heatmap__cell--${l}`} />
         ))}
         <span>More</span>
-        <button
-          type="button"
-          className="fd-text-link fd-heatmap-legend__toggle"
-          onClick={() => setWeeksShown((w) => (w === 4 ? WEEKS : 4))}
-        >
-          {weeksShown === 4 ? `Show ${WEEKS} weeks` : "Show 4 weeks"}
-        </button>
       </div>
+        </>
+      )}
 
       <AnimatePresence>
         {selectedDay && (
@@ -156,7 +226,7 @@ export default function CalendarHeatmap({ daily, streakDays, history }) {
               <div className="fd-day-detail__total">{formatDuration(selectedDay.seconds)} logged</div>
 
               {(() => {
-                const sessions = sessionsForDay(history, selectedDay.date);
+                const sessions = sessionsForDay(live, selectedDay.date);
                 if (sessions.length === 0) {
                   return <div className="fd-empty">Nothing logged this day.</div>;
                 }
@@ -170,7 +240,13 @@ export default function CalendarHeatmap({ daily, streakDays, history }) {
                         >
                           <div className="fd-check-card__body">
                             <span className="fd-check-card__title">{s.tag_name || "Untagged"}</span>
-                            <span className="fd-check-card__meta">{timeRange(s)}</span>
+                            {s.task_title && <span className="fd-check-card__note">{s.task_title}</span>}
+                            <span className="fd-check-card__meta">
+                              {timeRange(s)}
+                              {s.quality && ` · ${QUALITY_LABEL[s.quality]}`}
+                              {s.pulled_away > 0 && ` · pulled away ${s.pulled_away}×`}
+                            </span>
+                            {s.note && <span className="fd-check-card__note">{s.note}</span>}
                             {(s.crossesBefore || s.crossesAfter) && (
                               <span className="fd-check-card__note">
                                 {s.crossesBefore && "\u2190 started the day before"}
@@ -194,6 +270,34 @@ export default function CalendarHeatmap({ daily, streakDays, history }) {
                       </div>
                     ))}
                   </div>
+                );
+              })()}
+
+              {(() => {
+                // Days run Monday to Sunday, so its place in the week is its weekday.
+                const d = mapOf(mondayBack(selectedDay.date)).days[(selectedDay.date.getDay() + 6) % 7];
+                const list = (title, items) =>
+                  items.length > 0 && (
+                    <>
+                      <h3 className="fd-day-detail__sub">{title}</h3>
+                      <ul className="fd-day-detail__plain">
+                        {items.map((x) => (
+                          <li key={`${x.start}${x.title}`}>
+                            <span>{x.title}</span>
+                            <span>
+                              {clockTime(x.start)} – {clockTime(x.end || new Date(x.start).getTime() + x.minutes * 60000)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  );
+                return (
+                  <>
+                    {list("Planned, missed", d.missed)}
+                    {list("Still planned", d.ahead)}
+                    {list("Calendar", d.busy)}
+                  </>
                 );
               })()}
 

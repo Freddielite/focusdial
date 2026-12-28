@@ -18,9 +18,9 @@ import { quietDays } from "./comeback.js";
 import { fetchTodaysBusyBlocks, getAuthedClient, googleConfigured } from "./google.js";
 import { QUALITY_MODEL_VERSION } from "./qualityModel.js";
 import { aimRecord, askable, backOff, chooseAim, dayWithRoom, findSlump, hourWeights, planBlocks, routineChange, samePlan, splitBlocks, usualSession, wakeHour, whyReplan } from "../brain/shared/brainPlan.js";
-import { REMIND_AT, SUGGEST_AFTER, blockResults, chooseOption, hourWorth, messageResults, whatLearned } from "../brain/shared/brainLearn.js";
+import { REMIND_AT, SUGGEST_AFTER, avoidHours, blockResults, chooseOption, hourWorth, messageResults, whatLearned } from "../brain/shared/brainLearn.js";
 import { REVIEW_MIN_DAYS, dateKey, mondayOf, planWeek, reviewWeek, weekSlips } from "../brain/shared/brainWeek.js";
-import { chanceText, prepareDays, todayOdds } from "../brain/shared/dayOdds.js";
+import { prepareDays, todayOdds } from "../brain/shared/dayOdds.js";
 import { computeDeadlineProgress, computeAvgDailyFocusSeconds } from "../brain/shared/analytics.js";
 import { computePriorityRanking } from "../brain/shared/priorityEngine.js";
 import { computeProfile, computeWeekdayProfile } from "../brain/shared/profile.js";
@@ -223,7 +223,7 @@ function think({ data, settings, busy, now, dayKey }) {
     goalMinutes,
     ranked: rank.ranked,
     inputs,
-    weights: hourWorth({ results, usualHours, weekday, now }),
+    weights: avoidHours(hourWorth({ results, usualHours, weekday, now }), isCorrected(corrections, "avoidHours", null, now) ? corrections.avoidHours.signature : null),
     reminders,
     more,
     learned: { ...whatLearned({ results, usualHours, now, reminders, more, startHour: start, endHour: end }), movedOn: movedOn?.toISOString() || null },
@@ -238,22 +238,22 @@ function think({ data, settings, busy, now, dayKey }) {
 }
 
 const AIM_WHY = {
-  rest: "It's your rest day, so this is small. No reminders today.",
-  week: "Raised, so this week's budget stays within reach.",
-  start: "I don't know your days well yet, so I'm starting small.",
-  goal: "Your recent days say your full goal is within reach.",
-  likely: "A little more than your usual working day.",
-  slump: "You've slowed down lately, so today is small on purpose.",
-  easier: "The last aims were mostly missed, so I've made it easier.",
-  harder: "You've reached most aims lately, so I've raised it.",
+  rest: "It's your rest day, so I kept it small. No reminders today.",
+  week: "A bit more than usual, to stay on track this week.",
+  start: "I'm still getting to know your days, so I'm starting small.",
+  goal: "Your recent days show you can reach your full goal.",
+  likely: "A little more than you usually do.",
+  slump: "You've done less lately, so I kept today small.",
+  easier: "You missed most of the last targets, so this one is easier.",
+  harder: "You've reached most targets lately, so this one is higher.",
 };
 const REPLAN_WHY = {
-  late: (r) => (r.count > 1 ? `${r.count} blocks passed without starting.` : `“${r.title}” didn't start on time.`),
-  busy: (r) => `Something in your calendar is in the way of “${r.title}”.`,
-  done: () => "You finished a planned task.",
-  new: (r) => `“${r.title}” is due today and wasn't in the plan.`,
-  ahead: () => "You're ahead of the plan.",
-  short: () => "That session was shorter than planned.",
+  late: (r) => (r.count > 1 ? `${r.count} planned sessions didn't start.` : `“${r.title}” didn't start on time.`),
+  busy: (r) => `“${r.title}” clashed with your calendar.`,
+  done: () => "You finished a task.",
+  new: (r) => `“${r.title}” is due today.`,
+  ahead: () => "You've done more than planned.",
+  short: () => "Your last session was shorter than planned.",
 };
 
 async function writeLog(userId, day, now, { kind, text, why = null, undo = null }) {
@@ -322,8 +322,8 @@ async function makePlan({ userId, day, settings, data, mind, now, tz, quietly, l
     return {
       aim: { ...aim, minutes: target },
       blocks,
-      summary: first ? `Aim for ${dur(target)} today. First: ${first.title} at ${clock(first.start)}.` : `Aim for ${dur(target)} today.`,
-      why: `${target < aim.minutes ? "That's what still fits in your day." : AIM_WHY[aim.why]}${blocks.length ? ` ${blocks.length} ${blocks.length === 1 ? "block" : "blocks"}, at the hours that suit you best.` : ""}`,
+      summary: first ? `Today's target: ${dur(target)}. Start with ${first.title} at ${clock(first.start)}.` : `Today's target: ${dur(target)}.`,
+      why: `${target < aim.minutes ? "That's what still fits today." : AIM_WHY[aim.why]}${blocks.length ? ` ${blocks.length} ${blocks.length === 1 ? "session" : "sessions"} planned, at times that suit you.` : ""}`,
     };
   });
   if (plan.blocks.length === 0) return null; // nothing fits any more today
@@ -338,19 +338,19 @@ async function makePlan({ userId, day, settings, data, mind, now, tz, quietly, l
     plan.blocks
   );
   if (!brain) return null;
-  const slowed = news ? `The last week was ${dur(mind.slump.recent)} a day, down from ${dur(mind.slump.usual)}.` : null;
-  if (slowed) await writeLog(userId, day, now, { kind: "slump", text: slowed, why: "I'll keep the days small until you're steady again." });
+  const slowed = news ? `You did about ${dur(mind.slump.recent)} a day last week, down from ${dur(mind.slump.usual)}.` : null;
+  if (slowed) await writeLog(userId, day, now, { kind: "slump", text: slowed, why: "I'll keep your days small until you're back on track." });
   const w = mind.week;
-  const slipping = slips ? `${w.name}: ${dur(w.done)} of ${dur(w.target)}, ${w.daysLeft} days left.` : null;
+  const slipping = slips ? `You've done ${dur(w.done)} of ${dur(w.target)} for ${w.name}, with ${w.daysLeft} days left.` : null;
   if (slips)
     await writeLog(userId, day, now, {
       kind: "week",
-      text: `${slipping} ${chanceText(w.chance)[0].toUpperCase()}${chanceText(w.chance).slice(1)} chance at your usual pace.`,
-      why: w.lost ? "That's about out of reach now, so I'm planning normal days." : `${dur(w.perDay)} a day would do it.${w.perDay > plan.aim.minutes + 15 ? ` That's more than your good days, so I've stopped at ${dur(plan.aim.minutes)} today.` : ""}`,
+      text: `${slipping} At your usual pace, you'll probably miss it.`,
+      why: w.lost ? "It's too much to catch up now, so I'm planning normal days." : `You'd need ${dur(w.perDay)} a day.${w.perDay > plan.aim.minutes + 15 ? ` That's a lot, so I'm planning ${dur(plan.aim.minutes)} today.` : ""}`,
     });
   await writeLog(userId, day, now, { kind: "plan", text: plan.summary, why: plan.why });
   if (loud) {
-    await tell(userId, settings, slowed ? { title: "You're slowing down", body: `${slowed} So today is small on purpose. ${plan.summary}`, tag: "brain-plan" } : slips ? { title: "The week is slipping", body: `${slipping} ${plan.summary}`, tag: "brain-plan" } : { title: "Your day is planned", body: plan.summary, tag: "brain-plan" });
+    await tell(userId, settings, slowed ? { title: "An easier day today", body: `${slowed} ${plan.summary}`, tag: "brain-plan" } : slips ? { title: "You're behind this week", body: `${slipping} ${plan.summary}`, tag: "brain-plan" } : { title: "Your day is planned", body: plan.summary, tag: "brain-plan" });
     await record(userId, day, now, "message", `plan:${day}`, { type: slowed ? "slump" : "plan", ...inZone(tz, () => localTime(now)) });
   }
   return brain;
@@ -380,8 +380,8 @@ async function adjust({ userId, day, brain, data, mind, busy, now, tz }) {
     const goalLeft = mind.goalMinutes && mind.done < mind.goalMinutes && odds?.chance != null;
     await writeLog(userId, day, now, {
       kind: "reached",
-      text: `Aim reached: ${dur(mind.done)}. Anything more today is extra.`,
-      why: goalLeft ? `There's a ${chanceText(odds.chance)} chance of your full ${dur(mind.goalMinutes)}.` : null,
+      text: `Target reached: ${dur(mind.done)}. Anything more is a bonus.`,
+      why: goalLeft ? `Your full goal of ${dur(mind.goalMinutes)} is ${odds.chance >= 0.7 ? "likely today" : odds.chance >= 0.3 ? "still possible today" : "a long way off today"}.` : null,
     });
     return next;
   }
@@ -398,10 +398,10 @@ async function adjust({ userId, day, brain, data, mind, busy, now, tz }) {
     const changed = !samePlan(old, fresh) || target !== brain.target;
     const next = fresh[0];
     const text = next
-      ? `${target !== brain.target ? `Aim is now ${dur(target)}. ` : ""}Next: ${next.title} at ${clock(next.start)}.`
+      ? `${target !== brain.target ? `New target: ${dur(target)}. ` : ""}Next: ${next.title} at ${clock(next.start)}.`
       : target !== brain.target || why.kind === "late"
-        ? `Nothing more fits today. You did ${dur(mind.done)}.`
-        : "Nothing more needed today.";
+        ? `There's no time left for more today. You did ${dur(mind.done)}.`
+        : "Nothing more to do today.";
     // `dropped`: missed, or finished before its time, and dealt with.
     // Missed in silence: perhaps it was done without the timer (ask(), below).
     const missed = [...pending.filter((p) => p.logged < 60 && new Date(p.block.start) <= now), ...behind.filter((p) => p.status === "missed" && !p.block.dropped)];
@@ -444,7 +444,7 @@ async function remind({ userId, day, settings, brain, data, mind, now, tz }) {
   const what = `${block.title}, ${dur(block.minutes)}`;
   const soon = Math.round(-since);
   const title = soon >= 3 ? `In ${soon} minutes: ${what}` : since < 8 ? `Now: ${what}` : `Still time for ${what}`;
-  await tell(userId, settings, { title, body: `You're at ${dur(mind.done)} of ${dur(brain.target)} today. Tap to start.`, tag: "brain-block" });
+  await tell(userId, settings, { title, body: `${mind.done >= 1 ? `You've done ${dur(mind.done)} of ${dur(brain.target)} today.` : `Today's target is ${dur(brain.target)}.`} Tap to start.`, tag: "brain-block" });
   await writeLog(userId, day, now, { kind: "message", text: `Reminded you: ${what} at ${inZone(tz, () => clock(block.start))}.` });
   return saved;
 }
@@ -475,7 +475,7 @@ async function suggest({ userId, day, settings, brain, data, mind, now, tz }) {
   if (!saved) return brain;
   const left = brain.target - mind.done;
   const minutes = Math.min(mind.usual.minutes, Math.max(15, Math.ceil(left / 5) * 5));
-  const body = minutes >= left ? `${dur(minutes)} now and you've reached today's aim.` : `You're at ${dur(mind.done)} of ${dur(brain.target)}. ${dur(minutes)} now leaves ${dur(left - minutes)}.`;
+  const body = minutes >= left ? `Do ${dur(minutes)} now to reach today's target.` : `You've done ${dur(mind.done)} of ${dur(brain.target)} today. Do another ${dur(minutes)}?`;
   await tell(userId, settings, { title: "One more?", body, tag: "brain-more" });
   await writeLog(userId, day, now, { kind: "message", text: `Suggested one more session, ${dur(minutes)}.` });
   return saved;
@@ -496,7 +496,7 @@ async function ask({ userId, day, settings, brain, mind, now, tz }, speak) {
   const saved = await save(userId, day, brain, { ...brain, ask: block, ...(aloud ? { asked: true, sent: (brain.sent || 0) + 1, messagedAt: now.toISOString() } : {}) });
   if (!saved || !aloud) return saved || brain;
   const when = inZone(tz, () => `${clock(block.start)} to ${clock(new Date(new Date(block.start).getTime() + block.minutes * MIN))}`);
-  await tell(userId, settings, { title: `Did you do ${block.title}?`, body: `It was planned for ${when}, and nothing's logged. If you worked, add it with one tap.`, tag: "brain-ask" });
+  await tell(userId, settings, { title: `Did you do ${block.title}?`, body: `It was planned for ${when}. If you did it, tap to add it.`, tag: "brain-ask" });
   await writeLog(userId, day, now, { kind: "message", text: `Asked if you did ${block.title}, ${when}.` });
   await record(userId, day, now, "message", `ask:${new Date(block.start).toISOString()}`, { type: "ask", ...inZone(tz, () => localTime(now)) });
   return saved;
@@ -560,8 +560,8 @@ async function closeDay({ userId, day, settings, brain, data, mind, now, tz, lat
       });
     const reached = done >= brain.target * 0.95;
     const first = moves[0];
-    const text = `${reached ? "Aim reached" : done > 0 ? "Day closed" : "Nothing logged today"}: ${dur(done)} of ${dur(brain.target)}, ${blocksDone} of ${planned.length} planned blocks done.`;
-    const moved = first ? ` ${moves.length === 1 ? `“${first.title}” moved to ${first.name}` : `${moves.length} unfinished tasks moved to days with room`}.` : "";
+    const text = `${reached ? `Target reached: ${dur(done)} of ${dur(brain.target)}.` : done > 0 ? `You did ${dur(done)} of ${dur(brain.target)}.` : "Nothing logged."}${done > 0 && planned.length ? ` ${blocksDone} of ${planned.length} planned sessions done.` : ""}`;
+    const moved = first ? ` ${moves.length === 1 ? `“${first.title}” moved to ${first.name}` : `${moves.length} unfinished tasks moved to other days`}.` : "";
     return { done, blocksDone, blocks: planned.length, resolved, moves, text, moved };
   });
   const saved = await save(userId, day, brain, { ...brain, closed: { target: brain.target, done: Math.round(facts.done), blocksDone: facts.blocksDone, blocks: facts.blocks, at: now.toISOString() } });
@@ -572,14 +572,14 @@ async function closeDay({ userId, day, settings, brain, data, mind, now, tz, lat
     // Only if it's still open and still due when it was read.
     const { rowCount } = await pool.query(`UPDATE tasks SET due_date = $3, updated_at = now() WHERE id = $1 AND user_id = $2 AND status = 'open' AND due_date = $4`, [m.id, userId, m.to, m.from]);
     if (rowCount)
-      await writeLog(userId, day, now, { kind: "move", text: `Moved “${m.title}” to ${m.name}.`, why: "It wasn't finished, and that day has room.", undo: { type: "task_due", task_id: m.id, from: m.from, to: m.to } });
+      await writeLog(userId, day, now, { kind: "move", text: `Moved “${m.title}” to ${m.name}.`, why: "It wasn't finished, and that day has time for it.", undo: { type: "task_due", task_id: m.id, from: m.from, to: m.to } });
   }
   // Sunday's message is the week's review; a rest day has none.
   const reviewed = !late && inZone(tz, () => now.getDay() === 0) && closedThisWeek(data, now, tz) + 1 >= REVIEW_MIN_DAYS;
   // Only when there's something to know or do; the rest is in the app.
   if (!late && !brain.light && !resting && !reviewed && (facts.moves.length > 0 || facts.done === 0)) {
     const body = facts.done > 0 ? `${facts.text}${facts.moved}` : `Nothing logged today. Worked without the timer? Add it now.${facts.moved}`;
-    await tell(userId, settings, { title: "Your day is closed", body, tag: "brain-close" });
+    await tell(userId, settings, { title: "How today went", body, tag: "brain-close" });
   }
   return saved;
 }
@@ -607,8 +607,8 @@ async function review({ userId, day, settings, data, mind, now, tz, hour, source
     return reviewWeek({ monday, sessions: mind.history, plans: data.plans, events: data.events, budgets: data.budgets, tags: data.tags, restDay: settings.rest_day_of_week ?? null, record: mind.record });
   });
   if (!made) return;
-  const { total, budget: b, aims, blocks } = made;
-  const text = `${b ? `${dur(b.done)} of ${dur(b.target)} for ${b.name}` : `${dur(total)} in all`}, ${aims.hit} of ${aims.days} aims reached, ${blocks.done} of ${blocks.planned} blocks done.`;
+  const { total, budget: b, aims } = made;
+  const text = `You did ${b ? `${dur(b.done)} of ${dur(b.target)} for ${b.name}` : dur(total)}. You reached your target on ${aims.hit} of ${aims.days} days.`;
   // One review a week, even if the app and the scheduler get here together.
   const { rowCount } = await pool.query(
     `INSERT INTO brain_log (user_id, day, at, kind, text, data)
@@ -616,7 +616,7 @@ async function review({ userId, day, settings, data, mind, now, tz, hour, source
      ON CONFLICT (user_id, (data->>'week')) WHERE kind = 'review' DO NOTHING`,
     [userId, day, now, text, JSON.stringify(made)]
   );
-  if (rowCount && source === "cron") await tell(userId, settings, { title: "Your week", body: `${text}${made.next[0] ? " Tap to see what I'll change." : ""}`, tag: "brain-close" });
+  if (rowCount && source === "cron") await tell(userId, settings, { title: "Your week", body: `${text}${made.next[0] ? " Tap to see next week." : ""}`, tag: "brain-close" });
 }
 
 /**

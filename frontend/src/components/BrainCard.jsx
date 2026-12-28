@@ -37,12 +37,12 @@ function Week({ week }) {
     week.need <= 0
       ? "Done for this week."
       : week.lost
-        ? "Out of reach this week, so I'm planning normal days."
+        ? "Too much to catch up this week, so I'm planning normal days."
       : week.daysLeft === 0
         ? `${formatDuration(week.need * 60)} short this week.`
         : week.days[today].rest || week.days[today].done >= week.today
-          ? `${formatDuration(week.need * 60)} to go, over ${week.daysLeft - (week.days[today].rest ? 0 : 1) || "no"} more ${week.daysLeft - (week.days[today].rest ? 0 : 1) === 1 ? "day" : "days"}.`
-          : `${formatDuration(week.today * 60)} today keeps it within reach.`;
+          ? `${formatDuration(week.need * 60)} left, with ${week.daysLeft - (week.days[today].rest ? 0 : 1) || "no"} more ${week.daysLeft - (week.days[today].rest ? 0 : 1) === 1 ? "day" : "days"}.`
+          : `${formatDuration(week.today * 60)} today keeps you on track.`;
   return (
     <div className="fd-brain__week">
       <p>
@@ -69,18 +69,18 @@ function Review({ review: r }) {
     <section>
       <h3 className="fd-brain-log__day">Your week, {formatWeek(r.week)}</h3>
       <p className="fd-brain-log__record">
-        <strong>{formatDuration(r.total * 60)}</strong> in all{r.last != null ? `, ${formatDuration(r.last * 60)} the week before` : ""}.{" "}
+        <strong>{formatDuration(r.total * 60)}</strong> in total{r.last != null ? `, ${formatDuration(r.last * 60)} the week before` : ""}.{" "}
         {r.budget && (
           <>
             {r.budget.name}: <strong>{formatDuration(r.budget.done * 60)}</strong> of {formatDuration(r.budget.target * 60)}.{" "}
           </>
         )}
-        {r.aims.hit} of {r.aims.days} aims reached{r.blocks.planned > 0 ? `, ${r.blocks.done} of ${r.blocks.planned} planned blocks done` : ""}.
+        You reached your target on {r.aims.hit} of {r.aims.days} days{r.blocks.planned > 0 ? ` and did ${r.blocks.done} of ${r.blocks.planned} planned sessions` : ""}.
       </p>
       <h4 className="fd-brain-log__sub">What I got wrong</h4>
-      <Lines items={r.wrong.length ? r.wrong : ["Nothing that stands out. The aims and hours held up."]} />
+      <Lines items={r.wrong.length ? r.wrong : ["Nothing big. The plan mostly worked."]} />
       <h4 className="fd-brain-log__sub">Next week</h4>
-      <Lines items={r.next.length ? r.next : ["The same approach."]} />
+      <Lines items={r.next.length ? r.next : ["No changes."]} />
     </section>
   );
 }
@@ -101,33 +101,33 @@ function formatWeek(key) {
 const pct = (x) => `${Math.round((x * 100) / 5) * 5}%`;
 const OFFSET = { [-10]: "10 minutes before", 0: "right on time", 10: "10 minutes after the start", 5: "5 minutes after", 15: "15 minutes after", 30: "half an hour after" };
 const FORGET = {
-  blockOdds: "which hours your blocks get done in",
+  blockOdds: "your best hours",
   reminderTiming: "when to remind you",
-  oneMoreTiming: "when to suggest one more session",
+  oneMoreTiming: "when to suggest one more",
 };
 
 function Learned({ learned, corrections, actions }) {
   if (!learned) return null;
   const { blocks: b, reminders: r, more: m } = learned;
-  const compare = (x, what) =>
-    x.held.n >= 3 ? ` Without a message ${x.held.yes} of ${x.held.n}.` : ` It stays silent one time in five, to see if ${what} helps at all.`;
+  const compare = (x) =>
+    x.held.n >= 3 ? ` Without a message: ${x.held.yes} of ${x.held.n}.` : " I skip 1 in 5, to check that it really helps.";
   const items = [
     {
       key: "blockOdds",
       n: b.n,
       text: b.best ? (
         <>
-          Blocks around <strong>{formatHour(b.best.hour)}</strong> get done about {pct(b.best.mean)} of the time, around <strong>{formatHour(b.worst.hour)}</strong> about {pct(b.worst.mean)}.
+          You do best around <strong>{formatHour(b.best.hour)}</strong> and worst around <strong>{formatHour(b.worst.hour)}</strong>.
         </>
       ) : b.n >= b.need ? (
-        "No hour stands out yet for getting blocks done."
+        "No hour stands out yet."
       ) : (
-        "Learning which hours your blocks get done in."
+        "Learning your best hours."
       ),
       why:
         b.n >= b.need
-          ? `From ${b.n} blocks. New plans lean on this.${b.check ? (b.check.learned <= b.check.simple ? " It has been predicting better than your usual hours alone." : " So far your usual hours predict better, so plans use those.") : ""}`
-          : `${learned.movedOn ? `Your hours moved around ${new Date(learned.movedOn).toLocaleDateString(undefined, { day: "numeric", month: "short" })}, so I started over from there. ` : ""}${b.n} of ${b.need} blocks so far.`,
+          ? `${b.best ? `You finish about ${pct(b.best.mean)} of planned sessions there, against ${pct(b.worst.mean)}. ` : ""}Based on ${b.n} sessions.${b.check && b.check.learned > b.check.simple ? " For now I still plan around your usual hours." : ""}`
+          : `${learned.movedOn ? `Your working hours changed around ${new Date(learned.movedOn).toLocaleDateString(undefined, { day: "numeric", month: "short" })}, so I started again. ` : ""}${b.n} of ${b.need} planned sessions so far.`,
     },
     {
       key: "reminderTiming",
@@ -137,25 +137,25 @@ function Learned({ learned, corrections, actions }) {
           Reminders work best <strong>{OFFSET[r.best.option]}</strong>.
         </>
       ) : r.n >= r.need ? (
-        "No reminder time stands out yet."
+        "No best time to remind you yet."
       ) : (
-        "Learning when to remind you about a block."
+        "Learning when to remind you."
       ),
-      why: r.n >= r.need ? `You started ${r.sent.yes} of ${r.sent.n} times after one.${compare(r, "reminding")}` : `${r.n} of ${r.need} reminders so far.`,
+      why: r.n >= r.need ? `You started after ${r.sent.yes} of ${r.sent.n} reminders.${compare(r)}` : `${r.n} of ${r.need} reminders so far.`,
     },
     {
       key: "oneMoreTiming",
       n: m.n,
       text: m.best ? (
         <>
-          The best time to suggest one more is <strong>{OFFSET[m.best.option]}</strong> a session.
+          You most often do one more when I ask <strong>{OFFSET[m.best.option]}</strong> a session.
         </>
       ) : m.n >= m.need ? (
-        "No best time to suggest one more session yet."
+        "No best time to suggest one more yet."
       ) : (
-        "Learning when to suggest one more session."
+        "Learning when to suggest one more."
       ),
-      why: m.n >= m.need ? `You did one more ${m.sent.yes} of ${m.sent.n} times.${compare(m, "suggesting")}` : `${m.n} of ${m.need} suggestions so far.`,
+      why: m.n >= m.need ? `You did one more ${m.sent.yes} of ${m.sent.n} times.${compare(m)}` : `${m.n} of ${m.need} suggestions so far.`,
     },
   ];
   const forgotten = Object.keys(FORGET).filter((k) => corrections?.[k]);
@@ -211,13 +211,13 @@ function BrainLog({ brain, actions, corrections, onClose }) {
       </div>
       {r.days > 0 && (
         <p className="fd-brain-log__record">
-          Aim reached on <strong>{r.hit} of {r.days}</strong> {r.days === 1 ? "day" : "days"}
+          Target reached on <strong>{r.hit} of {r.days}</strong> {r.days === 1 ? "day" : "days"}
           {r.blocks > 0 && (
             <>
-              , <strong>{r.blocksDone} of {r.blocks}</strong> planned blocks done
+              , <strong>{r.blocksDone} of {r.blocks}</strong> planned sessions done
             </>
           )}
-          . The next aims follow from this.
+          . I use this to set your next targets.
         </p>
       )}
       {brain.review && <Review review={brain.review} />}
@@ -249,7 +249,7 @@ function BrainLog({ brain, actions, corrections, onClose }) {
       ))}
       {today && !today.closed && (
         <button type="button" className="fd-btn fd-btn--stop" onClick={() => run("pause", () => actions.pause(!today.paused))} disabled={busy != null}>
-          {today.paused ? "Let the brain take today back" : "I'll run today myself"}
+          {today.paused ? "Let the brain plan today" : "I'll plan today myself"}
         </button>
       )}
     </Sheet>
@@ -271,7 +271,7 @@ export default function BrainCard({ brain, corrections = null, plan, doneSeconds
           Let the brain <em>run your day</em>.
         </p>
         <p className="fd-brain__body">
-          It sets a realistic aim, plans your blocks, changes the plan as your day changes, reminds you as a block begins, and moves unfinished tasks to a day with room. You can undo what it moves, and take over any day.
+          It sets a daily target, plans your day, reminds you when to start, and updates the plan when things change. It moves unfinished tasks to another day, which you can undo. You can take over any day.
         </p>
         <div className="fd-brain__actions">
           <button
@@ -330,19 +330,19 @@ export default function BrainCard({ brain, corrections = null, plan, doneSeconds
     </>
   ) : today.paused ? (
     <>
-      You&apos;re running <em>today</em>.
+      You&apos;re planning <em>today</em>.
     </>
   ) : today.closed ? (
     <>
-      Day closed: <em>{formatDuration(Math.max(today.closed.done * 60, doneSeconds))}</em>.
+      Today: <em>{formatDuration(Math.max(today.closed.done * 60, doneSeconds))}</em>.
     </>
   ) : today.reached || done >= today.target ? (
     <>
-      Aim reached: <em>{formatDuration(doneSeconds)}</em>.
+      Target reached: <em>{formatDuration(doneSeconds)}</em>.
     </>
   ) : (
     <>
-      Aim for <em>{formatDuration(today.target * 60)}</em> today.
+      Today&apos;s target: <em>{formatDuration(today.target * 60)}</em>.
     </>
   );
   return (
@@ -355,7 +355,7 @@ export default function BrainCard({ brain, corrections = null, plan, doneSeconds
       )}
       {today?.slump && !today.reached && inCharge && (
         <p className="fd-brain__last">
-          You&apos;ve slowed down: <strong>{formatDuration(today.slump.recent * 60)} a day</strong> last week, {formatDuration(today.slump.usual * 60)} before. Today is small on purpose.
+          You did about <strong>{formatDuration(today.slump.recent * 60)} a day</strong> last week, down from {formatDuration(today.slump.usual * 60)}. I kept today small.
         </p>
       )}
       {ask && !running && (

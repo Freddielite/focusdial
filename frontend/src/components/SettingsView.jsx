@@ -906,7 +906,7 @@ export default function SettingsView({
         <SettingsSection id="goals" title="Focus goals" summary={goalsSummary} open={isOpen("goals")} onToggle={() => toggle("goals")}>
           <Row
             title="Let the brain run my day"
-            desc="It sets a realistic aim, plans your blocks, changes the plan when your day changes, reminds you as a block begins, and moves unfinished tasks to a day with room. It never changes a deadline, goal or budget. Everything it does is listed on Today, with Undo."
+            desc="It sets a daily target, plans your day, reminds you when to start, and updates the plan when things change. It moves unfinished tasks to another day, which you can undo. It never changes your deadlines, goals or budgets."
           >
             <Toggle checked={settings?.brain_enabled === true} onChange={(v) => onUpdateSetting("brain_enabled", v)} label="Let the brain run my day" />
           </Row>

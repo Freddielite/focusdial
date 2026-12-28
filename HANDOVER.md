@@ -4856,6 +4856,29 @@ learned odds won just by knowing that blocks fail in general); both now start le
   chosen, so what's learned from held-back ones stays fair. Simulated: 3 to 4 a day
   before, under 2 now. Reminder timing is therefore learned about half as fast.
 
+## How the brain talks (Dec 28, 2026)
+
+The owner found it too convoluted. Rules for any new line: say "target" (the brain's
+number for a day) and "session", never "aim" or "block"; "goal" is only the person's own
+daily goal. One idea a sentence, at most two numbers, no percentages in messages. A
+message body is put after the person's name and its first letter made small (`greet`), so
+don't start one with a tag, task or budget name. The code still says aim and block.
+
+## The Week map (Dec 28, 2026)
+
+- **Lives in `CalendarHeatmap.jsx`** as its closest zoom, at the owner's wish: combined
+  with the best match instead of replacing a card. Same Monday-to-Sunday columns.
+- **Missed** = its time is over and there was no work around it (`workedAt`, the brain's
+  own rule), measured against the plan as first made. Work done later that day doesn't
+  count: this is about the hour. Plans go back 42 days (`GET /day-plans`), sessions further.
+- **`findWeakPart`** uses `clearDifference`, so luck rarely makes a claim, and a day with
+  nothing done counts as one miss. Keep both.
+- **"Plan fewer"** is stored as the correction `avoidHours` with signature "12-17";
+  `avoidHours()` in brainLearn.js makes those hours worth nothing and gives the others at
+  least a little. They're still used when nothing else fits. Only the brain reads it, so
+  the button is hidden while it's off. It applies from the next plan or replan.
+- **Not verified:** on a phone, or with a real Google calendar (tested with a stand-in).
+
 ## The running session lives in the day card (Dec 26, 2026)
 
 `TimerPanel` still owns it, but draws it through a portal into `.fd-dd__session` in

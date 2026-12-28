@@ -16,7 +16,11 @@ import { applyEvent, cleanScores, normalizeState, MAX_ALTERNATIVES } from "../li
 export const learningRouter = asyncRouter();
 
 // Findings on the You page that can be corrected (frontend YouView.jsx).
-export const CORRECTABLE = new Set(["peakWindow", "sweetSpot", "weekday", "estimates", "followThrough", "rhythmShift", "lengthToday", "planLoad", "planLate", "stopPoint", "distractions", "dayStart", "blockOdds", "reminderTiming", "oneMoreTiming"]);
+export const CORRECTABLE = new Set(["peakWindow", "sweetSpot", "weekday", "estimates", "followThrough", "rhythmShift", "lengthToday", "planLoad", "planLate", "stopPoint", "distractions", "dayStart", "blockOdds", "reminderTiming", "oneMoreTiming", "avoidHours"]);
+// avoidHours isn't a correction but a wish ("plan fewer afternoon sessions"), kept
+// here because it works the same way: it can be undone and wears off. Its
+// signature is the hours, "12-17".
+const HOURS_RE = /^([01]?\d|2[0-3])-([01]?\d|2[0-4])$/;
 // Reactions per rolling hour before further ones are refused: far above
 // real use, low enough that a stuck client can't skew the model.
 export const EVENTS_PER_HOUR = 120;
@@ -106,6 +110,7 @@ learningRouter.post("/learning/corrections", async (req, res) => {
   if (signature !== undefined && signature !== null && (typeof signature !== "string" || signature.length > 120)) {
     return res.status(400).json({ error: "signature must be a string of 120 characters or fewer" });
   }
+  if (key === "avoidHours" && !HOURS_RE.test(signature || "")) return res.status(400).json({ error: "avoidHours needs hours like 12-17" });
   const entry = { signature: signature ?? null, at: new Date().toISOString() };
   await pool.query(
     `INSERT INTO user_models (user_id, corrections) VALUES ($1, jsonb_build_object($2::text, $3::jsonb))
