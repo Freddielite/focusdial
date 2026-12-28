@@ -4864,6 +4864,24 @@ daily goal. One idea a sentence, at most two numbers, no percentages in messages
 message body is put after the person's name and its first letter made small (`greet`), so
 don't start one with a tag, task or budget name. The code still says aim and block.
 
+## A calmer Today (Dec 28, 2026)
+
+- **Order:** greeting, check-in, `NextUpCard` (with `BrainStatus` on it), dial, tasks,
+  "Start something else", `Fold` "More about today" (`BrainMore`, odds, sessions).
+  While a session runs the dial goes first, because it holds the session. **Before adding
+  a card, ask whether it belongs in the fold.**
+- **`TimerPanel` stays mounted when its card is closed** (`.fd-start-panel.is-closed`): it
+  also draws the running session and the focus room. `onAttention` opens it for a break
+  or a session on another device.
+- **Tabs load separately** (`lazyPage.js`), fetched right after the first load. They're
+  only prepared in the background once all of them have arrived: a page that fails inside
+  the pager must be one somebody opened. `PageBoundary` keeps a failure to its own tab.
+- **Two builds:** the normal one has a `vendor` file; the offline copy must be one file,
+  so `FD_ONE_FILE` switches that off (`vite.config.js`).
+- **Taken out of App.jsx as they were:** `hooks/useAlerts.js`, `useNativeShell.js`,
+  `useHomeWidget.js`, `useWhys.js`, `components/PageTop.jsx`, `AppLockScreen.jsx`,
+  `defaultSettings.js`.
+
 ## Reminders on the phone (Dec 28, 2026)
 
 - **Server** (`lib/brain.js syncPhone`, run after every look): works out which reminders

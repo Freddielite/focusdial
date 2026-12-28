@@ -122,10 +122,10 @@ function planLine(plan, hasGoal, running, goalMet, stopAfter) {
   if (plan.reason === "nothing-to-plan") return "Add a task and it gets a place on the dial.";
   const n = plan.blocks.length;
   if (plan.heldTo && plan.heldBy === "focus")
-    return `${n} block${n === 1 ? "" : "s"}, done around ${formatTimeOfDay(plan.finishAt)}. Your focus usually dips after the ${ordinal(stopAfter)} session.`;
+    return `${n} session${n === 1 ? "" : "s"}, done around ${formatTimeOfDay(plan.finishAt)}. Your focus usually dips after the ${ordinal(stopAfter)} session.`;
   // Kept to what you usually finish (dayReview.js learnPlanHabits).
-  if (plan.heldTo) return `${n} block${n === 1 ? "" : "s"}, done around ${formatTimeOfDay(plan.finishAt)}. That's about what you finish in a day.`;
-  const head = `${n} block${n === 1 ? "" : "s"} to go, done around ${formatTimeOfDay(plan.finishAt)}`;
+  if (plan.heldTo) return `${n} session${n === 1 ? "" : "s"}, done around ${formatTimeOfDay(plan.finishAt)}. That's about what you finish in a day.`;
+  const head = `${n} session${n === 1 ? "" : "s"} to go, done around ${formatTimeOfDay(plan.finishAt)}`;
   if (!hasGoal) return `${head}.`;
   // The brain aims for less than the goal on purpose: don't call that short.
   if (plan.byBrain && !plan.goalReached) return `${head}.`;

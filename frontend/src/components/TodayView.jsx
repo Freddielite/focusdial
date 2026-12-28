@@ -9,7 +9,9 @@ import TasksWidget from "./TasksWidget.jsx";
 import NextUpCard from "./NextUpCard.jsx";
 import TodayTimeline from "./TodayTimeline.jsx";
 import DayDial from "./DayDial.jsx";
-import BrainCard from "./BrainCard.jsx";
+import { BrainMore, BrainOffer, BrainStatus } from "./BrainCard.jsx";
+import Fold from "./Fold.jsx";
+import { rangeText } from "../oddsText.js";
 import CheckinCard from "./CheckinCard.jsx";
 import TodayOdds from "./TodayOdds.jsx";
 import ComebackCard, { quietDaysNow } from "./ComebackCard.jsx";
@@ -22,10 +24,12 @@ import { haptic } from "../motion.js";
 import { windowName } from "../format.js";
 import Sheet from "./Sheet.jsx";
 
-// Today answers, in order: how is my day going and what's left of it (the
-// day dial), what's next (Next up, with a Start), then anything else (the
-// Start card, tasks, today's sessions). The dial, Next up and the Start card
-// all follow one plan (dayPlan.js), so they can't suggest different things. The full session history used to sit at
+// Today answers, in order: what should I do now (NextUpCard.jsx, with the
+// brain's target on it), how is my day going (the day dial), what else is there
+// (tasks, "Start something else"), and, folded away, everything that explains it
+// (the odds, the week, today's sessions and hours). They all follow one plan
+// (dayPlan.js), so they can't suggest different things. Before adding a card
+// here, see whether it belongs in the fold. The full session history used to sit at
 // the bottom of this tab (search, four filters, ten rows per page) and
 // made it about four and a half phone screens long; it now opens in a
 // sheet from "All sessions".
@@ -89,6 +93,9 @@ export default function TodayView({
   // refresh doesn't reopen it.
   const [sessionSlot, setSessionSlot] = useState(null);
   const [logOpen, setLogOpen] = useState(false);
+  const [startOpen, setStartOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [timerNeedsYou, setTimerNeedsYou] = useState(false);
   const [backfillOpen, setBackfillOpen] = useState(() => new URLSearchParams(window.location.search).get("log") === "1");
   // "Log session" from the launcher shortcut (appActions.js).
   useEffect(() => {
@@ -202,6 +209,17 @@ export default function TodayView({
   const quiet = hasRunningSession ? 0 : quietDaysNow(history, planInputs.now);
   const bestHours = learned ? learned.peakWindow : profile?.peakWindow || null;
 
+  // The Start card is for anything else, so it waits behind one tap. It's always
+  // there (the running session and the focus room are drawn by it), and shows by
+  // itself when there's nothing to suggest, something paused, a break, or a session on another device.
+  const showStart = startOpen || backfillOpen || !!paused || timerNeedsYou || !next;
+  const likely = odds ? rangeText(odds).text : null;
+  const moreSummary = [
+    todaySessions.length > 0 ? `${todaySessions.length} session${todaySessions.length === 1 ? "" : "s"}` : null,
+    likely ? `likely ${likely} today` : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
   return (
     <div className="fd-view fd-view--today">
       <HeroCard summary={summary} startTimeAnomaly={summary.startTimeAnomaly} userName={userName} />
@@ -217,111 +235,120 @@ export default function TodayView({
           }}
         />
       )}
-
       {checkin && !hasRunningSession && <CheckinCard entry={checkin.entry} now={planInputs.now} onSave={checkin.onSave} />}
 
-      <DayDial
-        sessionSlot={setSessionSlot}
-        segments={segments}
-        tags={allTags}
-        plan={plan}
-        busyBlocks={planInputs.busyBlocks}
-        peakWindow={bestHours}
-        todaySeconds={summary.todaySeconds}
-        weekSeconds={summary.weekSeconds}
-        streakDays={summary.streakDays}
-        streakAtRisk={streakAtRisk}
-        graceEnabled={graceEnabled}
-        graceAvailable={summary.streakGraceAvailable}
-        dailyGoalSeconds={dailyGoalSeconds}
-        goalProjection={goalProjection}
-        running={runningSession}
-        stopAfter={learned?.stopPoint?.after ?? null}
-        onStartBlock={startBlock}
-        startingId={startingId}
-      />
+      {/* One thing to do. While a session runs that's the session, which the dial
+          card holds, so the dial goes first then (dial.css). */}
+      <div className={`fd-today-top ${hasRunningSession ? "is-running" : ""}`}>
+        <NextUpCard
+          status={brain?.on ? <BrainStatus brain={brain} doneSeconds={summary.todaySeconds} running={hasRunningSession} now={planInputs.now} actions={brainActions} /> : null}
+          peakWindow={bestHours}
+          weights={learned?.weights}
+          onReaction={learned?.onReaction}
+          order={order}
+          onSkip={() => setSkip((n) => n + 1)}
+          plan={plan}
+          suggestion={suggestion}
+          insight={insightOfTheDay}
+          hasRunningSession={hasRunningSession}
+          runningTaskId={runningSession?.task_id || null}
+          onSessionStarted={onSessionStarted}
+          onDismissSuggestion={onDismissSuggestion}
+          onOpenDailyPlan={onOpenDailyPlan}
+        />
+        <DayDial
+          sessionSlot={setSessionSlot}
+          segments={segments}
+          tags={allTags}
+          plan={plan}
+          busyBlocks={planInputs.busyBlocks}
+          peakWindow={bestHours}
+          todaySeconds={summary.todaySeconds}
+          weekSeconds={summary.weekSeconds}
+          streakDays={summary.streakDays}
+          streakAtRisk={streakAtRisk}
+          graceEnabled={graceEnabled}
+          graceAvailable={summary.streakGraceAvailable}
+          dailyGoalSeconds={dailyGoalSeconds}
+          goalProjection={goalProjection}
+          running={runningSession}
+          stopAfter={learned?.stopPoint?.after ?? null}
+          onStartBlock={startBlock}
+          startingId={startingId}
+        />
+      </div>
 
-      <BrainCard brain={brain} corrections={learned?.corrections} plan={plan} doneSeconds={summary.todaySeconds} running={hasRunningSession} actions={brainActions} onStart={startBlock} startingId={startingId} />
-
-      <TodayOdds odds={odds} week={weekOdds} why={whyYesterday} />
-
-      <div className="fd-today-grid">
-        <div className={`fd-today-grid__main ${hasRunningSession || paused ? "is-running" : ""} ${next ? "has-next" : ""}`}>
-          {/* Next up (below in the markup, first on screen: see dial.css) has
-              the one-tap Start; this card is for anything else. While a session runs it's gone: the
-              session is drawn in the day card, and full screen in the focus
-              room (FocusRoom.jsx, opened by TimerPanel). */}
-          <TimerPanel
-            tags={tags}
-            tasks={tasks}
-            hourlyTagSuggestions={summary.hourlyTagSuggestions}
-            tagVocabulary={tagVocabulary}
-            onSessionCompleted={onSessionCompleted}
-            onDataChanged={onDataChanged}
-            onRunningChange={onRunningChange}
-            todaySeconds={summary.todaySeconds}
-            todaySessionCount={todaySessionCount}
-            peakHour={bestHours?.startHour ?? null}
-            peakLabel={windowName(bestHours)}
-            next={next}
-            getSessionImpact={getSessionImpact}
-            getStopNote={getStopNote}
-            getNextMove={getNextMove}
-            onNextMove={onNextMove}
-            distractions={learned?.distractions || null}
-            paused={paused}
-            slot={sessionSlot}
-            onSessionUpdated={onSessionUpdated}
-            onToggleBackfill={() => setBackfillOpen((v) => !v)}
-            initialRunning={runningSession}
-            sweetSpot={learned ? learned.sweetSpot : profile?.sweetSpot || null}
-            lengthToday={learned?.lengthToday || null}
-          />
-          <ManualEntryForm
-            tags={tags}
-            tasks={tasks}
-            onSessionCreated={onSessionCreated}
-            onDataChanged={onDataChanged}
-            open={backfillOpen}
-            onOpenChange={setBackfillOpen}
-            hideTrigger
-          />
-
-          <NextUpCard
-            peakWindow={bestHours}
-            weights={learned?.weights}
-            onReaction={learned?.onReaction}
-            order={order}
-            onSkip={() => setSkip((n) => n + 1)}
-            plan={plan}
-            suggestion={suggestion}
-            insight={insightOfTheDay}
-            hasRunningSession={hasRunningSession}
-            runningTaskId={runningSession?.task_id || null}
-            onSessionStarted={onSessionStarted}
-            onDismissSuggestion={onDismissSuggestion}
-            onOpenDailyPlan={onOpenDailyPlan}
-          />
-        </div>
-
-        <div className="fd-today-grid__side">
+      <div className={`fd-today-grid ${next ? "" : "start-first"}`}>
+        <div className="fd-today-grid__main">
           <TasksWidget tasks={tasks} tags={tags} tagEstimateStats={priorityRanking.tagEstimateStats} tagVocabulary={tagVocabulary} workLog={workLog} onDataChanged={onDataChanged} />
+        </div>
+        <div className="fd-today-grid__side">
+          {!showStart && !hasRunningSession && (
+            <button type="button" className="fd-start-else" onClick={() => setStartOpen(true)}>
+              Start something else
+            </button>
+          )}
+          <div className={`fd-start-panel ${showStart ? "" : "is-closed"}`}>
+            <TimerPanel
+              tags={tags}
+              tasks={tasks}
+              hourlyTagSuggestions={summary.hourlyTagSuggestions}
+              tagVocabulary={tagVocabulary}
+              onSessionCompleted={onSessionCompleted}
+              onDataChanged={onDataChanged}
+              onRunningChange={onRunningChange}
+              todaySeconds={summary.todaySeconds}
+              todaySessionCount={todaySessionCount}
+              peakHour={bestHours?.startHour ?? null}
+              peakLabel={windowName(bestHours)}
+              next={next}
+              getSessionImpact={getSessionImpact}
+              getStopNote={getStopNote}
+              getNextMove={getNextMove}
+              onNextMove={onNextMove}
+              distractions={learned?.distractions || null}
+              paused={paused}
+              slot={sessionSlot}
+              onSessionUpdated={onSessionUpdated}
+              onAttention={setTimerNeedsYou}
+            onToggleBackfill={() => setBackfillOpen((v) => !v)}
+              initialRunning={runningSession}
+              sweetSpot={learned ? learned.sweetSpot : profile?.sweetSpot || null}
+              lengthToday={learned?.lengthToday || null}
+            />
+            <ManualEntryForm
+              tags={tags}
+              tasks={tasks}
+              onSessionCreated={onSessionCreated}
+              onDataChanged={onDataChanged}
+              open={backfillOpen}
+              onOpenChange={setBackfillOpen}
+              hideTrigger
+            />
+          </div>
         </div>
       </div>
 
-      <TodayTimeline
-        model={learned?.qualityModel || null}
-        reminders={reminders}
-        onReminderCreated={onReminderCreated}
-        peakWindow={bestHours}
-        history={history}
-        sessions={todaySessions}
-        tags={allTags}
-        runningId={runningSessionId}
-        activeStart={activeHoursStart}
-        activeEnd={activeHoursEnd}
-        onOpenLog={() => setLogOpen(true)}
-      />
+      <Fold title="More about today" summary={moreSummary || "Your sessions, your hours and the week"} open={moreOpen} onToggle={() => setMoreOpen((v) => !v)}>
+        <BrainMore brain={brain} corrections={learned?.corrections} actions={brainActions} />
+        <TodayOdds odds={odds} week={weekOdds} why={whyYesterday} />
+        {insightOfTheDay && insightOfTheDay.tone !== "warning" && <p className="fd-card fd-today-insight">{insightOfTheDay.message}</p>}
+        <TodayTimeline
+          model={learned?.qualityModel || null}
+          reminders={reminders}
+          onReminderCreated={onReminderCreated}
+          peakWindow={bestHours}
+          history={history}
+          sessions={todaySessions}
+          tags={allTags}
+          runningId={runningSessionId}
+          activeStart={activeHoursStart}
+          activeEnd={activeHoursEnd}
+          onOpenLog={() => setLogOpen(true)}
+        />
+      </Fold>
+
+      {brain && !brain.on && <BrainOffer actions={brainActions} />}
 
       <AnimatePresence>
         {logOpen && (

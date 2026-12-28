@@ -1,23 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import Splash from "./components/Splash.jsx";
 import TopLoadingBar from "./components/TopLoadingBar.jsx";
 import PullToRefresh from "./components/PullToRefresh.jsx";
 import TabNav, { TABS } from "./components/TabNav.jsx";
 import { haptic } from "./motion.js";
-import { fireConfetti } from "./confetti.js";
 import { useNotifications } from "./hooks/useNotifications.js";
-import FocusMark from "./components/FocusMark.jsx";
-import NotificationBell from "./components/NotificationBell.jsx";
 import { useTheme } from "./hooks/useTheme.js";
 import { useAccent, useStatusBarColor } from "./hooks/useAccent.js";
 import { useToast } from "./components/Toast.jsx";
 import TodayView from "./components/TodayView.jsx";
 import TodaySkeleton from "./components/TodaySkeleton.jsx";
-import InsightsView from "./components/InsightsView.jsx";
-import DeadlinesView from "./components/DeadlinesView.jsx";
-import PlanView from "./components/PlanView.jsx";
-import SettingsView from "./components/SettingsView.jsx";
 import NamePromptModal from "./components/NamePromptModal.jsx";
 import { WhatsNewSheet, FirstRunSheet } from "./components/WelcomeSheets.jsx";
 import { WHATS_NEW, whatsNewSeen, markWhatsNewSeen } from "./whatsNew.js";
@@ -44,9 +37,7 @@ import {
   answerBrain,
   listDayPlans,
   listCheckins,
-  saveCheckin,
   explainMissed,
-  getCalendarLoad,
   saveDayPlan,
   saveDayPins,
   correctFinding,
@@ -54,44 +45,26 @@ import {
   updateSettings,
   setSlowRequestHandler,
   getTodayBusyBlocks,
-  createReminder,
-  getRunningSession,
 } from "./api.js";
-import { computeSummary, computeMonthlyReview, computeBudgetProgress, computeDeadlineProgress, computeInsightOfTheDay, computeRiskDigest, computeWeeklyReview, computeDeadlineTrackRecord, computeGoalProjection, computeAutomationTriggers, buildTagVocabulary } from "./analytics.js";
+import { computeSummary, computeMonthlyReview, computeBudgetProgress, computeDeadlineProgress, computeInsightOfTheDay, computeRiskDigest, computeWeeklyReview, computeDeadlineTrackRecord, computeGoalProjection, buildTagVocabulary } from "./analytics.js";
 import { computePriorityRanking, computeUnscheduledSuggestion } from "./priorityEngine.js";
 import { computeWeekCommitment } from "./capacity.js";
 import { computeProfile, computeWeekdayProfile } from "./profile.js";
 import { aheadOdds, checkDays, daysLeftInWeek, prepareDays, startEffect, todayOdds, whyDay } from "./dayOdds.js";
 import { effectiveWeights, isCorrected, signatureFor, suggestLengthToday, usableCompletionModel, usableQualityModel, localDayKey } from "./learning.js";
 import { setSuggestedLength } from "./sessionPrefs.js";
-import { isNetworkError, API_BASE_URL } from "./api.js";
+import { isNetworkError } from "./api.js";
 import { effectivePlannedMinutes, readSessionPrefs } from "./sessionPrefs.js";
 import { computeSessionImpact } from "./sessionImpact.js";
 import { learnPlanHabits, matchBlocks, mergePlan, toSavedBlocks } from "./dayReview.js";
 import { buildWeekPlan } from "./weekPlan.js";
 import { buildDayPlan } from "./dayPlan.js";
 import { brainToPlan } from "./brainPlan.js";
-import { MIN_CHECKINS, MIN_REASONS, appFinding, checkinFinding, deviceFinding, greatFinding, meetingFinding, reasonFinding } from "./whys.js";
-import { minuteOfDay } from "./dialGeometry.js";
 import {
-  initBackGesture,
-  syncHomeWidget,
   syncPlanReminders,
   homeWidgetSupported,
-  onAppAction,
-  isAppLockEnabled,
-  unlockApp,
-  appLockAfterSeconds,
-  lockSuppressed,
-  endLockSuppression,
-  lockOnLeave,
-  lockOnReturn,
-  onAppActiveChange,
   maybeAskForReview,
-  sharedToTaskTitle,
 } from "./native.js";
-import { postAppAction } from "./appActions.js";
-import { freezeScroll } from "./scrollLock.js";
 import {
   saveSnapshot,
   loadSnapshot,
@@ -104,53 +77,24 @@ import {
 } from "./offline.js";
 import { useSuggestionDismissals } from "./hooks/useSuggestionDismissals.js";
 import { useDailyRitualSeen } from "./hooks/useDailyRitual.js";
-import Collapse from "./components/Collapse.jsx";
 import { learnDistractions, learnStopPoint, countSessions, MIN_COUNTED_SECONDS } from "./focusLimits.js";
 import { buildWorkLog, guessMinutes } from "./taskGuess.js";
 import TabPager from "./components/TabPager.jsx";
+import AppLockScreen from "./components/AppLockScreen.jsx";
+import PageBoundary from "./components/PageBoundary.jsx";
+import PageTop from "./components/PageTop.jsx";
+import { DEFAULT_SETTINGS } from "./defaultSettings.js";
+import { useAlerts } from "./hooks/useAlerts.js";
+import { useHomeWidget } from "./hooks/useHomeWidget.js";
+import { useNativeShell } from "./hooks/useNativeShell.js";
+import { useWhys } from "./hooks/useWhys.js";
+import { lazyPage, preloadPages } from "./lazyPage.js";
 
-const DEFAULT_SETTINGS = {
-  push_enabled: true,
-  automation_reminders: true,
-  automation_deadline_pace: true,
-  automation_streak: true,
-  automation_runaway_timer: true,
-  automation_weekly_digest: true,
-  // Not previously in this fallback object even though the column has
-  // existed for a while (used elsewhere via `settings.automation_google_sync`) -
-  // left alone rather than "fixed" here, since that's a pre-existing gap
-  // unrelated to this session's task and only matters if getSettings()
-  // itself fails (the .catch below), which already falls back to
-  // this whole object rather than a live server value in that case.
-  // Off by default since migration 010 ("Balanced" level, see
-  // notificationLevels.js); only used if loading settings fails.
-  automation_category_nudge: false,
-  automation_risk_reminders: false,
-  automation_idle_nudge: false,
-  automation_habit_nudge: true,
-  automation_comeback_nudge: true,
-  habit_nudge_tag_id: null,
-  idle_nudge_minutes: 180,
-  active_hours_start: 9,
-  active_hours_end: 21,
-  notify_session_completed: false,
-  notify_deadline_completed: true,
-  notify_budget_reached: true,
-  rest_day_of_week: null,
-  streak_recovery_grace_enabled: false,
-  daily_focus_goal_seconds: null,
-  weekly_digest_day_of_week: 0,
-  weekly_digest_hour: 19,
-  due_toast_interval_minutes: 60,
-};
-
-const WORSENING_PACE = new Set(["tight", "behind", "overdue"]);
-const IDLE_NUDGE_KEY = "fd-idle-nudged-for";
-const PACE_COPY = {
-  tight: "Pace is getting tight, a bit more each day keeps this on track.",
-  behind: "You've fallen behind pace on this deadline.",
-  overdue: "This deadline is now overdue.",
-};
+// Today opens first; the other tabs' code comes right after it (lazyPage.js).
+const InsightsView = lazyPage(() => import("./components/InsightsView.jsx"));
+const DeadlinesView = lazyPage(() => import("./components/DeadlinesView.jsx"));
+const PlanView = lazyPage(() => import("./components/PlanView.jsx"));
+const SettingsView = lazyPage(() => import("./components/SettingsView.jsx"));
 
 const VALID_TABS = new Set(["today", "insights", "deadlines", "plan", "settings"]);
 // Budgets and Reminders used to be two tabs of their own; both now live
@@ -169,49 +113,6 @@ function startOfToday() {
   return d;
 }
 
-function shortDate(d) {
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-
-// Fingerprint lock (Settings → This phone): covers the app until the
-// phone's own fingerprint / face / PIN prompt succeeds. Asks once on its
-// own; the button asks again.
-// Asks on mount, each time the app comes back to the front (askSignal),
-// and on every Unlock tap. Never blocks on an earlier request: the native
-// side (AppLockPlugin) keeps only the newest, shows it once the app is in
-// front, and answers "superseded" / "busy" for the ones it set aside,
-// which aren't failures. (An earlier version waited for the first request
-// to finish; Android had silently dropped it, so Unlock did nothing.)
-function AppLockScreen({ onUnlocked, askSignal }) {
-  const [failed, setFailed] = useState(false);
-  const ask = useCallback(() => {
-    setFailed(false);
-    unlockApp()
-      .then(onUnlocked)
-      .catch((err) => {
-        if (err?.code === "superseded" || err?.code === "busy") return;
-        setFailed(true);
-      });
-  }, [onUnlocked]);
-  useEffect(() => {
-    ask();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [askSignal]);
-  // Nothing behind the lock screen scrolls while it's up (shared counter,
-  // scrollLock.js, so it can't leave scrolling off when the focus room is
-  // also open).
-  useEffect(() => freezeScroll(), []);
-  return (
-    <div className="fd-lock" role="dialog" aria-modal="true" aria-label="FocusDial is locked">
-      <FocusMark />
-      <p className="fd-lock__title">FocusDial is locked</p>
-      {failed && <p className="fd-lock__hint">Not unlocked. Try again when you&apos;re ready.</p>}
-      <button type="button" className="fd-btn fd-btn--start" onClick={ask}>
-        Unlock
-      </button>
-    </div>
-  );
-}
 
 export default function App({ user, onLogout, onUserUpdated }) {
   // Every place this app addresses someone by name (greeting, weekly
@@ -333,9 +234,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
   // saved copy from offline.js, with any unsynced actions laid over it).
   // Saved plans and week moves, one row per day (backend routes/dayPlans.js).
   const [dayPlans, setDayPlans] = useState([]);
-  // Morning check-ins, and when there were meetings (whys.js).
-  const [checkins, setCheckins] = useState([]);
-  const [meetings, setMeetings] = useState([]);
+  const [loadedCheckins, setLoadedCheckins] = useState([]); // see useWhys
   // The brain: { on, today, log, record }. It lives on the server; this is what it last said.
   const [brain, setBrain] = useState(null);
   function upsertDayPlan(row) {
@@ -359,7 +258,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
     setPredictionScore(d.qualityModel?.score || null);
     if (d.learning) setLearning(d.learning);
     if (d.dayPlans) setDayPlans(d.dayPlans);
-    if (d.checkins) setCheckins(d.checkins);
+    if (d.checkins) setLoadedCheckins(d.checkins);
     if (d.brain) setBrain(d.brain);
   }
 
@@ -504,72 +403,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  // ---- App round: native behaviour (native.js) ----
-  // The app lock: on at start-up and after a minute in the background.
-  const [locked, setLocked] = useState(() => isAppLockEnabled());
-  const [lockAsk, setLockAsk] = useState(0);
-  const lockedRef = useRef(locked);
-  lockedRef.current = locked;
-  const activeTabRef = useRef(activeTab);
-  activeTabRef.current = activeTab;
-  useEffect(() => {
-    initBackGesture({
-      isLocked: () => lockedRef.current,
-      notOnHome: () => activeTabRef.current !== "today",
-      goHome: () => setActiveTab("today"),
-    });
-    // Lock after the chosen time away (Settings → This phone → Lock
-    // after; default immediately). With "Immediately" the lock screen goes
-    // up as the app leaves, so the app switcher's preview shows it too.
-    // A quick trip to one of the app's own system screens (fingerprint
-    // prompt, add widget/tile, Do Not Disturb access, Google sign-in)
-    // doesn't count as leaving (native.js lockSuppressed).
-    let wentAwayAt = null;
-    let quickTrip = false;
-    const offActive = onAppActiveChange((background) => {
-      if (!isAppLockEnabled()) return;
-      if (background) {
-        wentAwayAt = Date.now();
-        quickTrip = lockSuppressed();
-        if (lockOnLeave({ afterSeconds: appLockAfterSeconds(), quickTrip })) setLocked(true);
-        return;
-      }
-      const awayMs = wentAwayAt == null ? 0 : Date.now() - wentAwayAt;
-      const lock = lockOnReturn({ awayMs, afterSeconds: appLockAfterSeconds(), quickTrip, authSettling: lockSuppressed() && !quickTrip });
-      wentAwayAt = null;
-      quickTrip = false;
-      endLockSuppression();
-      if (lock) setLocked(true);
-      // Back in the app: the lock screen (if up) asks for the fingerprint now.
-      setLockAsk((n) => n + 1);
-    });
-    // Shortcuts, shares and links from outside: switch to Today and let
-    // the right component carry it out (appActions.js).
-    const offActions = onAppAction((action) => {
-      setActiveTab("today");
-      postAppAction(action);
-    });
-    // Installed web app: the system share sheet opens /?title=…&text=…&url=…
-    // (manifest.webmanifest share_target; the browser replaces the query
-    // with the shared fields, so their presence is the signal).
-    const params = new URLSearchParams(window.location.search);
-    // Installed web app shortcuts (manifest.webmanifest "shortcuts").
-    if (params.get("start")) postAppAction({ type: "start", minutes: Number(params.get("start")) || null });
-    if (params.get("addtask") === "1") postAppAction({ type: "task", title: "" });
-    const isShare = params.has("title") || params.has("text") || params.has("url");
-    if (isShare) {
-      const title = sharedToTaskTitle({ title: params.get("title"), text: params.get("text"), url: params.get("url") });
-      if (title) postAppAction({ type: "task", title });
-    }
-    if (isShare || params.has("start") || params.has("addtask")) {
-      window.history.replaceState(null, "", window.location.pathname);
-    }
-    return () => {
-      offActive();
-      offActions();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const { locked, setLocked, lockAsk } = useNativeShell({ activeTab, setActiveTab });
 
   useEffect(() => {
     if (!offlineMode) return undefined;
@@ -1038,42 +872,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
     return { stopPoint: ok("stopPoint", stop), distractions: ok("distractions", away), limits: { stop, away } };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [history, allTags, corrections, dayKey]);
-  // What goes with good and bad days (whys.js), as found; You leaves out what
-  // was corrected. The calendar is asked once a day, when Insights is opened.
-  useEffect(() => {
-    if (activeTab !== "insights" || !googleConnected || offlineMode) return;
-    getCalendarLoad()
-      .then((d) => d.events && setMeetings(d.events))
-      .catch(() => {});
-  }, [activeTab === "insights", googleConnected, offlineMode, dayKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const reasons = brain?.reasons;
-  const whys = useMemo(() => {
-    const now = new Date();
-    const base = { history, now, restDay: settings.rest_day_of_week ?? null, skipBreaks: settings.skip_breaks !== false };
-    const waiting = [];
-    if (checkins.length > 0 && checkins.length < MIN_CHECKINS) waiting.push(`${checkins.length} of ${MIN_CHECKINS} mornings answered`);
-    if (reasons?.length > 0 && reasons.length < MIN_REASONS) waiting.push(`${reasons.length} of ${MIN_REASONS} missed sessions explained`);
-    return {
-      checkins: checkinFinding({ ...base, checkins }),
-      meetings: meetingFinding({ ...base, events: meetings, activeStart: settings.active_hours_start ?? 9, activeEnd: settings.active_hours_end ?? 21 }),
-      device: deviceFinding(base),
-      greatPart: greatFinding(base),
-      pullApps: appFinding(base),
-      missReason: reasonFinding(reasons),
-      waiting,
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [history, checkins, meetings, reasons, settings.rest_day_of_week, settings.skip_breaks, settings.active_hours_start, settings.active_hours_end, dayKey]);
-  async function handleCheckin(day, answer) {
-    try {
-      const row = await saveCheckin(day, answer);
-      setCheckins((list) => [...list.filter((c) => c.day !== row.day), row]);
-      return true;
-    } catch {
-      toast({ title: "Couldn't save that", body: "Try again in a moment.", tone: "danger" });
-      return false;
-    }
-  }
+  const { whys, checkins, handleCheckin } = useWhys({ history, settings, brain, loadedCheckins, insightsOpen: activeTab === "insights", calendar: googleConnected && !offlineMode, dayKey, toast });
   // Finished work to compare a new task with (taskGuess.js).
   const workLog = useMemo(() => buildWorkLog(history, tasks), [history, tasks]);
   const guessByTask = useMemo(() => {
@@ -1392,50 +1191,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
     explain: (start, reason) => brainAction(() => explainMissed(start, reason), "Couldn't save that"),
   };
 
-  // The home-screen widget and Quick Settings tile (native.js): today's
-  // total, what's next, and what a one-tap Start should use (the tag of
-  // your last session, today's length). Sent only when it changes;
-  // rounded to the minute so a running timer doesn't resend every second.
-  const lastTagId = useMemo(() => {
-    for (let i = history.length - 1; i >= 0; i--) if (history[i].tag_id) return history[i].tag_id;
-    return null;
-  }, [history]);
-  const nextUpTitle = priorityRanking.ranked[0]?.task?.title || null;
-  const todayMinuteBucket = Math.floor(summary.todaySeconds / 60) * 60;
-  // The day dial widget: [from minute, to minute, colour, 1 if planned], as
-  // a string so it's only resent when a block really moves.
-  const widgetDial = useMemo(() => {
-    const plan = planFor(priorityRanking.ranked);
-    const seg = (a, b, c, p) => [Math.round(minuteOfDay(a, planInputs.now)), Math.round(minuteOfDay(b, planInputs.now)), c || "#a39b8e", p];
-    return JSON.stringify({
-      segments: [
-        ...plan.blocks.map((b) => seg(b.start, b.end, b.color, 1)),
-        ...todaySessionsForPlan
-          .filter((s) => s.id !== runningSession?.id)
-          .map((s) => seg(new Date(s.started_at).getTime(), new Date(s.ended_at).getTime(), s.tag_color, 0)),
-      ],
-      peak: rankingPeak ? [rankingPeak.startHour, rankingPeak.endHour] : null,
-    });
-  }, [planFor, planInputs, priorityRanking.ranked, todaySessionsForPlan, runningSession, rankingPeak]);
-  useEffect(() => {
-    if (!loaded) return;
-    const tag = allTags.find((t) => t.id === lastTagId) || null;
-    syncHomeWidget(
-      {
-        signedIn: true,
-        tagId: tag?.id || null,
-        tagName: tag?.name || null,
-        plannedMinutes: defaultLength || effectivePlannedMinutes() || null,
-        todaySeconds: todayMinuteBucket,
-        dayKey: localDayKey(new Date()),
-        nextUpTitle,
-        goalSeconds: settings.daily_focus_goal_seconds || 0,
-        dial: widgetDial,
-      },
-      API_BASE_URL
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, lastTagId, allTags, defaultLength, todayMinuteBucket, nextUpTitle, dayKey, widgetDial, settings.daily_focus_goal_seconds]);
+  useHomeWidget({ loaded, history, allTags, ranked: priorityRanking.ranked, planFor, planInputs, todaySessions: todaySessionsForPlan, runningSession, peak: rankingPeak, defaultLength, todaySeconds: summary.todaySeconds, goalSeconds: settings.daily_focus_goal_seconds, dayKey });
 
   // On the wrap-up: is this the session after which your focus usually dips?
   const getStopNote = (session, endedAtMs) => {
@@ -1522,419 +1278,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
     return liveSessions.filter((s) => new Date(s.started_at).toDateString() === key);
   }, [liveSessions, nowTick]);
 
-  // ---- Notification orchestration --------------------------------
-  // Every event shows an in-app toast. The three "in-app events"
-  // (session/deadline/budget) additionally fire a push, but only when
-  // the app is backgrounded (see maybePushEvent). The three cron-driven
-  // automations (reminders/pace/streak) already push from the server, so
-  // here they only surface a toast when the app is open. Each is gated
-  // by its own Settings toggle so a toggle silences both channels.
-  const paceStatusRef = useRef(new Map());
-  const budgetMetRef = useRef(new Set());
-  // "reminder:<id>" / "deadline:<id>" -> epoch ms of the last time this
-  // item's due toast was shown. Drives the repeating "still due" nag
-  // below - see that effect for why this replaced the old one-shot set.
-  const dueToastLastRef = useRef(new Map());
-  const prevStreakRef = useRef(false);
-  // Feature 4's distinct "you've neglected X" notice - separate from the
-  // categoryBalance boost that already feeds into the priority score
-  // itself (categoryBalanceScore in priorityEngine.js). Same
-  // seed-on-load / notify-on-transition shape as paceStatusRef and
-  // budgetMetRef just above, so a category that's already been
-  // neglected since before this feature existed doesn't fire a notice
-  // the moment someone opens the app.
-  const neglectedTagsRef = useRef(new Set());
-  // "type:id" strings this session has already attempted an auto-reminder
-  // create for - see the automation effect below for why this matters:
-  // deadlinesWithProgress/budgetsWithProgress recompute every second
-  // while a timer's running (they derive from liveSessions, which ticks
-  // with the clock), so without this the effect would re-fire every
-  // second and race the backend's own dedup check (reminders won't have
-  // refetched yet by the next tick), spamming duplicate reminders. This
-  // ref makes each source a same-session one-shot regardless of how
-  // often the effect re-runs; the backend check (via computeAutomationTriggers
-  // reading `reminders`) is what protects across reloads instead.
-  const autoReminderFiredRef = useRef(new Set());
-  const initRef = useRef(false);
-
-  // Seed the "previous state" refs on the first populated load so we
-  // don't toast a backlog of already-true conditions on startup.
-  useEffect(() => {
-    if (!loaded || initRef.current) return;
-    for (const d of deadlinesWithProgress) paceStatusRef.current.set(d.id, d.status);
-    for (const b of budgetsWithProgress) if (b.pct >= 1) budgetMetRef.current.add(b.id);
-    for (const info of priorityRanking.categoryBalance.values()) {
-      if (info.neglected) neglectedTagsRef.current.add(info.tagId);
-    }
-    prevStreakRef.current = streakAtRisk;
-    initRef.current = true;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded]);
-
-  // Deadlines: completion + worsening pace.
-  useEffect(() => {
-    if (!initRef.current) return;
-    for (const d of deadlinesWithProgress) {
-      const prev = paceStatusRef.current.get(d.id);
-      if (prev === d.status) continue;
-
-      if (d.status === "done" && prev !== "done") {
-        if (settings.notify_deadline_completed) {
-          notify({ title: "Deadline complete", body: `“${d.title}” is done.`, tone: "success", tab: "deadlines" });
-          maybePushEvent("deadline_completed", "Deadline complete", `“${d.title}” is done.`);
-        }
-      } else if (WORSENING_PACE.has(d.status) && !WORSENING_PACE.has(prev)) {
-        if (settings.automation_deadline_pace) {
-          notify({ title: `Pace change: ${d.title}`, body: PACE_COPY[d.status], tone: "warn", tab: "deadlines" });
-        }
-      }
-      paceStatusRef.current.set(d.id, d.status);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deadlinesWithProgress]);
-
-  // Budgets: crossing the weekly target.
-  useEffect(() => {
-    if (!initRef.current) return;
-    for (const b of budgetsWithProgress) {
-      const wasMet = budgetMetRef.current.has(b.id);
-      if (b.pct >= 1 && !wasMet) {
-        budgetMetRef.current.add(b.id);
-        if (settings.notify_budget_reached) {
-          notify({ title: "Budget goal reached", body: `“${b.name}” hit its weekly target.`, tone: "success", tab: "plan" });
-          maybePushEvent("budget_reached", "Budget goal reached", `“${b.name}” hit its weekly target.`);
-        }
-      } else if (b.pct < 1 && wasMet) {
-        // New week / target raised - allow it to fire again later.
-        budgetMetRef.current.delete(b.id);
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [budgetsWithProgress]);
-
-  // Category balance (Feature 4): a category newly crossing into
-  // "neglected" gets its own distinct notice, separate from the
-  // priority-score boost the same data already feeds elsewhere. No
-  // maybePushEvent call here, unlike the deadline/budget notices above -
-  // this one has no closed-app cron counterpart (see
-  // automation_category_nudge's own comment in db.js), it's purely a
-  // foreground check like automation_streak's.
-  useEffect(() => {
-    if (!initRef.current) return;
-    for (const info of priorityRanking.categoryBalance.values()) {
-      const wasNeglected = neglectedTagsRef.current.has(info.tagId);
-      if (info.neglected && !wasNeglected) {
-        neglectedTagsRef.current.add(info.tagId);
-        if (settings.automation_category_nudge) {
-          notify({ title: "Category neglected", body: `You've neglected ${info.tagName} lately.`, tone: "warn", tab: "insights" });
-        }
-      } else if (!info.neglected && wasNeglected) {
-        // Recovered since - allow the notice to fire again if it slips
-        // back into neglect later, same "allow it to fire again later"
-        // reasoning as the budget effect just above.
-        neglectedTagsRef.current.delete(info.tagId);
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [priorityRanking.categoryBalance]);
-
-  // Rule-based automation (as distinct from every notify() above, which
-  // only ever fires a transient toast/push): creates a real, persistent
-  // Reminder when a deadline slips to behind/overdue or a budget falls
-  // behind late in the week. computeAutomationTriggers (analytics.js)
-  // checks `reminders` for an existing pending one on the same source,
-  // but that alone isn't enough here - see autoReminderFiredRef's own
-  // comment above for why this effect can re-run many times a second
-  // while a timer's running, faster than a create-then-refetch round
-  // trip can keep `reminders` current. The ref makes each source a
-  // same-session one-shot on top of that check, so the two together
-  // guard both within-session races and across-reload duplicates.
-  // Runs after `initRef.current` is set (same as the effects above) so
-  // it never fires retroactively for something that was already behind
-  // before this session opened the app; only genuine changes create a
-  // reminder.
-  useEffect(() => {
-    if (!initRef.current) return;
-    if (!settings.automation_risk_reminders) return;
-    const triggers = computeAutomationTriggers({
-      deadlinesProgress: deadlinesWithProgress,
-      budgetsProgress: budgetsWithProgress,
-      existingReminders: reminders,
-      now: new Date(),
-    });
-    for (const t of triggers) {
-      const key = `${t.auto_source_type}:${t.auto_source_id}`;
-      if (autoReminderFiredRef.current.has(key)) continue;
-      autoReminderFiredRef.current.add(key);
-      createReminder(t)
-        .then((created) => {
-          // The server answers { deduped: true } when this warning was
-          // already raised recently (see routes/reminders.js). Keep the
-          // key set so this session doesn't ask again every second.
-          if (created?.deduped) return "deduped";
-          // Clears the guard once `reminders` reflects the new row -
-          // from here on, computeAutomationTriggers' own check against
-          // real reminder state is what prevents a duplicate, so this
-          // key is free to re-arm. That matters if the person dismisses
-          // this reminder later while the deadline/budget is still
-          // behind - without clearing it, a second one could never be
-          // created for the rest of this session even though it should be.
-          return refreshReminders();
-        })
-        .then((outcome) => {
-          if (outcome !== "deduped") autoReminderFiredRef.current.delete(key);
-        })
-        .catch(() => {
-          // Also clears on failure - let a future re-evaluation retry
-          // rather than getting permanently stuck on one failed attempt
-          // (e.g. a transient network error).
-          autoReminderFiredRef.current.delete(key);
-        });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deadlinesWithProgress, budgetsWithProgress, settings.automation_risk_reminders]);
-
-  // Due reminders and due-today/overdue deadlines toast when the app
-  // opens with them already due, and again every
-  // settings.due_toast_interval_minutes for as long as they stay due.
-  // This used to be a one-shot: a reminder toasted once when it flipped
-  // to due, and anything already due at load was deliberately seeded as
-  // "already toasted" - so if you weren't looking at that exact moment,
-  // or the reminder came due while the app was closed, nothing on
-  // screen ever told you it was there (it just sat on the Reminders
-  // tab). A repeat is the fix for that, and dueToastLastRef is what
-  // keeps this effect - which re-runs every minute, and every second
-  // while a timer is running - from firing more than once per interval.
-  //
-  // The first show for an item goes through notify() (toast + a line
-  // in the bell panel); repeats are toast-only so the bell doesn't pile
-  // up an identical entry every hour.
-  useEffect(() => {
-    if (!loaded) return;
-    const nowMs = Date.now();
-    const intervalMs = Math.max(1, settings.due_toast_interval_minutes || 60) * 60000;
-    const endOfToday = new Date(nowMs);
-    endOfToday.setHours(23, 59, 59, 999);
-
-    const due = [];
-    if (settings.automation_reminders) {
-      for (const r of reminders) {
-        if (r.status === "pending" && new Date(r.remind_at).getTime() <= nowMs) {
-          due.push({
-            key: `reminder:${r.id}`,
-            title: "Reminder",
-            body: r.title,
-            tone: "default",
-            tab: "plan",
-          });
-        }
-      }
-    }
-    if (settings.automation_deadline_pace) {
-      for (const d of deadlinesWithProgress) {
-        if (d.status === "done" || d.status === "archived") continue;
-        if (d.dueAt <= endOfToday) {
-          const overdue = d.dueAt.getTime() < nowMs;
-          due.push({
-            key: `deadline:${d.id}`,
-            title: overdue ? "Deadline overdue" : "Deadline due today",
-            body: d.title,
-            tone: "warn",
-            tab: "deadlines",
-          });
-        }
-      }
-    }
-
-    const stillDue = new Set(due.map((item) => item.key));
-    // Forget anything no longer due (dismissed, completed, rescheduled),
-    // so if it comes due again later it starts a fresh cycle instead of
-    // inheriting a stale "last shown" time.
-    for (const key of dueToastLastRef.current.keys()) {
-      if (!stillDue.has(key)) dueToastLastRef.current.delete(key);
-    }
-
-    const toFire = [];
-    for (const item of due) {
-      const last = dueToastLastRef.current.get(item.key);
-      if (last != null && nowMs - last < intervalMs) continue;
-      dueToastLastRef.current.set(item.key, nowMs);
-      toFire.push({ ...item, isRepeat: last != null });
-    }
-    if (toFire.length === 0) return;
-
-    // A handful of separate toasts is fine; a pile (say, opening the app
-    // after a few days away with a stack of overdue items) would cover
-    // the screen, so past this many they collapse into one summary that
-    // still jumps to the right tab.
-    const MAX_SEPARATE_TOASTS = 3;
-    if (toFire.length > MAX_SEPARATE_TOASTS) {
-      const names = toFire.slice(0, 2).map((item) => item.body).join(", ");
-      const payload = {
-        title: `${toFire.length} items need attention`,
-        body: `${names} and ${toFire.length - 2} more`,
-        tone: "warn",
-        tab: toFire[0].tab,
-        actionLabel: "View",
-        onAction: () => setActiveTab(toFire[0].tab),
-      };
-      if (toFire.every((item) => item.isRepeat)) toast(payload);
-      else notify(payload);
-      return;
-    }
-
-    for (const item of toFire) {
-      const payload = {
-        title: item.title,
-        body: item.body,
-        tone: item.tone,
-        tab: item.tab,
-        actionLabel: "View",
-        onAction: () => setActiveTab(item.tab),
-      };
-      if (item.isRepeat) toast(payload);
-      else notify(payload);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    loaded,
-    reminders,
-    deadlinesWithProgress,
-    nowTick,
-    settings.due_toast_interval_minutes,
-    settings.automation_reminders,
-    settings.automation_deadline_pace,
-  ]);
-
-  // "Time to refocus" while the app is open - the in-app twin of the
-  // cron job's checkIdleNudge (routes/cron.js), same rules: inside active
-  // hours, nothing running, idle for idle_nudge_minutes since the later
-  // of the last session's end and the start of today's window, once per
-  // idle stretch. The stretch key lives in localStorage so a reload
-  // doesn't repeat it.
-  useEffect(() => {
-    if (!loaded || !settings.automation_idle_nudge || runningSession) return;
-    const now = new Date(nowTick);
-    const start = settings.active_hours_start ?? 9;
-    const end = settings.active_hours_end ?? 21;
-    if (now.getHours() < start || now.getHours() >= end) return;
-    if (settings.rest_day_of_week != null && now.getDay() === settings.rest_day_of_week) return;
-    let lastEnded = 0;
-    for (const s of history) {
-      const t = new Date(s.ended_at).getTime();
-      if (t > lastEnded) lastEnded = t;
-    }
-    if (lastEnded < nowTick - 14 * 24 * 60 * 60 * 1000) return;
-    const windowStart = new Date(now);
-    windowStart.setHours(start, 0, 0, 0);
-    const idleSince = Math.max(lastEnded, windowStart.getTime());
-    const idleMinutes = (nowTick - idleSince) / 60000;
-    if (idleMinutes < (settings.idle_nudge_minutes ?? 180)) return;
-    const stretchKey = String(idleSince);
-    try {
-      if (localStorage.getItem(IDLE_NUDGE_KEY) === stretchKey) return;
-    } catch {
-      // Storage unavailable: still nudge, just without reload-dedupe.
-    }
-    const idleText = idleMinutes >= 60 ? `${Math.floor(idleMinutes / 60)}h` : `${Math.round(idleMinutes)}m`;
-    // `runningSession` is only known once TimerPanel has checked (and
-    // only while Today is mounted), so confirm with the server that
-    // nothing is running - otherwise opening the app mid-session, or on
-    // another tab, could nudge someone who's already focusing.
-    let cancelled = false;
-    getRunningSession()
-      .then((running) => {
-        if (cancelled || running) return;
-        try {
-          localStorage.setItem(IDLE_NUDGE_KEY, stretchKey);
-        } catch {
-          // see above
-        }
-        notifyIdle(idleText);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    loaded,
-    nowTick,
-    runningSession,
-    history,
-    settings.automation_idle_nudge,
-    settings.idle_nudge_minutes,
-    settings.active_hours_start,
-    settings.active_hours_end,
-    settings.rest_day_of_week,
-  ]);
-
-  function notifyIdle(idleText) {
-    notify({
-      title: "Time to refocus",
-      body:
-        summary.todaySeconds > 0
-          ? `It's been ${idleText} since your last session. You're at ${formatDuration(summary.todaySeconds)} today. One more block?`
-          : "Nothing logged yet today. Even a 25-minute session keeps the day moving.",
-      tone: "default",
-      tab: "today",
-      actionLabel: "Start",
-      onAction: () => setActiveTab("today"),
-    });
-  }
-
-  // Streak flipping into "at risk".
-  useEffect(() => {
-    if (!initRef.current) return;
-    if (streakAtRisk && !prevStreakRef.current && settings.automation_streak) {
-      notify({
-        title: "Streak at risk",
-        body: `Log a session before midnight to keep your ${summary.streakDays}-day streak.`,
-        tone: "warn",
-        tab: "today",
-      });
-    }
-    prevStreakRef.current = streakAtRisk;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [streakAtRisk]);
-
-  // Milestone celebrations: confetti + a success haptic the moment the
-  // daily goal is crossed or the streak grows. Only on a change seen
-  // while the app is open (never on first load), and at most once per
-  // kind per day, remembered across reloads.
-  const milestoneRef = useRef(null);
-  useEffect(() => {
-    if (!loaded) return;
-    const goal = settings.daily_focus_goal_seconds;
-    const now = { today: summary.todaySeconds, streak: summary.streakDays };
-    const prev = milestoneRef.current;
-    milestoneRef.current = now;
-    if (!prev) return;
-
-    const dayKey = new Date().toDateString();
-    const once = (kind) => {
-      try {
-        const key = `focusdial-celebrated-${kind}`;
-        if (localStorage.getItem(key) === dayKey) return false;
-        localStorage.setItem(key, dayKey);
-      } catch {
-        // Storage unavailable - celebrate anyway.
-      }
-      return true;
-    };
-
-    let message = null;
-    if (goal > 0 && prev.today < goal && now.today >= goal && once("goal")) {
-      message = { title: "Daily goal reached", body: `${formatDuration(goal)} of focus today. Nicely done.` };
-    } else if (now.streak > prev.streak && prev.streak >= 0 && now.streak >= 2 && once("streak")) {
-      message = { title: `${now.streak}-day streak`, body: "Another day kept. Keep it rolling." };
-    }
-    if (message) {
-      haptic("success");
-      fireConfetti();
-      notify({ ...message, tone: "success", tab: "today" });
-    }
-  }, [loaded, summary.todaySeconds, summary.streakDays, settings.daily_focus_goal_seconds]); // eslint-disable-line react-hooks/exhaustive-deps
+  useAlerts({ loaded, settings, summary, history, reminders, refreshReminders, deadlinesWithProgress, budgetsWithProgress, priorityRanking, streakAtRisk, runningSession, nowTick, notify, toast, setActiveTab });
 
   function handleSessionCompleted(completed) {
     if (completed?.started_at && completed?.ended_at && settings.notify_session_completed) {
@@ -1982,6 +1326,12 @@ export default function App({ user, onLogout, onUserUpdated }) {
 
   // Pages waiting off screen don't follow every render, only real changes,
   // a moment after they happen.
+  // The other tabs' code, once this one is up (lazyPage.js). Without all of it
+  // they aren't prepared behind the scenes, only when one is opened.
+  const [pagesReady, setPagesReady] = useState(false);
+  useEffect(() => {
+    if (loaded) preloadPages().then(setPagesReady);
+  }, [loaded]);
   const [pageRev, setPageRev] = useState(0);
   useEffect(() => {
     if (!loaded) return undefined;
@@ -1993,96 +1343,30 @@ export default function App({ user, onLogout, onUserUpdated }) {
   // all of it moves together when swiping.
   const renderPage = (id, isActive) => (
     <>
-      {/* The brand bar (logo, notifications, account) belongs to
-          Today only - every other tab opens on its own editorial
-          headline instead, per the redesign. Notifications that
-          arrive elsewhere still toast; the bell is where they're
-          collected. */}
-      {id === "today" && (
-        <header className="fd-header">
-          <div className="fd-header__brand">
-            <FocusMark size={30} strokeWidth={2.1} className="fd-header__mark" />
-            FocusDial
-          </div>
-          <div className="fd-header__actions">
-            <NotificationBell notifications={notifications} onNavigate={setActiveTab} />
-            <button
-              type="button"
-              className="fd-avatar"
-              onClick={() => setActiveTab("settings")}
-              aria-label="Account and settings"
-              title={user?.email || "Account"}
-            >
-              {(userFirstName || user?.email || "?").trim().charAt(0).toUpperCase()}
-            </button>
-          </div>
-        </header>
-      )}
-
-      <AnimatePresence initial={false}>
-        {offlineMode && (
-          <Collapse className="fd-banner fd-banner--offline" role="status">
-            You&apos;re offline, showing what&apos;s saved on this device.
-            {pendingCount > 0
-              ? ` ${pendingCount} change${pendingCount === 1 ? "" : "s"} will sync when you're back.`
-              : " Sessions and tasks you add now will sync when you're back."}
-          </Collapse>
-        )}
-        {!offlineMode && pendingCount > 0 && (
-          <Collapse className="fd-banner" role="status">
-            Syncing {pendingCount} change{pendingCount === 1 ? "" : "s"} made offline…
-          </Collapse>
-        )}
-        {waking && !offlineMode && (
-          <Collapse
-            className="fd-banner"
-          >
-            {loaded ? "Updating…" : "Loading. Please wait, this can take a moment."}
-          </Collapse>
-        )}
-        {!waking && !offlineMode && error && (
-          <Collapse
-            className="fd-banner fd-banner--error"
-          >
-            {error}
-          </Collapse>
-        )}
-        {!waking && !error && breakNote && (
-          <Collapse
-            className="fd-banner fd-banner--welcome"
-          >
-            <span>
-              {breakNote.ongoing
-                ? `Welcome back! You've been away ${breakNote.days} days. `
-                : `Welcome back! You were away ${breakNote.days} days (${shortDate(breakNote.from)} – ${shortDate(breakNote.to)}). `}
-              Your stats skip that time, so averages pick up where you left off.
-            </span>
-            <span className="fd-banner__actions">
-              <button type="button" className="fd-banner__btn" onClick={() => dismissBreakNote(false)}>
-                Got it
-              </button>
-              <button type="button" className="fd-banner__btn fd-banner__btn--quiet" onClick={() => dismissBreakNote(true)}>
-                Count it anyway
-              </button>
-            </span>
-          </Collapse>
-        )}
-        {!waking && !error && streakAtRisk && (
-          <Collapse
-            className="fd-banner fd-banner--streak"
-          >
-            Your {summary.streakDays}-day streak is at risk. Log a session before midnight to
-            keep it going.
-          </Collapse>
-        )}
-      </AnimatePresence>
+      <PageTop
+        id={id}
+        user={user}
+        userFirstName={userFirstName}
+        notifications={notifications}
+        onNavigate={setActiveTab}
+        offlineMode={offlineMode}
+        pendingCount={pendingCount}
+        waking={waking}
+        loaded={loaded}
+        error={error}
+        breakNote={breakNote}
+        onDismissBreak={dismissBreakNote}
+        streakAtRisk={streakAtRisk}
+        streakDays={summary.streakDays}
+      />
 
       <main className="fd-main">
         <PullToRefresh onRefresh={loadAll} enabled={isActive}>
         {!loaded ? (
           <TodaySkeleton />
         ) : (
-          <>
+          <PageBoundary>
+          <Suspense fallback={<TodaySkeleton />}>
             {id === "today" && (
               <TodayView
                 key="today"
@@ -2233,7 +1517,8 @@ export default function App({ user, onLogout, onUserUpdated }) {
                 onScrollTargetConsumed={() => setSettingsScrollTarget(null)}
               />
             )}
-          </>
+          </Suspense>
+          </PageBoundary>
         )}
         </PullToRefresh>
       </main>
@@ -2261,7 +1546,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
             onActive={setTab}
             renderPage={renderPage}
             nav={navRef}
-            warm={loaded}
+            warm={loaded && pagesReady}
             rev={pageRev}
           />
 

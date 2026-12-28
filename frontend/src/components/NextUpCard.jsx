@@ -16,10 +16,12 @@ import Collapse from "./Collapse.jsx";
 //
 //   - the top-ranked task, with its reason and one Start button
 //     (or, with no tasks, the tag suggestion)
-//   - "then" - the rest of today's plan with real times (dayPlan.js)
-//   - one quiet line for the day's insight
+//   - above it, the brain's target and questions (BrainCard.jsx BrainStatus)
+//   - the rest of today's plan behind one tap (dayPlan.js); the dial shows it too
+//   - a line for the day's insight, only when it's a warning
 //   - Plan my day / Reflect links for the daily ritual
 //
+// First on Today since Dec 28, 2026; everything else there explains or adds.
 // "Not this one" cycles through the ranking like PriorityCard did.
 
 // Plain-language names for the ranking's factors (priorityEngine.js),
@@ -84,7 +86,10 @@ export default function NextUpCard({
   // with the updated learning state after a reaction is recorded.
   weights = PRIORITY_WEIGHTS,
   onReaction,
+  // Drawn above the task: the brain's target and questions (BrainStatus).
+  status = null,
 }) {
+  const [thenOpen, setThenOpen] = useState(false);
   const [whyOpen, setWhyOpen] = useState(false);
   const [deviceName] = useDeviceName();
   const [startingKey, setStartingKey] = useState(null);
@@ -96,8 +101,9 @@ export default function NextUpCard({
   const suggestion = hasRunningSession ? null : idea;
   const current = order[0] || null;
   const leadMinutes = current ? plan?.sizes.get(current.task.id) : undefined;
-  // With no open tasks, a deadline that needs time today leads the plan.
-  const planLead = !current && plan?.blocks[0]?.kind === "deadline" ? plan.blocks[0] : null;
+  // With no open tasks, a deadline that needs time today leads the plan, or the
+  // focus time the brain set aside.
+  const planLead = !current && (plan?.byBrain || plan?.blocks[0]?.kind === "deadline") ? plan.blocks[0] || null : null;
   const then = (plan?.blocks || []).filter((b) => b !== planLead && !(hasRunningSession && runningTaskId && b.taskId === runningTaskId) && (!current || b.taskId !== current.task.id));
 
   // Skipping moves sideways. When the task that was here is finished, the
@@ -110,8 +116,8 @@ export default function NextUpCard({
   }
   const up = rises.current;
 
-  if (!current && !planLead && !suggestion && !insight) return null;
-  // Mid-session with nothing after it: no card just to hold a tip.
+  if (!current && !planLead && !suggestion && !status) return null;
+  // Mid-session with nothing after it: no card just for that.
   if (hasRunningSession && !current && !planLead && then.length === 0) return null;
 
   // Reactions teach the ranking what this person actually goes for
@@ -148,14 +154,16 @@ export default function NextUpCard({
   }
 
   const warn = insight?.tone === "warning";
-  const slotText = plan?.finishAt && then.length > 0 ? `Planned until ${formatTimeOfDay(plan.finishAt)}` : null;
+  // Not yet: say when, so it doesn't read as "you should be doing this".
+  const lead = current ? plan?.blocks.find((b) => b.taskId === current.task.id) : planLead;
+  const later = lead && lead.start - Date.now() > 10 * 60000 ? formatTimeOfDay(lead.start) : null;
   const startLabel = (minutes) => (minutes ? `Start ${minutes}m` : "Start");
 
   return (
-    <section className="fd-card fd-nextup" aria-label="Next up">
+    <section className="fd-card fd-nextup" aria-label="What to do now">
+      {!hasRunningSession && status}
       <div className="fd-nextup__head">
-        <span className="fd-eyebrow">{hasRunningSession ? "After this" : "Next up"}</span>
-        {slotText && <span className="fd-nextup__slots">{slotText}</span>}
+        <span className="fd-eyebrow">{hasRunningSession ? "After this" : later ? `Next, ${later}` : "Do this now"}</span>
       </div>
 
       <AnimatePresence mode="popLayout" initial={false} custom={up}>
@@ -258,8 +266,10 @@ export default function NextUpCard({
 
       {then.length > 0 && (
         <div className="fd-nextup__then">
-          <span className="fd-nextup__then-label">Then</span>
-          {then.map((b) => (
+          <button type="button" className="fd-nextup__then-toggle" onClick={() => setThenOpen((v) => !v)} aria-expanded={thenOpen}>
+            {thenOpen ? "Hide the rest" : `${then.length} more after this, until ${formatTimeOfDay(plan.finishAt)}`}
+          </button>
+          {thenOpen && then.map((b) => (
             <div key={b.id} className="fd-nextup__then-row">
               <span className="fd-nextup__then-time">{formatTimeOfDay(b.start)}</span>
               <span className="fd-nextup__then-title">
@@ -288,8 +298,8 @@ export default function NextUpCard({
         </div>
       )}
 
-      {insight && (
-        <p className={`fd-nextup__insight ${warn ? "fd-nextup__insight--warn" : ""}`}>
+      {warn && (
+        <p className="fd-nextup__insight fd-nextup__insight--warn">
           <BulbIcon />
           <span>{insight.message}</span>
         </p>

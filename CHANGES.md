@@ -1,5 +1,21 @@
 # FocusDial upgrade: what changed
 
+## Round 24: a calmer Today, and safer releases (push only)
+
+- **Today starts with one card: what to do now.** It joins the brain's card and Next up:
+  target and progress, one task with Start, and the brain's question if it has one.
+  Then the dial and tasks. "Start something else" is one tap away; the odds, the week,
+  what the brain did and today's sessions are under "More about today".
+- **GitHub now runs the 189 frontend tests** on every push.
+- **`scripts/backup.sh`** saves a copy of the database on this computer and proves that
+  it restores.
+- **Opens with less to download:** the other tabs' code comes after Today, and libraries
+  have their own file, so an update fetches only the app's own code.
+- **One tab that can't load no longer takes the app down.** After an update it reloads
+  once by itself; otherwise it says so.
+- `App.jsx` is a third shorter: alerts, lock, widget, banners and findings have their own
+  files.
+
 ## Round 23: reminders you can answer (push + new APK)
 
 - **Buttons on the brain's messages** (Android): Start / In 15 min / Can't now on a

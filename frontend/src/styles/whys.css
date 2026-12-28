@@ -15,3 +15,7 @@
 .fd-room__rate { padding-inline: 2px; font-size: clamp(12px, 3.4vw, 17px); }
 .fd-quality-dot--great { background: var(--focus-green); box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px var(--focus-green); }
 @media (max-width: 350px) { .fd-room__rate { font-size: 11px; } }
+
+/* A tab whose code didn't arrive (components/PageBoundary.jsx). */
+.fd-page-failed { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; margin-top: 40px; }
+.fd-page-failed p { margin: 0; font-size: 16px; line-height: 1.45; }

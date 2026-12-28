@@ -103,6 +103,9 @@ export default function TimerPanel({
   onNextMove,
   // Where the running session is drawn: a place in the day card (DayDial.jsx).
   slot = null,
+  // Told when this card has something to say (a break, a session on another
+  // device), because Today keeps it closed otherwise.
+  onAttention,
   onSessionUpdated,
 }) {
   const [running, setRunning] = useState(initialRunning); // the running session row, or null
@@ -863,6 +866,10 @@ export default function TimerPanel({
     const id = setInterval(() => setBreakNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, [breakState]);
+  const needsYou = Boolean(breakState || conflict);
+  useEffect(() => {
+    onAttention?.(needsYou);
+  }, [needsYou, onAttention]);
   const breakLeftMs = breakState ? breakState.endsAt - breakNow : 0;
   const breakOver = !!breakState && breakLeftMs <= 0;
   useEffect(() => {

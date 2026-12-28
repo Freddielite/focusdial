@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = path.join(root, "dist-offline");
 
+process.env.FD_ONE_FILE = "1"; // vite.config.js: no separate library file
 await build({
   root,
   logLevel: "warn",

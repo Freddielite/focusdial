@@ -83,9 +83,15 @@ history; rotating is the fix, not deleting.
 The repo can't do this part - it's provider configuration. Do it once,
 then keep doing the drill.
 
-- **Nightly backups:** Supabase takes daily backups on paid plans
-  (Dashboard → Database → Backups). Confirm they're listed and how long
-  they're kept.
+- **Your own copy, weekly:** `bash scripts/backup.sh`. It saves the live
+  database to `~/focusdial-backups` on this computer and proves it: restores
+  it into a temporary database, counts every table against the live one, and
+  cleans up. It only reads from the live side. `backup.sh test <file>` tests an
+  older copy again. The file holds everyone's data: keep it private, and keep a
+  second copy somewhere else.
+- **Supabase's own backups:** look at Dashboard → Database → Backups. If
+  nothing is listed there, the project has none, and the copies above are all
+  there is. (Supabase's pages contradict each other about the free plan.)
 - **Point-in-time recovery** (for the `DELETE` without a `WHERE`): a
   Supabase add-on. Turn it on before you need it.
 - **Restore drill - quarterly, and after any schema change:** restore

@@ -15,14 +15,83 @@
   gap: 22px;
 }
 
-/* Next up (with its Start) comes right after the dial; the Start card for
-   anything else follows. While a session runs, the running card leads. */
-.fd-today-grid__main.has-next > .fd-nextup {
+/* What to do now leads. While a session runs it's in the dial's card, so that
+   one comes first then. */
+.fd-today-top {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.fd-today-top.is-running > .fd-dd {
   order: -1;
 }
 
-.fd-today-grid__main.is-running > .fd-session-card {
-  order: -2;
+/* The brain's line on the "now" card (BrainStatus). */
+.fd-now__status {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 16px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.fd-now__status:empty {
+  display: none;
+}
+
+.fd-now__lead,
+.fd-now__news {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.fd-now__lead {
+  font-weight: 600;
+}
+
+.fd-now__news {
+  color: var(--parchment-dim);
+}
+
+.fd-nextup__then-toggle {
+  align-self: flex-start;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--parchment-dim);
+  font: 600 14px/1.3 var(--font-body);
+  text-align: left;
+}
+
+/* The Start card stays in the page when closed: it also draws the running
+   session and the focus room. */
+.fd-start-panel.is-closed {
+  display: none;
+}
+
+/* Nothing to suggest: starting something is the next step. */
+.fd-today-grid.start-first > .fd-today-grid__side {
+  order: -1;
+}
+
+.fd-start-else {
+  width: 100%;
+  min-height: 52px;
+  border: 1.5px solid var(--line);
+  border-radius: 20px;
+  background: transparent;
+  color: var(--parchment);
+  font: 600 16px/1 var(--font-body);
+}
+
+.fd-today-insight {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
 }
 
 /* ---------- Day dial ---------- */

@@ -6,9 +6,9 @@ import { formatDuration, formatTimeOfDay } from "../format.js";
 import Sheet from "./Sheet.jsx";
 import { formatHour } from "../format.js";
 
-// The brain on Today (backend lib/brain.js): what it's aiming for, what's next,
-// and the last thing it did. Tapping "What I did" opens its whole log. Before
-// it's turned on, this is where that's offered.
+// The brain on Today (backend lib/brain.js), in three parts: BrainStatus at the
+// top of the "now" card, BrainMore under "More about today", and BrainOffer
+// before it's turned on.
 
 const HIDE_KEY = "focusdial-brain-offer-hidden";
 const hidden = () => {
@@ -257,62 +257,66 @@ function BrainLog({ brain, actions, corrections, onClose }) {
   );
 }
 
-export default function BrainCard({ brain, corrections = null, plan, doneSeconds = 0, running = false, actions, onStart, startingId = null }) {
-  const [open, setOpen] = useState(false);
+/** Before it's turned on, this is where that's offered: at the end of Today. */
+export function BrainOffer({ actions }) {
   const [offer, setOffer] = useState(() => !hidden());
   const [turning, setTurning] = useState(false);
+  if (!offer) return null;
+  return (
+    <section className="fd-card fd-brain" aria-label="Let the brain run your day">
+      <p className="fd-brain__lead">
+        Let the brain <em>run your day</em>.
+      </p>
+      <p className="fd-brain__body">
+        It sets a daily target, plans your day, reminds you when to start, and updates the plan when things change. It moves unfinished tasks to another day, which you can undo. You can take over any day.
+      </p>
+      <div className="fd-brain__actions">
+        <button
+          type="button"
+          className="fd-btn fd-btn--start"
+          disabled={turning}
+          onClick={async () => {
+            haptic("medium");
+            setTurning(true);
+            await actions.turnOn();
+            setTurning(false);
+          }}
+        >
+          {turning ? "Turning on…" : "Turn it on"}
+        </button>
+        <button
+          type="button"
+          className="fd-btn fd-btn--stop"
+          onClick={() => {
+            try {
+              localStorage.setItem(HIDE_KEY, "1");
+            } catch {
+              // it just asks again next time
+            }
+            setOffer(false);
+          }}
+        >
+          Not now
+        </button>
+      </div>
+    </section>
+  );
+}
+
+// How long the last thing it did stays on the card; after that it's in the log.
+const NEWS_MS = 2 * 3600000;
+
+/** The brain's part of the "now" card (NextUpCard.jsx): today's target and how
+ *  far you are, a question if it has one, and what it just changed. */
+export function BrainStatus({ brain, doneSeconds = 0, running = false, now, actions }) {
   const [answering, setAnswering] = useState(false);
   const [missed, setMissed] = useState(null); // just answered "No": ask why, once
-  if (!brain) return null;
-
-  if (!brain.on) {
-    if (!offer) return null;
-    return (
-      <section className="fd-card fd-brain" aria-label="Let the brain run your day">
-        <p className="fd-brain__lead">
-          Let the brain <em>run your day</em>.
-        </p>
-        <p className="fd-brain__body">
-          It sets a daily target, plans your day, reminds you when to start, and updates the plan when things change. It moves unfinished tasks to another day, which you can undo. You can take over any day.
-        </p>
-        <div className="fd-brain__actions">
-          <button
-            type="button"
-            className="fd-btn fd-btn--start"
-            disabled={turning}
-            onClick={async () => {
-              haptic("medium");
-              setTurning(true);
-              await actions.turnOn();
-              setTurning(false);
-            }}
-          >
-            {turning ? "Turning on…" : "Turn it on"}
-          </button>
-          <button
-            type="button"
-            className="fd-btn fd-btn--stop"
-            onClick={() => {
-              try {
-                localStorage.setItem(HIDE_KEY, "1");
-              } catch {
-                // it just asks again next time
-              }
-              setOffer(false);
-            }}
-          >
-            Not now
-          </button>
-        </div>
-      </section>
-    );
-  }
-
+  if (!brain?.on) return null;
   const { today } = brain;
   const inCharge = today && !today.paused && !today.closed;
   const done = doneSeconds / 60;
-  const next = inCharge && plan?.byBrain ? plan.blocks[0] : null;
-  const last = brain.log.find((e) => e.day === brain.day && ["replan", "move", "reached", "plan", "close"].includes(e.kind));
+  const reached = inCharge && (today.reached || done >= today.target);
+  const last = brain.log.find((e) => e.day === brain.day && ["replan", "move"].includes(e.kind) && now - new Date(e.at) < NEWS_MS);
   const ask = inCharge ? today.ask : null;
   const reply = async (yes) => {
     if (answering) return;
@@ -329,44 +333,27 @@ export default function BrainCard({ brain, corrections = null, plan, doneSeconds
     setMissed(null);
     await actions.explain(start, reason);
   };
-  const fresh = brain.review && Date.now() - new Date(brain.review.at).getTime() < REVIEW_SHOWN_MS;
-  const lead = brain.resting && !today ? (
-    <>
-      Rest day. {doneSeconds >= 60 ? <em>You did {formatDuration(doneSeconds)} anyway.</em> : <em>I&apos;ve planned nothing.</em>}
-    </>
-  ) : !today ? (
-    <>
-      Nothing planned <em>yet</em>.
-    </>
-  ) : today.paused ? (
-    <>
-      You&apos;re planning <em>today</em>.
-    </>
-  ) : today.closed ? (
-    <>
-      Today: <em>{formatDuration(Math.max(today.closed.done * 60, doneSeconds))}</em>.
-    </>
-  ) : today.reached || done >= today.target ? (
-    <>
-      Target reached: <em>{formatDuration(doneSeconds)}</em>.
-    </>
-  ) : (
-    <>
-      Today&apos;s target: <em>{formatDuration(today.target * 60)}</em>.
-    </>
-  );
+  const lead =
+    brain.resting && !today
+      ? doneSeconds >= 60
+        ? `Rest day. You did ${formatDuration(doneSeconds)} anyway.`
+        : "Rest day. Nothing planned."
+      : !today
+        ? null
+        : today.paused
+          ? "You're planning today."
+          : today.closed
+            ? `Today: ${formatDuration(Math.max(today.closed.done * 60, doneSeconds))}.`
+            : reached
+              ? `Target reached: ${formatDuration(doneSeconds)}.`
+              : `${formatDuration(doneSeconds)} of ${formatDuration(today.target * 60)} today`;
   return (
-    <section className="fd-card fd-brain" aria-label="The brain's plan for today">
-      <p className="fd-brain__lead">{lead}</p>
-      {inCharge && !today.reached && (
+    <div className="fd-now__status">
+      {lead && <p className="fd-now__lead">{lead}</p>}
+      {inCharge && !reached && (
         <div className="fd-brain__bar" role="img" aria-label={`${formatDuration(doneSeconds)} of ${formatDuration(today.target * 60)} done`}>
           <motion.span initial={false} animate={{ width: `${Math.min(100, (done / Math.max(1, today.target)) * 100)}%` }} transition={spring.fill} />
         </div>
-      )}
-      {today?.slump && !today.reached && inCharge && (
-        <p className="fd-brain__last">
-          You did about <strong>{formatDuration(today.slump.recent * 60)} a day</strong> last week, down from {formatDuration(today.slump.usual * 60)}. I kept today small.
-        </p>
       )}
       {missed && !running && (
         <div className="fd-brain__ask" role="group" aria-label="What got in the way?">
@@ -398,21 +385,23 @@ export default function BrainCard({ brain, corrections = null, plan, doneSeconds
           </div>
         </div>
       )}
-      {next && !running && (
-        <div className="fd-brain__next">
-          <span>
-            <small>{next.start <= Date.now() ? "Now" : `Next, ${formatTimeOfDay(next.start)}`}</small>
-            {next.title}, {next.minutes}m
-          </span>
-          <button type="button" className="fd-btn fd-btn--start fd-btn--sm" onClick={() => onStart(next)} disabled={startingId != null}>
-            {startingId === next.id ? "Starting…" : "Start"}
-          </button>
-        </div>
-      )}
-      {last && (
+      {last && !running && !ask && !missed && <p className="fd-now__news">{last.kind === "move" ? last.text : last.why || last.text}</p>}
+    </div>
+  );
+}
+
+/** The rest of it, under "More about today": the slump, the week, and the log. */
+export function BrainMore({ brain, corrections = null, actions }) {
+  const [open, setOpen] = useState(false);
+  if (!brain?.on) return null;
+  const { today } = brain;
+  const fresh = brain.review && Date.now() - new Date(brain.review.at).getTime() < REVIEW_SHOWN_MS;
+  return (
+    <section className="fd-card fd-brain" aria-label="What the brain is doing">
+      {today?.why && !today.closed && <p className="fd-brain__last">{today.why}</p>}
+      {today?.slump && !today.closed && (
         <p className="fd-brain__last">
-          <strong>{formatTimeOfDay(new Date(last.at).getTime())}</strong> {last.why || last.text}
-          {last.why && last.kind !== "plan" ? ` ${last.text}` : ""}
+          You did about <strong>{formatDuration(today.slump.recent * 60)} a day</strong> last week, down from {formatDuration(today.slump.usual * 60)}. I kept today small.
         </p>
       )}
       <Week week={brain.week} />
