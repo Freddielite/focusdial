@@ -577,6 +577,7 @@ final class SessionNotifier {
     // ---------- helpers ----------
 
     static String qualityLabel(String q) {
+        if ("great".equals(q)) return "Great";
         if ("focused".equals(q)) return "Focused";
         if ("distracted".equals(q)) return "Distracted";
         if ("neutral".equals(q)) return "Okay";

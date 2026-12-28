@@ -168,6 +168,7 @@ async function fetchBusyBetween(authClient, calendarId, from, to) {
     timeMax: to.toISOString(),
     singleEvents: true,
     orderBy: "startTime",
+    maxResults: 2500,
   });
   const events = data.items || [];
   if (events.length === 0) return [];

@@ -26,6 +26,7 @@ const BOOLEAN_FIELDS = [
   "streak_recovery_grace_enabled",
   "skip_breaks",
   "brain_enabled",
+  "checkin_enabled",
 ];
 
 settingsRouter.get("/settings", async (req, res) => {

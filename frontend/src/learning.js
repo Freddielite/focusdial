@@ -473,5 +473,11 @@ export const signatureFor = {
   stopPoint: (s) => (s ? String(s.after) : null),
   distractions: (d) => (d ? `${d.tag?.name ?? "-"}:${d.minute ? Math.round(d.minute.at / 10) : "-"}`.slice(0, 120) : null),
   dayStart: (e) => (e ? String(e.hour) : null),
+  checkins: (c) => (c ? `${c.what}:${c.best.key}` : null),
+  meetings: (m) => (m ? m.best.key : null),
+  device: (d) => (d ? d.best.key : null),
+  greatPart: (g) => (g ? g.part.key : null),
+  pullApps: (a) => (a ? a.app.slice(0, 120) : null),
+  missReason: (x) => (x ? x.key : null),
   lengthToday: (l) => (l ? `${l.dayKey}:${l.minutes}` : null),
 };

@@ -236,7 +236,7 @@ export function lengthIsTarget(sessions) {
 // What a session says about focus quality, or null if nothing. targeted: the
 // person treats the planned length as a target (lengthIsTarget).
 export function qualityLabel(s, targeted = true) {
-  if (s.quality === "focused") return { y: 1, w: 1, kind: "rating" };
+  if (s.quality === "focused" || s.quality === "great") return { y: 1, w: 1, kind: "rating" };
   if (s.quality === "neutral" || s.quality === "distracted") return { y: 0, w: 1, kind: "rating" };
   // Before the planned-length check: finishing the clock while being pulled
   // away twice is still a distracted session.

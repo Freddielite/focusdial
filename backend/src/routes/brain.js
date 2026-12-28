@@ -1,6 +1,6 @@
 import { asyncRouter } from "../lib/asyncRouter.js";
 import { pool } from "../db.js";
-import { answer, brainState, step, undo } from "../lib/brain.js";
+import { REASONS, answer, brainState, explain, step, undo } from "../lib/brain.js";
 import { log } from "../lib/log.js";
 import { localDateISO, shiftToLocal } from "../lib/time.js";
 import { scheduleRetrain } from "../lib/modelTraining.js";
@@ -10,6 +10,7 @@ import { scheduleRetrain } from "../lib/modelTraining.js";
 //   GET  /brain            look at the day now, act if needed, and say how it stands
 //   PUT  /brain/today      { paused } step back for today, or take over again
 //   POST /brain/answer     { start, yes } "did you do it without the timer?"
+//   POST /brain/reason     { start, reason } why it didn't happen, after a no
 //   POST /brain/next       { session_id, choice, offered, reached } tapped at "What next?"
 //   POST /brain/undo/:id   put one of its changes back
 export const brainRouter = asyncRouter();
@@ -54,6 +55,13 @@ brainRouter.post("/brain/answer", async (req, res) => {
   if (typeof start !== "string" || Number.isNaN(Date.parse(start)) || typeof yes !== "boolean") return res.status(400).json({ error: "start and yes are required" });
   if (!(await answer(req.userId, await settingsOf(req.userId), start, yes))) return res.status(409).json({ error: "that time is already logged" });
   if (yes) scheduleRetrain(req.userId);
+  res.json(await current(req.userId));
+});
+
+brainRouter.post("/brain/reason", async (req, res) => {
+  const { start, reason } = req.body || {};
+  if (typeof start !== "string" || Number.isNaN(Date.parse(start)) || !REASONS.includes(reason)) return res.status(400).json({ error: `start and one of ${REASONS.join(", ")} are required` });
+  if (!(await explain(req.userId, start, reason))) return res.status(409).json({ error: "that session isn't there any more" });
   res.json(await current(req.userId));
 });
 

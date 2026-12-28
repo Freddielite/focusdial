@@ -1,5 +1,19 @@
 # FocusDial upgrade: what changed
 
+## Round 22: asking why (push; new APK only for the app names)
+
+- **Morning check-in** on Today: sleep and energy, two taps, until 2 PM. Skip a day, or
+  turn it off in Settings, Focus goals.
+- **"What got in the way?"** after "No" to "Did you do Dev?": four answers, or skip.
+- **"Great"**, a fourth rating above Focused. It counts as focused in every old number.
+- **Tasks put off 3 times or more** are asked about: start smaller, drop it, or keep it.
+- **New on You**, each correctable, only when it's clear: sleep or energy and what gets
+  done, days with 2 hours of meetings, why sessions are missed, when great sessions
+  come, phone or computer, and which app pulls you away most.
+- **Android (new APK):** the "back to work" card also sends which app it was, always one
+  picked in Settings.
+- Migration 028 runs by itself.
+
 ## Round 21: the Week map (push only)
 
 - **The Consistency card now zooms**: Week, 4 weeks, 12 weeks. Week shows each day by

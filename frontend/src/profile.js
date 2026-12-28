@@ -28,10 +28,11 @@ import {
 import { computeWeekdayCapacity } from "./capacity.js";
 import { computeTagEstimateStats } from "./priorityEngine.js";
 import { computeRhythmShift } from "./learning.js";
+import { isFocused } from "./quality.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const QUALITY_WEIGHT = { focused: 1.25, neutral: 1, distracted: 0.6 };
+const QUALITY_WEIGHT = { great: 1.4, focused: 1.25, neutral: 1, distracted: 0.6 };
 
 function confidenceFor(n, medium, high) {
   return n >= high ? "high" : n >= medium ? "medium" : "low";
@@ -121,7 +122,7 @@ export function computeSweetSpot(sessions, now) {
         const m = durationSeconds(s) / 60;
         return m >= lo && m < hi;
       });
-      const focused = inBand.filter((s) => s.quality === "focused").length;
+      const focused = inBand.filter((s) => isFocused(s.quality)).length;
       return { lo, hi, n: inBand.length, rate: inBand.length ? focused / inBand.length : 0, items: inBand };
     });
     const eligible = bands.filter((b) => b.n >= 5);
@@ -129,7 +130,7 @@ export function computeSweetSpot(sessions, now) {
       let best = eligible[0];
       for (const b of eligible) if (b.rate >= best.rate) best = b;
       const longer = rated.filter((s) => durationSeconds(s) / 60 >= best.hi);
-      const longerRate = longer.length >= 5 ? longer.filter((s) => s.quality === "focused").length / longer.length : null;
+      const longerRate = longer.length >= 5 ? longer.filter((s) => isFocused(s.quality)).length / longer.length : null;
       return {
         minutes: round5(median(best.items.map((s) => durationSeconds(s) / 60))),
         basis: "ratings",
@@ -187,7 +188,7 @@ export function computePeakWindow(sessions, now) {
     const h = new Date(s.started_at).getHours();
     return h === bestStart || h === (bestStart + 1) % 24;
   };
-  const rate = (l) => l.filter((s) => s.quality === "focused").length / l.length;
+  const rate = (l) => l.filter((s) => isFocused(s.quality)).length / l.length;
   const inRated = recent.filter((s) => s.quality && inside(s));
   const outRated = recent.filter((s) => s.quality && !inside(s));
   const comparable = inRated.length >= 4 && outRated.length >= 4;
@@ -304,7 +305,7 @@ function inRange(s, fromMs, toMs) {
 function focusedRate(list) {
   const rated = list.filter((s) => s.quality);
   if (rated.length < 6) return null;
-  return rated.filter((s) => s.quality === "focused").length / rated.length;
+  return rated.filter((s) => isFocused(s.quality)).length / rated.length;
 }
 
 // ---------------------------------------------------------------------

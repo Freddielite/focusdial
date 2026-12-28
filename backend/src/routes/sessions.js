@@ -150,7 +150,7 @@ sessionsRouter.post("/sessions/start", async (req, res) => {
   }
 });
 
-const QUALITY_VALUES = ["focused", "neutral", "distracted"];
+const QUALITY_VALUES = ["great", "focused", "neutral", "distracted"];
 // ~10 years of heavy daily use; payload stays a few MB.
 const HISTORY_LIMIT = 20000;
 
@@ -168,7 +168,7 @@ function isFuture(isoString) {
 sessionsRouter.post("/sessions/:id/stop", async (req, res) => {
   const { note, quality, ended_at } = req.body || {};
   if (quality && !QUALITY_VALUES.includes(quality)) {
-    return res.status(400).json({ error: "quality must be focused, neutral, or distracted" });
+    return res.status(400).json({ error: "quality must be great, focused, neutral, or distracted" });
   }
   // Offline replay: stopped with no connection, sent later with the real
   // stop time. Never before the session started (GREATEST below).
@@ -204,7 +204,7 @@ sessionsRouter.post("/sessions/:id/stop", async (req, res) => {
 sessionsRouter.post("/sessions/:id/quality", async (req, res) => {
   const quality = req.body?.quality ?? null;
   if (quality !== null && !QUALITY_VALUES.includes(quality)) {
-    return res.status(400).json({ error: "quality must be focused, neutral, distracted, or null" });
+    return res.status(400).json({ error: "quality must be great, focused, neutral, distracted, or null" });
   }
   const { rows } = await pool.query(
     `UPDATE sessions SET quality = $3, updated_at = now() WHERE id = $1 AND user_id = $2
@@ -222,15 +222,18 @@ sessionsRouter.post("/sessions/:id/quality", async (req, res) => {
 // Allowed on a session that has just ended too: the card can fire in the
 // seconds around Stop. Capped by the column's CHECK (1000).
 sessionsRouter.post("/sessions/:id/pulled-away", async (req, res) => {
+  // Which app it was, one the person picked for this; older APKs don't say.
+  const app = typeof req.body?.app === "string" ? req.body.app.trim().slice(0, 60) : "";
   const { rows } = await pool.query(
     // pulled_minutes: how far into the session it was, for the first 50.
     `UPDATE sessions SET pulled_away = LEAST(pulled_away + 1, 1000), updated_at = now(),
             pulled_minutes = CASE WHEN cardinality(pulled_minutes) < 50
               THEN pulled_minutes || LEAST(1440, GREATEST(0, floor(EXTRACT(EPOCH FROM LEAST(now(), COALESCE(ended_at, now())) - started_at) / 60)))::smallint
-              ELSE pulled_minutes END
+              ELSE pulled_minutes END,
+            pulled_apps = CASE WHEN $3::text <> '' AND cardinality(pulled_apps) < 50 THEN pulled_apps || $3::text ELSE pulled_apps END
      WHERE id = $1 AND user_id = $2
-     RETURNING id, pulled_away, pulled_minutes`,
-    [req.params.id, req.userId]
+     RETURNING id, pulled_away, pulled_minutes, pulled_apps`,
+    [req.params.id, req.userId, app]
   );
   if (rows.length === 0) return res.status(404).json({ error: "session not found" });
   res.json(rows[0]);
@@ -327,7 +330,7 @@ sessionsRouter.post("/sessions", async (req, res) => {
     return res.status(400).json({ error: "ended_at must be after started_at" });
   }
   if (quality && !QUALITY_VALUES.includes(quality)) {
-    return res.status(400).json({ error: "quality must be focused, neutral, or distracted" });
+    return res.status(400).json({ error: "quality must be great, focused, neutral, or distracted" });
   }
   try {
     const { rows } = await pool.query(
@@ -373,7 +376,7 @@ sessionsRouter.post("/sessions", async (req, res) => {
 sessionsRouter.get("/sessions/history", async (req, res) => {
   try {
     const { rows } = await pool.query(
-      `SELECT s.id, s.tag_id, s.task_id, s.started_at, s.ended_at, s.source, s.quality, s.note, s.planned_minutes, s.extended_minutes, s.pulled_away, s.pulled_minutes,
+      `SELECT s.id, s.tag_id, s.task_id, s.started_at, s.ended_at, s.source, s.quality, s.note, s.planned_minutes, s.extended_minutes, s.pulled_away, s.pulled_minutes, s.pulled_apps, s.device_name,
               s.paused_at, s.paused_left,
               t.name AS tag_name, t.color AS tag_color, tk.title AS task_title
        FROM sessions s LEFT JOIN tags t ON t.id = s.tag_id LEFT JOIN tasks tk ON tk.id = s.task_id
@@ -551,7 +554,7 @@ sessionsRouter.get("/sessions", async (req, res) => {
   const includeTotal = req.query.count !== "0";
 
   if (req.query.quality && !QUALITY_VALUES.includes(req.query.quality)) {
-    return res.status(400).json({ error: "quality must be focused, neutral, or distracted" });
+    return res.status(400).json({ error: "quality must be great, focused, neutral, or distracted" });
   }
 
   const { where, params, hasDateFilter } = buildSessionFilters(req);
@@ -591,7 +594,7 @@ sessionsRouter.get("/sessions", async (req, res) => {
           `SELECT
              COALESCE(SUM(EXTRACT(EPOCH FROM (s.ended_at - s.started_at))), 0) AS total_seconds,
              COUNT(*) AS session_count,
-             COUNT(*) FILTER (WHERE s.quality = 'focused') AS focused_count,
+             COUNT(*) FILTER (WHERE s.quality IN ('great', 'focused')) AS focused_count,
              COUNT(*) FILTER (WHERE s.quality IS NOT NULL) AS rated_count
            ${SESSIONS_JOIN}
            WHERE ${where}`,
@@ -663,7 +666,7 @@ sessionsRouter.patch("/sessions/:id", async (req, res) => {
     return res.status(400).json({ error: "ended_at cannot be in the future" });
   }
   if (hasQualityField && quality && !QUALITY_VALUES.includes(quality)) {
-    return res.status(400).json({ error: "quality must be focused, neutral, distracted, or null" });
+    return res.status(400).json({ error: "quality must be great, focused, neutral, distracted, or null" });
   }
   // Check the *resulting* pair, not just the fields that were sent:
   // sending only ended_at (or only started_at) used to skip the check

@@ -1,3 +1,4 @@
+import { QUALITY_OPTIONS } from "../quality.js";
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { spring } from "../motion.js";
@@ -35,11 +36,6 @@ function initialStartValue() {
   return toLocalInputValue(new Date(Date.now() - 30 * 60 * 1000));
 }
 
-const QUALITY_OPTIONS = [
-  { value: "focused", label: "Focused" },
-  { value: "neutral", label: "Neutral" },
-  { value: "distracted", label: "Distracted" },
-];
 
 // `open`/`onOpenChange` make the form controllable from outside - the
 // Today screen's session card has its own "Backfill a past session"

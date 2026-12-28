@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { spring, haptic } from "../motion.js";
+import { REASONS } from "../whys.js";
 import { formatDuration, formatTimeOfDay } from "../format.js";
 import Sheet from "./Sheet.jsx";
 import { formatHour } from "../format.js";
@@ -261,6 +262,7 @@ export default function BrainCard({ brain, corrections = null, plan, doneSeconds
   const [offer, setOffer] = useState(() => !hidden());
   const [turning, setTurning] = useState(false);
   const [answering, setAnswering] = useState(false);
+  const [missed, setMissed] = useState(null); // just answered "No": ask why, once
   if (!brain) return null;
 
   if (!brain.on) {
@@ -316,8 +318,16 @@ export default function BrainCard({ brain, corrections = null, plan, doneSeconds
     if (answering) return;
     haptic("light");
     setAnswering(true);
-    await actions.answer(ask.start, yes);
+    const about = ask;
+    const saved = await actions.answer(about.start, yes);
+    if (saved && !yes) setMissed(about);
     setAnswering(false);
+  };
+  const explain = async (reason) => {
+    haptic("light");
+    const { start } = missed;
+    setMissed(null);
+    await actions.explain(start, reason);
   };
   const fresh = brain.review && Date.now() - new Date(brain.review.at).getTime() < REVIEW_SHOWN_MS;
   const lead = brain.resting && !today ? (
@@ -358,7 +368,22 @@ export default function BrainCard({ brain, corrections = null, plan, doneSeconds
           You did about <strong>{formatDuration(today.slump.recent * 60)} a day</strong> last week, down from {formatDuration(today.slump.usual * 60)}. I kept today small.
         </p>
       )}
-      {ask && !running && (
+      {missed && !running && (
+        <div className="fd-brain__ask" role="group" aria-label="What got in the way?">
+          <p>What got in the way?</p>
+          <div className="fd-brain__reasons">
+            {REASONS.map((x) => (
+              <button key={x.key} type="button" onClick={() => explain(x.key)}>
+                {x.label}
+              </button>
+            ))}
+          </div>
+          <button type="button" className="fd-record__toggle" onClick={() => setMissed(null)}>
+            Skip
+          </button>
+        </div>
+      )}
+      {ask && !missed && !running && (
         <div className="fd-brain__ask" role="group" aria-label="Did you work without the timer?">
           <p>
             Did you do <strong>{ask.title}</strong> from {formatTimeOfDay(new Date(ask.start).getTime())} to {formatTimeOfDay(new Date(ask.start).getTime() + ask.minutes * 60000)}?

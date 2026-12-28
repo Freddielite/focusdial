@@ -290,6 +290,10 @@ export const getSessionHistory = () => apiFetch("/sessions/history");
 export const sessionsExportUrl = (format) => `${BASE_URL}/sessions/export?format=${format}`;
 
 export const getGoogleAuthStatus = () => apiFetch("/auth/google/status");
+export const getCalendarLoad = () => apiFetch("/calendar/load");
+export const listCheckins = () => apiFetch("/checkins");
+export const saveCheckin = (day, answer) => apiFetch(`/checkins/${day}`, { method: "PUT", body: JSON.stringify(answer) });
+export const explainMissed = (start, reason) => apiFetch("/brain/reason", { method: "POST", body: JSON.stringify({ start, reason }) });
 export const getTodayBusyBlocks = () => apiFetch("/calendar/today-busy");
 export const getWeekBusyBlocks = (from, to) => apiFetch(`/calendar/week-busy?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`);
 // Not an apiFetch call - this is a full-page redirect to Google's

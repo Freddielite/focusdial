@@ -4,6 +4,7 @@
 // Tests: test/insight-lead.test.js.
 
 import { splitSessionByLocalHour } from "./analytics.js";
+import { isFocused } from "./quality.js";
 
 const DAY_MS = 86400000;
 const MIN_WEEK_SECONDS = 3 * 3600;
@@ -36,7 +37,7 @@ export function qualityByWindow(sessions, peak, now = new Date()) {
     if (!s.quality || new Date(s.started_at).getTime() < since) continue;
     const b = side[hourIn(peak, new Date(s.started_at).getHours()) ? "in" : "out"];
     b.n += 1;
-    if (s.quality === "focused") b.good += 1;
+    if (isFocused(s.quality)) b.good += 1;
   }
   if (side.in.n < MIN_RATED || side.out.n < MIN_RATED) return null;
   return { inPct: (side.in.good / side.in.n) * 100, outPct: (side.out.good / side.out.n) * 100 };

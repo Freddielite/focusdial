@@ -129,6 +129,9 @@ tasksRouter.patch("/tasks/:id", async (req, res) => {
   const hasEstimateField = Object.prototype.hasOwnProperty.call(body, "estimate_minutes");
   const hasDueDateField = Object.prototype.hasOwnProperty.call(body, "due_date");
 
+  // "Keep it" on a task that was put off often: start counting again.
+  const keep = body.moved_count === 0;
+
   const client = await pool.connect();
   let task;
   let spawnedDeadline = null;
@@ -154,6 +157,8 @@ tasksRouter.patch("/tasks/:id", async (req, res) => {
          recurrence = CASE WHEN $11 AND $4::date IS NULL THEN 'none' ELSE COALESCE($6, recurrence) END,
          tag_id = CASE WHEN $7 THEN $8 ELSE tag_id END,
          estimate_minutes = CASE WHEN $9 THEN $10 ELSE estimate_minutes END,
+         -- Put off: an open task's date moved to a later one.
+         moved_count = CASE WHEN $12 THEN 0 WHEN $11 AND status = 'open' AND COALESCE($5, 'open') = 'open' AND $4::date > due_date THEN moved_count + 1 ELSE moved_count END,
          last_touched_at = now(),
          updated_at = now()
        WHERE id = $1 AND user_id = $2 RETURNING *`,
@@ -169,6 +174,7 @@ tasksRouter.patch("/tasks/:id", async (req, res) => {
         hasEstimateField,
         estimate_minutes ? Math.round(estimate_minutes) : null,
         hasDueDateField,
+        keep,
       ]
     );
     task = rows[0];

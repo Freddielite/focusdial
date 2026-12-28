@@ -11,7 +11,7 @@ export const SCORE_WINDOW = 20;
 const real = (row) => (new Date(row.ended_at) - new Date(row.started_at)) / 60000 >= REAL_SESSION_MINUTES;
 export function focusOutcome(row) {
   if (!real(row)) return null;
-  return row.quality ? row.quality === "focused" : null;
+  return row.quality ? row.quality === "focused" || row.quality === "great" : null;
 }
 export function finishOutcome(row) {
   if (!row.predicted_minutes || !row.planned_minutes || !real(row)) return null;

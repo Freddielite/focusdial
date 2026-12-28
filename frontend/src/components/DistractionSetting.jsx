@@ -68,7 +68,7 @@ export default function DistractionSetting({ Row, Toggle }) {
     <>
       <Row
         title="Gentle distraction blocking"
-        desc="During a session, opening an app you pick shows how long you've been focusing, with two buttons: Back to work, or Take 5 minutes. It only runs while a session is running."
+        desc="During a session, opening an app you pick shows how long you've been focusing, with two buttons: Back to work, or Take 5 minutes. It only runs while a session is running, and notes which of those apps it was, so You can tell you."
       >
         <Toggle checked={on} onChange={change} label="Gentle distraction blocking" />
       </Row>

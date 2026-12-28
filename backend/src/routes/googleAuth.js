@@ -169,6 +169,22 @@ googleAuthRouter.get("/calendar/week-busy", async (req, res) => {
   }
 });
 
+// When there were meetings in the last eight weeks, without their titles: only to
+// compare busy days with quiet ones (frontend whys.js).
+const LOAD_MS = 56 * 86400000;
+googleAuthRouter.get("/calendar/load", async (req, res) => {
+  if (!googleConfigured) return res.json({ connected: false, events: [] });
+  try {
+    const authClient = await getAuthedClient(req.userId);
+    if (!authClient) return res.json({ connected: false, events: [] });
+    const blocks = await fetchBusyBlocks(req.userId, authClient, new Date(Date.now() - LOAD_MS), new Date());
+    res.json({ connected: true, events: blocks.map(({ start, end }) => ({ start, end })) });
+  } catch (err) {
+    log.error("failed to fetch past calendar events", { message: err.message });
+    res.json({ connected: true, events: [], error: "calendar_unavailable" });
+  }
+});
+
 googleAuthRouter.get("/calendar/today-busy", async (req, res) => {
   if (!googleConfigured) return res.json({ connected: false, blocks: [] });
   try {

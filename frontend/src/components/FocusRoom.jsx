@@ -1,3 +1,4 @@
+import { QUALITY_OPTIONS } from "../quality.js";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useAnimationControls } from "framer-motion";
@@ -113,11 +114,6 @@ function bigClock(totalSeconds) {
   return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
 }
 
-const QUALITY_OPTIONS = [
-  { value: "focused", label: "Focused" },
-  { value: "neutral", label: "Neutral" },
-  { value: "distracted", label: "Distracted" },
-];
 
 function NextMove({ move, breakMinutes, busy, onMove }) {
   const { next, pick, why } = move;

@@ -910,6 +910,9 @@ export default function SettingsView({
           >
             <Toggle checked={settings?.brain_enabled === true} onChange={(v) => onUpdateSetting("brain_enabled", v)} label="Let the brain run my day" />
           </Row>
+          <Row title="Morning check-in" desc="Two quick taps on Today: how you slept and your energy. After a few weeks, You shows if they go with your good days.">
+            <Toggle checked={settings?.checkin_enabled !== false} onChange={(v) => onUpdateSetting("checkin_enabled", v)} label="Morning check-in" />
+          </Row>
           <DailyGoalRow settings={settings} onUpdateSetting={onUpdateSetting} />
           <Row title="Rest day" desc="A day off that doesn't break your streak, even with nothing logged.">
             <Dropdown

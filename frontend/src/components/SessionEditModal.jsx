@@ -1,3 +1,4 @@
+import { QUALITY_OPTIONS } from "../quality.js";
 import { useState } from "react";
 import { motion } from "framer-motion";
 import { updateSession } from "../api.js";
@@ -5,11 +6,6 @@ import { toLocalInputValue } from "../format.js";
 import Dropdown from "./Dropdown.jsx";
 import { DateTimePicker } from "./DateTimeField.jsx";
 
-const QUALITY_OPTIONS = [
-  { value: "focused", label: "Focused" },
-  { value: "neutral", label: "Neutral" },
-  { value: "distracted", label: "Distracted" },
-];
 
 // Inline edit form for a session row -- tag/start/end/note/quality,
 // pre-filled from the session being edited. Expands within the row

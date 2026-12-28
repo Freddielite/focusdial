@@ -366,7 +366,7 @@ final class DistractionGuard {
             wm.addView(root, lp);
             overlay = root;
             overlayPackage = pkg;
-            reportPulledAway(s);
+            reportPulledAway(s, labelOf(ctx, pkg));
         } catch (Throwable t) {
             overlay = null; // couldn't draw it: carry on, try again on the next entry
             overlayPackage = null;
@@ -380,16 +380,18 @@ final class DistractionGuard {
      * the main thread, with a couple of retries because the free backend can
      * be asleep; a count that never gets through is simply lost.
      */
-    private static void reportPulledAway(final SessionNotifier.Session s) {
+    private static void reportPulledAway(final SessionNotifier.Session s, final String app) {
         if (s.id == null || s.apiBase == null) return;
         final String url = s.apiBase + "/sessions/" + s.id + "/pulled-away";
         final String cookie = SessionApi.cookieFor(s.apiBase);
+        // Which app it was: always one the person picked in Settings.
+        final String body = "That app".equals(app) ? "{}" : "{\"app\":" + org.json.JSONObject.quote(app) + "}";
         new Thread(new Runnable() {
             @Override
             public void run() {
                 for (int attempt = 0; attempt < 3; attempt++) {
                     try {
-                        SessionApi.Response r = SessionApi.post(url, "{}", cookie);
+                        SessionApi.Response r = SessionApi.post(url, body, cookie);
                         if (r.code < 500) return; // counted, or a refusal that retrying won't fix
                     } catch (Throwable ignored) {
                         // offline or waking up: try again shortly

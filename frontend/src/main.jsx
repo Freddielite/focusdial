@@ -22,6 +22,7 @@ import "./App.css";
 import "./styles/upgrade.css";
 import "./styles/dial.css";
 import "./styles/weekmap.css";
+import "./styles/whys.css";
 
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>

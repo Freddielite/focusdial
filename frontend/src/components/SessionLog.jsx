@@ -1,3 +1,4 @@
+import { QUALITY_LABEL } from "../quality.js";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { formatDuration } from "../format.js";
@@ -30,7 +31,6 @@ function SwipeTrashIcon() {
 // category accent otherwise (matches how budget cards use their own
 // per-item color instead of one flat category color).
 
-export const QUALITY_LABEL = { focused: "Focused", neutral: "Neutral", distracted: "Distracted" };
 const PAGE_SIZE = 10;
 
 // DatePicker works in local "YYYY-MM-DD" strings; the backend wants a

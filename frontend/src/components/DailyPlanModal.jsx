@@ -51,7 +51,7 @@ export default function DailyPlanModal({
   );
 
   const todayQuality = useMemo(() => {
-    const counts = { focused: 0, neutral: 0, distracted: 0 };
+    const counts = { great: 0, focused: 0, neutral: 0, distracted: 0 };
     for (const s of todaySessions || []) {
       if (s.quality && counts[s.quality] != null) counts[s.quality] += 1;
     }

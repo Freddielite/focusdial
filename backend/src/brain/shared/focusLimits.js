@@ -5,6 +5,7 @@
 // Tests: test/focus-limits.test.js.
 
 import { localDayKey } from "./learning.js";
+import { isFocused } from "./quality.js";
 
 const DAY_MS = 86400000;
 const WINDOW_DAYS = 90;
@@ -29,7 +30,7 @@ export function learnStopPoint(history = [], now = new Date()) {
   const rated = [];
   for (const [day, list] of byDay) {
     list.sort((a, b) => new Date(a.started_at) - new Date(b.started_at));
-    list.forEach((s, i) => s.quality && rated.push({ day, nth: i + 1, good: s.quality === "focused" ? 1 : 0 }));
+    list.forEach((s, i) => s.quality && rated.push({ day, nth: i + 1, good: isFocused(s.quality) ? 1 : 0 }));
   }
   let best = null;
   for (let k = 1; k <= 8; k++) {

@@ -9,7 +9,7 @@ const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
 const COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const RECURRENCES = new Set(["none", "daily", "weekly", "monthly"]);
-const QUALITIES = new Set(["focused", "neutral", "distracted"]);
+const QUALITIES = new Set(["great", "focused", "neutral", "distracted"]);
 
 const ID_RESOURCES = new Set(["tags", "sessions", "budgets", "deadlines", "reminders", "tasks"]);
 const LITERAL_SEGMENTS = new Set(["running", "start", "history", "export", "completed"]);
@@ -97,7 +97,7 @@ function checkBody(req, resource) {
   if (isPresent(body.recurrence) && !RECURRENCES.has(body.recurrence)) {
     return "recurrence must be none, daily, weekly, or monthly";
   }
-  if (isPresent(body.quality) && !QUALITIES.has(body.quality)) return "quality must be focused, neutral, or distracted";
+  if (isPresent(body.quality) && !QUALITIES.has(body.quality)) return "quality must be great, focused, neutral, or distracted";
   if (isPresent(body.color) && (typeof body.color !== "string" || !COLOR_RE.test(body.color))) {
     return "color must be a hex color like #E0A93D";
   }

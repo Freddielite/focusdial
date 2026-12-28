@@ -4,6 +4,7 @@
 // on GET /sessions/history in the backend for why (timezone correctness).
 import { formatDuration, endOfLocalDate, formatHourRange } from "./format.js";
 import { computeCapacityPace } from "./capacity.js";
+import { isFocused } from "./quality.js";
 
 // Formats a decimal-hours number the same "Xh Ym" way session durations
 // are shown elsewhere (formatDuration works in seconds), instead of a
@@ -852,7 +853,7 @@ function qualityRate(sessions) {
   for (const s of sessions) {
     if (!s.quality) continue;
     rated += 1;
-    if (s.quality === "focused") focused += 1;
+    if (isFocused(s.quality)) focused += 1;
   }
   return { focused, rated, ratePct: rated > 0 ? (focused / rated) * 100 : null };
 }
@@ -1028,7 +1029,7 @@ export function computeMilestones(sessions, restDayOfWeek = null, graceEnabled =
 // How much a rated session counts toward "your best hour". Gentle on
 // purpose: ratings refine the answer, they don't override how much you
 // actually worked then.
-const QUALITY_WEIGHT = { focused: 1.25, neutral: 1, distracted: 0.6 };
+const QUALITY_WEIGHT = { great: 1.4, focused: 1.25, neutral: 1, distracted: 0.6 };
 
 // Splits a session into the local clock hours it covers:
 // [{ hour: 0-23, seconds }]. Walks hour boundaries with setHours so a DST
@@ -1118,7 +1119,7 @@ export function computeSummary(sessions, restDayOfWeek = null, graceEnabled = fa
     if (s.quality) {
       const bucket = hourlyQuality[started.getHours()];
       bucket.rated += 1;
-      if (s.quality === "focused") bucket.focused += 1;
+      if (isFocused(s.quality)) bucket.focused += 1;
     }
 
     const tagKey = s.tag_id || "untagged";

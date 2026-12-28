@@ -100,6 +100,12 @@ const CORRECTED_LABEL = {
   stopPoint: "when your focus dips",
   distractions: "what pulls you away",
   dayStart: "early days holding more focus",
+  checkins: "what sleep and energy do",
+  meetings: "what meetings do",
+  device: "phone or computer",
+  greatPart: "when your great sessions come",
+  pullApps: "which app pulls you away",
+  missReason: "why sessions are missed",
 };
 
 export default function YouView({ profile, userName, learned = null }) {
@@ -360,6 +366,81 @@ export default function YouView({ profile, userName, learned = null }) {
       />
     );
   }
+
+  // ---- What goes with good and bad days (whys.js) ----
+  const w = learned?.whys || {};
+  const why = (key, value, statement, evidence) => {
+    if (shows(key, value)) learning.push(<Note key={key} onCorrect={correct(key, value)} statement={statement(value)} evidence={evidence(value)} />);
+  };
+  const t = (m) => formatDuration(m * 60);
+  const STATE = { sleep: ["a bad night", "an OK night", "a good night"], energy: ["low-energy mornings", "OK mornings", "high-energy mornings"] };
+  why(
+    "checkins",
+    w.checkins,
+    (c) => (
+      <>
+        You get the most done {c.what === "sleep" ? "after" : "on"} <em>{STATE[c.what][c.best.key - 1]}</em>.
+      </>
+    ),
+    (c) => `About ${t(c.best.minutes)} a day, against ${t(c.worst.minutes)} ${c.what === "sleep" ? "after" : "on"} ${STATE[c.what][c.worst.key - 1]} · ${c.best.n + c.worst.n} days`
+  );
+  why(
+    "meetings",
+    w.meetings,
+    (m) => (
+      <>
+        You focus {m.best.key === "light" ? "less" : "more"} on days with <em>2 hours of meetings or more</em>.
+      </>
+    ),
+    (m) => {
+      const [heavy, light] = m.best.key === "heavy" ? [m.best, m.worst] : [m.worst, m.best];
+      return `About ${t(heavy.minutes)} on those days, ${t(light.minutes)} on the others · ${heavy.n} and ${light.n} weekdays in 8 weeks`;
+    }
+  );
+  why(
+    "missReason",
+    w.missReason,
+    (x) => (
+      <>
+        When you miss a session, it&apos;s mostly because <em>{x.text}</em>.
+      </>
+    ),
+    (x) => `${x.count} of ${x.n} times. ${x.tip}`
+  );
+  why(
+    "greatPart",
+    w.greatPart,
+    (g) => (
+      <>
+        Your great sessions come mostly <em>{g.part.key === "night" ? "at night" : `in the ${g.part.name}`}</em>.
+      </>
+    ),
+    (g) => `${g.great} of ${g.n} rated Great then, ${g.others.great} of ${g.others.n} at other times`
+  );
+  why(
+    "device",
+    w.device,
+    (d) => (
+      <>
+        Sessions started on your <em>{d.best.key}</em> go better.
+      </>
+    ),
+    (d) => {
+      const say = (x) => `${x.key}: ${x.focused} of ${x.n} focused${x.great ? `, ${x.great} great` : ""}`;
+      return `By your ratings. ${say(d.best)[0].toUpperCase()}${say(d.best).slice(1)} · ${say(d.worst)}`;
+    }
+  );
+  why(
+    "pullApps",
+    w.pullApps,
+    (a) => (
+      <>
+        <em>{a.app}</em> pulls you away the most.
+      </>
+    ),
+    (a) => `${a.count} of ${a.n} times in the last 60 days`
+  );
+  if (w.waiting?.length) learning.push(<Note key="why-waiting" statement={<>I&apos;m still learning <em>why some days go better</em>.</>} evidence={w.waiting.join(" · ")} />);
 
   if (shows("peakWindow", peakWindow)) {
     notes.push(

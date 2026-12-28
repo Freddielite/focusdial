@@ -3,7 +3,7 @@ import GrowModal from "./GrowModal.jsx";
 import { AnimatePresence } from "framer-motion";
 import { formatDuration } from "../format.js";
 import { startOfLocalDay } from "../analytics.js";
-import { QUALITY_LABEL } from "./SessionLog.jsx";
+import { QUALITY_LABEL } from "../quality.js";
 import WeekMap from "./WeekMap.jsx";
 import { buildWeekMap, findWeakPart, mondayBack, partFromHours } from "../weekMap.js";
 import { getWeekBusyBlocks } from "../api.js";
@@ -244,7 +244,7 @@ export default function CalendarHeatmap({ daily, streakDays, history, weekMap = 
                             <span className="fd-check-card__meta">
                               {timeRange(s)}
                               {s.quality && ` · ${QUALITY_LABEL[s.quality]}`}
-                              {s.pulled_away > 0 && ` · pulled away ${s.pulled_away}×`}
+                              {s.pulled_away > 0 && ` · pulled away ${s.pulled_away}×${s.pulled_apps?.length ? ` (${[...new Set(s.pulled_apps)].join(", ")})` : ""}`}
                             </span>
                             {s.note && <span className="fd-check-card__note">{s.note}</span>}
                             {(s.crossesBefore || s.crossesAfter) && (

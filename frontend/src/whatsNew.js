@@ -2,9 +2,13 @@
 // announcing (the date works); keep it to a few short, plain lines - the
 // full history lives in CHANGES.md.
 export const WHATS_NEW = {
-  id: "2026-12-28-a",
+  id: "2026-12-28-b",
   title: "What's new",
   items: [
+    {
+      title: "Why some days go better",
+      body: "Two taps in the morning: sleep and energy. After a few weeks, Insights, You shows what goes with your good days. You can turn it off in Settings.",
+    },
     {
       title: "See your whole week",
       body: "Insights, When: your sessions, missed plans, calendar and distractions in one picture. Tap a day for details.",

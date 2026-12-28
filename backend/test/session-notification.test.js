@@ -54,7 +54,7 @@ test("rejects bad ratings, other people's sessions and bad ids", async () => {
   const a = await signUp(srv.base);
   const b = await signUp(srv.base);
   const s = await runningSession(a.c);
-  assert.equal((await a.c.post(`/api/sessions/${s.id}/quality`, { quality: "great" })).status, 400);
+  assert.equal((await a.c.post(`/api/sessions/${s.id}/quality`, { quality: "superb" })).status, 400);
   assert.equal((await b.c.post(`/api/sessions/${s.id}/quality`, { quality: "focused" })).status, 404);
   assert.equal((await a.c.post(`/api/sessions/not-a-uuid/quality`, { quality: "focused" })).status, 404);
 });

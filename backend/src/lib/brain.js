@@ -529,6 +529,17 @@ export async function answer(userId, settings, start, yes, now = new Date()) {
   return true;
 }
 
+/** Why a planned session didn't happen, after "No". Kept with what became of it. */
+export const REASONS = ["busy", "tired", "forgot", "mood"];
+export async function explain(userId, start, reason) {
+  const { rowCount } = await pool.query(`UPDATE brain_events SET data = data || jsonb_build_object('reason', $3::text) WHERE user_id = $1 AND kind = 'block' AND key = $2 AND data->>'status' <> 'done'`, [
+    userId,
+    new Date(start).toISOString(),
+    reason,
+  ]);
+  return rowCount === 1;
+}
+
 // ---- Evening ---------------------------------------------------------
 async function closeDay({ userId, day, settings, brain, data, mind, now, tz, late, resting = false }) {
   const facts = inZone(tz, () => {
@@ -570,7 +581,7 @@ async function closeDay({ userId, day, settings, brain, data, mind, now, tz, lat
   await recordBlocks(userId, day, now, tz, facts.resolved, brain.blocks);
   for (const m of facts.moves) {
     // Only if it's still open and still due when it was read.
-    const { rowCount } = await pool.query(`UPDATE tasks SET due_date = $3, updated_at = now() WHERE id = $1 AND user_id = $2 AND status = 'open' AND due_date = $4`, [m.id, userId, m.to, m.from]);
+    const { rowCount } = await pool.query(`UPDATE tasks SET due_date = $3, moved_count = moved_count + 1, updated_at = now() WHERE id = $1 AND user_id = $2 AND status = 'open' AND due_date = $4`, [m.id, userId, m.to, m.from]);
     if (rowCount)
       await writeLog(userId, day, now, { kind: "move", text: `Moved “${m.title}” to ${m.name}.`, why: "It wasn't finished, and that day has time for it.", undo: { type: "task_due", task_id: m.id, from: m.from, to: m.to } });
   }
@@ -688,11 +699,12 @@ export async function step(userId, settings, { now = new Date(), source = "cron"
 export async function brainState(userId, settings, { now = new Date(), brain = null, resting = false, learned = null, week = null } = {}) {
   const tz = { timezone: settings.timezone, offsetMinutes: settings.timezone_offset_minutes };
   const day = localDateISO(shiftToLocal(now, tz));
-  const [{ rows: entries }, { rows: closed }, { rows: reviews }, { rows: taps }] = await Promise.all([
+  const [{ rows: entries }, { rows: closed }, { rows: reviews }, { rows: taps }, { rows: reasons }] = await Promise.all([
     pool.query(`SELECT id, to_char(day, 'YYYY-MM-DD') AS day, at, kind, text, why, undo IS NOT NULL AS can_undo, undone_at FROM brain_log WHERE user_id = $1 ORDER BY at DESC, id LIMIT 60`, [userId]),
     pool.query(`SELECT brain->'closed' AS c FROM day_plans WHERE user_id = $1 AND brain ? 'closed' AND day > now() - interval '30 days' ORDER BY day DESC LIMIT 14`, [userId]),
     pool.query(`SELECT at, data FROM brain_log WHERE user_id = $1 AND kind = 'review' ORDER BY at DESC LIMIT 1`, [userId]),
     pool.query(`SELECT data->>'choice' AS choice, (data->>'reached')::boolean AS reached FROM brain_events WHERE user_id = $1 AND kind = 'next' ORDER BY at DESC LIMIT 40`, [userId]),
+    pool.query(`SELECT data->>'reason' AS reason, to_char(day, 'YYYY-MM-DD') AS day FROM brain_events WHERE user_id = $1 AND kind = 'block' AND data ? 'reason' AND at > now() - interval '60 days' ORDER BY at DESC LIMIT 100`, [userId]),
   ]);
   const days = closed.map((r) => r.c);
   return {
@@ -705,6 +717,7 @@ export async function brainState(userId, settings, { now = new Date(), brain = n
     week: week && { ...week, openTags: undefined },
     review: reviews[0] ? { at: reviews[0].at, ...reviews[0].data } : null,
     taps,
+    reasons,
     log: entries,
   };
 }
@@ -718,7 +731,7 @@ export async function undo(userId, id) {
     const u = rows[0]?.undo;
     let ok = false;
     if (u?.type === "task_due") {
-      const r = await client.query(`UPDATE tasks SET due_date = $3, updated_at = now() WHERE id = $1 AND user_id = $2 AND due_date = $4 AND status = 'open'`, [u.task_id, userId, u.from, u.to]);
+      const r = await client.query(`UPDATE tasks SET due_date = $3, moved_count = GREATEST(0, moved_count - 1), updated_at = now() WHERE id = $1 AND user_id = $2 AND due_date = $4 AND status = 'open'`, [u.task_id, userId, u.from, u.to]);
       ok = r.rowCount === 1;
     }
     if (u?.type === "session_added") {

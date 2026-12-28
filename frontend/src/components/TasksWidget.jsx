@@ -1,5 +1,8 @@
 import { useMemo, useEffect, useState } from "react";
 import { takeAppAction, onAppActionPosted } from "../appActions.js";
+import StuckTask from "./StuckTask.jsx";
+import { stuckTask } from "../whys.js";
+import { localDayKey } from "../learning.js";
 import { motion, AnimatePresence } from "framer-motion";
 import { haptic } from "../motion.js";
 import { deleteTask, bumpTask } from "../api.js";
@@ -267,6 +270,18 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, tagVocabula
     }
   }
 
+  const [settled, setSettled] = useState(null);
+  const stuck = stuckTask(visibleTasks.filter((t) => t.id !== settled));
+  async function settle(task, run) {
+    try {
+      await run();
+      setSettled(task.id);
+      onDataChanged();
+    } catch (err) {
+      toast({ title: "Couldn't save that", body: err.message, tone: "danger" });
+    }
+  }
+
   async function handleBump(task) {
     await bumpTask(task.id);
     onDataChanged();
@@ -445,6 +460,20 @@ export default function TasksWidget({ tasks, tags, tagEstimateStats, tagVocabula
       </Collapse>
       )}
       </AnimatePresence>
+      {stuck && (
+        <StuckTask
+          key={stuck.id}
+          task={stuck}
+          onDrop={() => handleDelete(stuck)}
+          onKeep={() => settle(stuck, () => updateTask(stuck.id, { moved_count: 0 }))}
+          onSplit={(step) =>
+            settle(stuck, async () => {
+              await createTask(step, localDayKey(new Date()), "none", stuck.tag_id || null, 15);
+              await updateTask(stuck.id, { moved_count: 0 });
+            })
+          }
+        />
+      )}
       {visibleTasks.length === 0 && <div className="fd-empty">Nothing on your list right now.</div>}
       <div className="fd-task-list">
         <AnimatePresence initial={false}>

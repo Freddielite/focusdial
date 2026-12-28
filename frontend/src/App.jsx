@@ -43,6 +43,10 @@ import {
   undoBrain,
   answerBrain,
   listDayPlans,
+  listCheckins,
+  saveCheckin,
+  explainMissed,
+  getCalendarLoad,
   saveDayPlan,
   saveDayPins,
   correctFinding,
@@ -67,6 +71,7 @@ import { learnPlanHabits, matchBlocks, mergePlan, toSavedBlocks } from "./dayRev
 import { buildWeekPlan } from "./weekPlan.js";
 import { buildDayPlan } from "./dayPlan.js";
 import { brainToPlan } from "./brainPlan.js";
+import { MIN_CHECKINS, MIN_REASONS, appFinding, checkinFinding, deviceFinding, greatFinding, meetingFinding, reasonFinding } from "./whys.js";
 import { minuteOfDay } from "./dialGeometry.js";
 import {
   initBackGesture,
@@ -327,6 +332,9 @@ export default function App({ user, onLogout, onUserUpdated }) {
   // saved copy from offline.js, with any unsynced actions laid over it).
   // Saved plans and week moves, one row per day (backend routes/dayPlans.js).
   const [dayPlans, setDayPlans] = useState([]);
+  // Morning check-ins, and when there were meetings (whys.js).
+  const [checkins, setCheckins] = useState([]);
+  const [meetings, setMeetings] = useState([]);
   // The brain: { on, today, log, record }. It lives on the server; this is what it last said.
   const [brain, setBrain] = useState(null);
   function upsertDayPlan(row) {
@@ -350,6 +358,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
     setPredictionScore(d.qualityModel?.score || null);
     if (d.learning) setLearning(d.learning);
     if (d.dayPlans) setDayPlans(d.dayPlans);
+    if (d.checkins) setCheckins(d.checkins);
     if (d.brain) setBrain(d.brain);
   }
 
@@ -397,6 +406,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
           learningData,
           dayPlanData,
           brainData,
+          checkinData,
         ] = await Promise.all([
           listTags(),
           listTags(true),
@@ -425,6 +435,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
           listDayPlans().catch(() => null),
           // Without it the app plans the day itself, as before.
           getBrain().catch(() => null),
+          listCheckins().catch(() => null),
         ]);
         const data = {
           tags: tagData,
@@ -441,6 +452,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
           learning: learningData,
           dayPlans: dayPlanData,
           brain: brainData,
+          checkins: checkinData,
         };
         freshRef.current = true;
         // What the server said, as the next saved copy; on screen, with
@@ -1025,6 +1037,42 @@ export default function App({ user, onLogout, onUserUpdated }) {
     return { stopPoint: ok("stopPoint", stop), distractions: ok("distractions", away), limits: { stop, away } };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [history, allTags, corrections, dayKey]);
+  // What goes with good and bad days (whys.js), as found; You leaves out what
+  // was corrected. The calendar is asked once a day, when Insights is opened.
+  useEffect(() => {
+    if (activeTab !== "insights" || !googleConnected || offlineMode) return;
+    getCalendarLoad()
+      .then((d) => d.events && setMeetings(d.events))
+      .catch(() => {});
+  }, [activeTab === "insights", googleConnected, offlineMode, dayKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const reasons = brain?.reasons;
+  const whys = useMemo(() => {
+    const now = new Date();
+    const base = { history, now, restDay: settings.rest_day_of_week ?? null, skipBreaks: settings.skip_breaks !== false };
+    const waiting = [];
+    if (checkins.length > 0 && checkins.length < MIN_CHECKINS) waiting.push(`${checkins.length} of ${MIN_CHECKINS} mornings answered`);
+    if (reasons?.length > 0 && reasons.length < MIN_REASONS) waiting.push(`${reasons.length} of ${MIN_REASONS} missed sessions explained`);
+    return {
+      checkins: checkinFinding({ ...base, checkins }),
+      meetings: meetingFinding({ ...base, events: meetings, activeStart: settings.active_hours_start ?? 9, activeEnd: settings.active_hours_end ?? 21 }),
+      device: deviceFinding(base),
+      greatPart: greatFinding(base),
+      pullApps: appFinding(base),
+      missReason: reasonFinding(reasons),
+      waiting,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [history, checkins, meetings, reasons, settings.rest_day_of_week, settings.skip_breaks, settings.active_hours_start, settings.active_hours_end, dayKey]);
+  async function handleCheckin(day, answer) {
+    try {
+      const row = await saveCheckin(day, answer);
+      setCheckins((list) => [...list.filter((c) => c.day !== row.day), row]);
+      return true;
+    } catch {
+      toast({ title: "Couldn't save that", body: "Try again in a moment.", tone: "danger" });
+      return false;
+    }
+  }
   // Finished work to compare a new task with (taskGuess.js).
   const workLog = useMemo(() => buildWorkLog(history, tasks), [history, tasks]);
   const guessByTask = useMemo(() => {
@@ -1052,6 +1100,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
     stopPoint, // set aside if corrected; `limits` has them as found, for You
     distractions,
     limits,
+    whys,
     planHabits: null, // filled in below, once past plans are read
     onCorrect: handleCorrect,
     onUndoCorrection: handleUndoCorrection,
@@ -1330,8 +1379,11 @@ export default function App({ user, onLogout, onUserUpdated }) {
     },
     // "Did you do it without the timer?" Yes adds the session.
     answer: async (start, yes) => {
-      if ((await brainAction(() => answerBrain(start, yes), "Couldn't add that")) && yes) loadAll();
+      const ok = await brainAction(() => answerBrain(start, yes), "Couldn't save that");
+      if (ok && yes) loadAll();
+      return ok;
     },
+    explain: (start, reason) => brainAction(() => explainMissed(start, reason), "Couldn't save that"),
   };
 
   // The home-screen widget and Quick Settings tile (native.js): today's
@@ -1929,7 +1981,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
     if (!loaded) return undefined;
     const t = setTimeout(() => setPageRev((n) => n + 1), 700);
     return () => clearTimeout(t);
-  }, [loaded, history, tasks, deadlines, budgets, reminders, allTags, settings, learning, dayPlans, runningSession?.id, dayKey, theme, accent, waking, offlineMode, error]);
+  }, [loaded, history, tasks, deadlines, budgets, reminders, allTags, settings, learning, dayPlans, whys, runningSession?.id, dayKey, theme, accent, waking, offlineMode, error]);
 
   // One tab as a whole page: the brand bar (Today), banners and content, so
   // all of it moves together when swiping.
@@ -2047,6 +2099,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
                 priorityRanking={priorityRanking}
                 planInputs={planInputs}
                 planFor={planFor}
+                checkin={settings.checkin_enabled !== false && !offlineMode && loaded ? { entry: checkins.find((c) => c.day === localDayKey(new Date(nowTick))) || null, onSave: handleCheckin } : null}
                 brain={brainShown}
                 brainInCharge={!!brainToday}
                 brainActions={brainActions}

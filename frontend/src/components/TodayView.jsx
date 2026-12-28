@@ -10,6 +10,7 @@ import NextUpCard from "./NextUpCard.jsx";
 import TodayTimeline from "./TodayTimeline.jsx";
 import DayDial from "./DayDial.jsx";
 import BrainCard from "./BrainCard.jsx";
+import CheckinCard from "./CheckinCard.jsx";
 import TodayOdds from "./TodayOdds.jsx";
 import ComebackCard, { quietDaysNow } from "./ComebackCard.jsx";
 import { startSession } from "../offline.js";
@@ -52,6 +53,7 @@ export default function TodayView({
   suggestion,
   planInputs,
   planFor,
+  checkin = null,
   brain = null,
   brainInCharge = false,
   brainActions,
@@ -215,6 +217,8 @@ export default function TodayView({
           }}
         />
       )}
+
+      {checkin && !hasRunningSession && <CheckinCard entry={checkin.entry} now={planInputs.now} onSave={checkin.onSave} />}
 
       <DayDial
         sessionSlot={setSessionSlot}

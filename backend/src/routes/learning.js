@@ -16,7 +16,7 @@ import { applyEvent, cleanScores, normalizeState, MAX_ALTERNATIVES } from "../li
 export const learningRouter = asyncRouter();
 
 // Findings on the You page that can be corrected (frontend YouView.jsx).
-export const CORRECTABLE = new Set(["peakWindow", "sweetSpot", "weekday", "estimates", "followThrough", "rhythmShift", "lengthToday", "planLoad", "planLate", "stopPoint", "distractions", "dayStart", "blockOdds", "reminderTiming", "oneMoreTiming", "avoidHours"]);
+export const CORRECTABLE = new Set(["peakWindow", "sweetSpot", "weekday", "estimates", "followThrough", "rhythmShift", "lengthToday", "planLoad", "planLate", "stopPoint", "distractions", "dayStart", "blockOdds", "reminderTiming", "oneMoreTiming", "avoidHours", "checkins", "meetings", "device", "greatPart", "pullApps", "missReason"]);
 // avoidHours isn't a correction but a wish ("plan fewer afternoon sessions"), kept
 // here because it works the same way: it can be undone and wears off. Its
 // signature is the hours, "12-17".

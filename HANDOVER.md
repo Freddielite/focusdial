@@ -4864,6 +4864,29 @@ daily goal. One idea a sentence, at most two numbers, no percentages in messages
 message body is put after the person's name and its first letter made small (`greet`), so
 don't start one with a tag, task or budget name. The code still says aim and block.
 
+## Asking why (Dec 28, 2026)
+
+The app knew when he works, not why a day goes well or badly. Seven gaps, all built.
+
+- **`frontend/src/whys.js`** holds every finding; `YouView` words them. Each needs
+  `clearDifference` or a clear majority. They say what goes together, not what causes it.
+  **Nothing else uses them yet**: aims and plans don't change with a bad night. Look at
+  the answers first (late January), then decide.
+- **Questions are few on purpose:** at most two in the morning and one after a missed
+  session. Don't add another without taking one away.
+- **`great` is a kind of focused** (`quality.js isFocused`). Never compare
+  `quality === "focused"` directly. The rating notification keeps its three buttons:
+  Android shows no more. 105 of 118 old ratings were "focused", hence the extra step.
+- **`tasks.moved_count`**: an open task's date moved to a later one, by hand or by the
+  brain (undo takes one off). "Keep it" and "Start smaller" set it to 0.
+- **The reason for a miss** is `brain_events.data.reason` on the block's own row.
+- **Meetings:** `GET /calendar/load`, eight weeks of start and end times without titles,
+  read when Insights opens and not stored. Weekdays only, or it compares weekends.
+- **`sessions.pulled_apps`** stays empty until the new APK is installed.
+- **Phone or computer** is read from the device name; a name that doesn't say is left out.
+- **Not verified:** the APK (the Java was only checked for syntax here), a real Google
+  calendar, a real phone.
+
 ## The Week map (Dec 28, 2026)
 
 - **Lives in `CalendarHeatmap.jsx`** as its closest zoom, at the owner's wish: combined
@@ -4926,4 +4949,4 @@ Suggested order; none of it has a running cost:
    fallback. Speed in the Android WebView is unknown; try that before the rest.
 
 **Rules for all of it:** every finding on You stays correctable, nothing is
-claimed below its minimum data, and new tables start at migration 028.
+claimed below its minimum data, and new tables start at migration 029.
