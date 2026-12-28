@@ -45,6 +45,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AppLockPlugin.class);
         registerPlugin(AppReviewPlugin.class);
         registerPlugin(ShareImagePlugin.class);
+        registerPlugin(PlanPlugin.class);
         super.onCreate(savedInstanceState);
         if (getBridge() == null) {
             // No WebView on this phone (Capacitor shows its own message).

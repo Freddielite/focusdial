@@ -1,6 +1,6 @@
 import { asyncRouter } from "../lib/asyncRouter.js";
 import { pool } from "../db.js";
-import { REASONS, answer, brainState, explain, step, undo } from "../lib/brain.js";
+import { REASONS, answer, brainState, explain, skip, snooze, step, undo } from "../lib/brain.js";
 import { log } from "../lib/log.js";
 import { localDateISO, shiftToLocal } from "../lib/time.js";
 import { scheduleRetrain } from "../lib/modelTraining.js";
@@ -10,6 +10,8 @@ import { scheduleRetrain } from "../lib/modelTraining.js";
 //   GET  /brain            look at the day now, act if needed, and say how it stands
 //   PUT  /brain/today      { paused } step back for today, or take over again
 //   POST /brain/answer     { start, yes } "did you do it without the timer?"
+//   POST /brain/snooze     { start, to } "In 15 min" on a reminder
+//   POST /brain/skip       { start } "Can't now" on a reminder
 //   POST /brain/reason     { start, reason } why it didn't happen, after a no
 //   POST /brain/next       { session_id, choice, offered, reached } tapped at "What next?"
 //   POST /brain/undo/:id   put one of its changes back
@@ -55,6 +57,21 @@ brainRouter.post("/brain/answer", async (req, res) => {
   if (typeof start !== "string" || Number.isNaN(Date.parse(start)) || typeof yes !== "boolean") return res.status(400).json({ error: "start and yes are required" });
   if (!(await answer(req.userId, await settingsOf(req.userId), start, yes))) return res.status(409).json({ error: "that time is already logged" });
   if (yes) scheduleRetrain(req.userId);
+  res.json(await current(req.userId));
+});
+
+const isTime = (v) => typeof v === "string" && !Number.isNaN(Date.parse(v));
+brainRouter.post("/brain/snooze", async (req, res) => {
+  const { start, to } = req.body || {};
+  const ahead = isTime(to) ? (Date.parse(to) - Date.now()) / 60000 : NaN;
+  if (!isTime(start) || !(ahead > -10 && ahead <= 120)) return res.status(400).json({ error: "start and to are required, to within two hours" });
+  if (!(await snooze(req.userId, await settingsOf(req.userId), start, to))) return res.status(409).json({ error: "that session isn't planned any more" });
+  res.json(await current(req.userId));
+});
+brainRouter.post("/brain/skip", async (req, res) => {
+  const { start } = req.body || {};
+  if (!isTime(start)) return res.status(400).json({ error: "start is required" });
+  if (!(await skip(req.userId, await settingsOf(req.userId), start))) return res.status(409).json({ error: "that session isn't planned any more" });
   res.json(await current(req.userId));
 });
 

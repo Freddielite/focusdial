@@ -4864,6 +4864,28 @@ daily goal. One idea a sentence, at most two numbers, no percentages in messages
 message body is put after the person's name and its first letter made small (`greet`), so
 don't start one with a tag, task or budget name. The code still says aim and block.
 
+## Reminders on the phone (Dec 28, 2026)
+
+- **Server** (`lib/brain.js syncPhone`, run after every look): works out which reminders
+  are still to come and sends the list as a silent push (`fd: "plan"`) when it changed.
+  The open app gets it as `phone` in `GET /brain` too. When to remind is chosen ahead in
+  `brain.pre`; `remind()` uses that choice, records it when it's time and sends its own
+  message, so the learning and the limit of two a day are as before.
+- **Same id on both** (`block:<start>`): `PlanReminders.claim` lets the first one through.
+- **`native_push_tokens.actions`** says a phone can do this. It comes from the app
+  (`planRemindersSupported`), once after an update. Without it: ordinary messages.
+- **Messages with buttons are data-only.** With a `notification` part Android would show
+  them itself, without buttons, and never call the app.
+- **`FocusMessagingService` replaces the push plugin's service** in the manifest, because
+  Android delivers to one only. It extends the plugin's and passes on the rest. If the
+  plugin's firebase-messaging version changes, change it in `app/build.gradle` too.
+- **Comparing with what's stored:** jsonb gives keys back in another order. Compare field
+  by field (`key` in syncPhone), never `JSON.stringify`; that bug sent the list every tick.
+- **Checked here:** the Java compiled against android-23 with stand-ins for androidx,
+  Capacitor and Firebase, and run on an imitation phone against the real server: alarms,
+  restart, double delivery, every button, no connection. **Not verified:** the Gradle
+  build, the manifest merge, real pushes and alarms on a phone.
+
 ## Asking why (Dec 28, 2026)
 
 The app knew when he works, not why a day goes well or badly. Seven gaps, all built.
@@ -4949,4 +4971,4 @@ Suggested order; none of it has a running cost:
    fallback. Speed in the Android WebView is unknown; try that before the rest.
 
 **Rules for all of it:** every finding on You stays correctable, nothing is
-claimed below its minimum data, and new tables start at migration 029.
+claimed below its minimum data, and new tables start at migration 030.

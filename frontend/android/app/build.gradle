@@ -40,6 +40,9 @@ dependencies {
     // "Enjoying FocusDial?" card from Google Play (AppReviewPlugin).
     implementation "com.google.android.play:review:2.0.2"
     implementation project(':capacitor-android')
+    // FocusMessagingService extends the push plugin's service, whose parent class
+    // is in here. Keep the version the plugin uses (its build.gradle).
+    implementation "com.google.firebase:firebase-messaging:25.0.1"
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"

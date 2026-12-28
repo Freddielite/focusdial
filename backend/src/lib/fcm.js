@@ -96,13 +96,30 @@ export function buildMessage(tokens, payload) {
   };
 }
 
+// For apps that build the notification themselves (PlanNotifier.java), with
+// buttons. No notification block: with one, Android would show it by itself,
+// without buttons, and never wake the app. `fd` tells the app it's for that code.
+export function buildActionMessage(tokens, payload) {
+  return {
+    tokens,
+    data: { fd: "note", title: String(payload.title || ""), body: String(payload.body || ""), url: String(payload.url || "/"), act: JSON.stringify(payload.act) },
+    android: { priority: "high", ttl: 2 * 60 * 60 * 1000 }, // a reminder is no use hours later
+  };
+}
+
+// The reminders the phone should set by itself, replacing the ones it has.
+// Nothing to see, so it may wait until the phone is awake.
+export function buildPlanMessage(tokens, reminders) {
+  return { tokens, data: { fd: "plan", reminders: JSON.stringify(reminders) }, android: { priority: "normal", ttl: 12 * 60 * 60 * 1000, collapseKey: "plan" } };
+}
+
 // Sends one payload to a list of tokens. Never throws: returns how many
 // were delivered and which tokens should be deleted.
-export async function sendToTokens(tokens, payload) {
+export async function sendToTokens(tokens, payload, build = buildMessage) {
   if (!tokens.length) return { sent: 0, deadTokens: [] };
   if (!fcmActive()) return { sent: 0, deadTokens: [], skipped: "not_configured" };
 
-  const message = buildMessage(tokens, payload);
+  const message = build(tokens, payload);
   let response;
   try {
     response = testSender ? await testSender(message) : await (await messaging()).sendEachForMulticast(message);

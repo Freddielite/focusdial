@@ -55,15 +55,16 @@ pushRouter.post("/push/unsubscribe", async (req, res) => {
 const FCM_TOKEN = /^[A-Za-z0-9_:.-]{20,4096}$/;
 
 pushRouter.post("/push/native/register", async (req, res) => {
-  const { token } = req.body || {};
+  // actions: this app can show buttons and set reminders itself (029).
+  const { token, actions } = req.body || {};
   if (typeof token !== "string" || !FCM_TOKEN.test(token)) {
     return res.status(400).json({ error: "a valid FCM token is required" });
   }
   await pool.query(
-    `INSERT INTO native_push_tokens (token, user_id, platform)
-     VALUES ($1, $2, 'android')
-     ON CONFLICT (token) DO UPDATE SET user_id = $2, last_seen_at = now()`,
-    [token, req.userId]
+    `INSERT INTO native_push_tokens (token, user_id, platform, actions)
+     VALUES ($1, $2, 'android', $3)
+     ON CONFLICT (token) DO UPDATE SET user_id = $2, actions = $3, last_seen_at = now()`,
+    [token, req.userId, actions === true]
   );
   res.status(201).json({ ok: true });
 });

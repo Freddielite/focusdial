@@ -58,10 +58,19 @@ final class SessionApi {
         }
     }
 
+    /** "SM-A546B (Android)": the model alone doesn't say it's a phone (src/whys.js). */
+    static String deviceName() {
+        return Build.MODEL == null ? "Android" : Build.MODEL + " (Android)";
+    }
+
     static Response post(String url, String json, String cookie) throws Exception {
+        return send("POST", url, json, cookie);
+    }
+
+    static Response send(String method, String url, String json, String cookie) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         try {
-            c.setRequestMethod("POST");
+            c.setRequestMethod(method);
             // Generous read timeout: the free Render backend can take 30-60s
             // to wake up.
             c.setConnectTimeout(15000);
@@ -140,7 +149,7 @@ final class SessionApi {
             JSONObject body = new JSONObject();
             body.put("tag_id", q.tagId == null ? JSONObject.NULL : q.tagId);
             body.put("planned_minutes", q.plannedMinutes > 0 ? q.plannedMinutes : JSONObject.NULL);
-            body.put("device_name", Build.MODEL == null ? "Android" : Build.MODEL);
+            body.put("device_name", deviceName());
             return startWith(ctx, q.apiBase, body);
         } catch (Exception e) {
             res.message = "No connection. Open FocusDial to start one offline.";

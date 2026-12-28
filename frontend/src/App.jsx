@@ -76,6 +76,7 @@ import { minuteOfDay } from "./dialGeometry.js";
 import {
   initBackGesture,
   syncHomeWidget,
+  syncPlanReminders,
   homeWidgetSupported,
   onAppAction,
   isAppLockEnabled,
@@ -1319,6 +1320,11 @@ export default function App({ user, onLogout, onUserUpdated }) {
   // The switch decides at once; the server's answer follows.
   const brainWanted = settings.brain_enabled === true;
   const brainOn = brainWanted && Boolean(brain?.on);
+  // On the phone: today's reminders, set there too (native.js).
+  const phoneReminders = brain?.phone;
+  useEffect(() => {
+    if (loaded && !offlineMode) syncPlanReminders(phoneReminders);
+  }, [loaded, offlineMode, phoneReminders]);
   const brainShown = useMemo(() => brain && { ...brain, on: brainOn }, [brain, brainOn]);
   useEffect(() => {
     if (!loaded || !brainWanted || offlineMode) return undefined;

@@ -1,7 +1,7 @@
 import webpush from "web-push";
 import { pool } from "../db.js";
 import { log } from "./log.js";
-import { fcmActive, sendToTokens } from "./fcm.js";
+import { buildActionMessage, buildMessage, buildPlanMessage, fcmActive, sendToTokens } from "./fcm.js";
 
 const { VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT } = process.env;
 
@@ -49,14 +49,36 @@ export async function sendPushToUser(userId, payload) {
 }
 
 async function sendNativePush(userId, payload) {
-  const { rows } = await pool.query(`SELECT token FROM native_push_tokens WHERE user_id = $1`, [userId]);
-  if (!rows.length) return { sent: 0, total: 0 };
-  const tokens = rows.map((r) => r.token);
-  const { sent, deadTokens } = await sendToTokens(tokens, payload);
+  const { rows } = await pool.query(`SELECT token, actions FROM native_push_tokens WHERE user_id = $1`, [userId]);
+  // With `act`, phones that can show buttons get the message in the form they
+  // need for that; the others get the ordinary one.
+  const buttons = payload.act ? rows.filter((r) => r.actions) : [];
+  const plain = rows.filter((r) => !buttons.includes(r));
+  const sent = (await sendTo(plain, payload, buildMessage)) + (await sendTo(buttons, payload, buildActionMessage));
+  return { sent, total: rows.length };
+}
+
+async function sendTo(rows, payload, build) {
+  if (!rows.length) return 0;
+  const { sent, deadTokens } = await sendToTokens(rows.map((r) => r.token), payload, build);
   if (deadTokens.length) {
     await pool.query(`DELETE FROM native_push_tokens WHERE token = ANY($1::text[])`, [deadTokens]);
   }
-  return { sent, total: tokens.length };
+  return sent;
+}
+
+/** Replaces the reminders a phone sets by itself (lib/brain.js syncPhone). An
+ *  empty list clears them, also when notifications have just been switched off,
+ *  so this doesn't look at push_enabled. Never throws. */
+export async function sendRemindersToPhone(userId, reminders) {
+  try {
+    if (!fcmActive()) return 0;
+    const { rows } = await pool.query(`SELECT token FROM native_push_tokens WHERE user_id = $1 AND actions`, [userId]);
+    return await sendTo(rows, reminders, buildPlanMessage);
+  } catch (err) {
+    log.warn("reminders not sent to the phone", { userId, message: err.message });
+    return 0;
+  }
 }
 
 async function sendWebPush(userId, payload) {

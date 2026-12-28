@@ -1,5 +1,6 @@
 import { asyncRouter } from "../lib/asyncRouter.js";
 import { pool } from "../db.js";
+import { sendRemindersToPhone } from "../lib/push.js";
 
 export const settingsRouter = asyncRouter();
 
@@ -202,6 +203,8 @@ settingsRouter.put("/settings", async (req, res) => {
       values
     );
     res.json(rows[0]);
+    // The phone may have today's reminders set already.
+    if (req.body.brain_enabled === false || req.body.push_enabled === false) sendRemindersToPhone(req.userId, []);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "failed to update settings" });

@@ -600,7 +600,7 @@ final class SessionNotifier {
         }
     }
 
-    private static PendingIntent openApp(Context ctx) {
+    static PendingIntent openApp(Context ctx) {
         Intent launch = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
         if (launch == null) launch = new Intent(ctx, MainActivity.class);
         launch.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);

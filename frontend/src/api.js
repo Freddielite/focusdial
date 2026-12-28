@@ -328,8 +328,9 @@ export const subscribeToPush = (subscription) =>
 export const unsubscribeFromPush = (endpoint) =>
   apiFetch("/push/unsubscribe", { method: "POST", body: JSON.stringify({ endpoint }) });
 // Android app: FCM token for this phone (see native.js).
-export const registerNativePushToken = (token) =>
-  apiFetch("/push/native/register", { method: "POST", body: JSON.stringify({ token }) });
+// actions: the app shows buttons on reminders and sets them itself.
+export const registerNativePushToken = (token, actions = false) =>
+  apiFetch("/push/native/register", { method: "POST", body: JSON.stringify({ token, actions }) });
 export const unregisterNativePushToken = (token) =>
   apiFetch("/push/native/unregister", { method: "POST", body: JSON.stringify({ token }) });
 

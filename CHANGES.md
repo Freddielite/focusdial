@@ -1,5 +1,19 @@
 # FocusDial upgrade: what changed
 
+## Round 23: reminders you can answer (push + new APK)
+
+- **Buttons on the brain's messages** (Android): Start / In 15 min / Can't now on a
+  session, Yes / No on "Did you do it?", Start on "One more?", and "How did you sleep?"
+  on the morning message, which adds no message.
+- **The phone sets the day's reminders itself**, so they come on time while the server
+  sleeps or there's no connection. The server still sends each one as a backup; the
+  phone shows whichever is first.
+- **In 15 min** moves the session and what comes after it. **Can't now** plans it again an
+  hour later at the earliest, and doesn't ask about it again.
+- Sessions started from the widget, tile or a reminder now count as "phone" on You.
+- Older apps and browsers get the same ordinary messages as before.
+- Migration 029 runs by itself.
+
 ## Round 22: asking why (push; new APK only for the app names)
 
 - **Morning check-in** on Today: sleep and energy, two taps, until 2 PM. Skip a day, or

@@ -130,6 +130,23 @@ function storeToken(token) {
   }
 }
 
+// What the server was last told about buttons on this phone.
+const NATIVE_ACTIONS_KEY = "focusdial-push-actions";
+function actionsKnown() {
+  try {
+    return localStorage.getItem(NATIVE_ACTIONS_KEY) === String(planRemindersSupported());
+  } catch {
+    return true;
+  }
+}
+function storeActions() {
+  try {
+    localStorage.setItem(NATIVE_ACTIONS_KEY, String(planRemindersSupported()));
+  } catch {
+    // told again next time
+  }
+}
+
 // False in a browser, and also in an app installed before the push plugin
 // was added (the APK has no native side for it), so an old install falls
 // back to the "update the app" message instead of a broken button.
@@ -199,8 +216,9 @@ export async function registerNativePush(saveToken) {
 
   await ensureChannel();
   const token = await fetchToken();
-  await saveToken(token);
+  await saveToken(token, planRemindersSupported());
   storeToken(token);
+  storeActions();
   return token;
 }
 
@@ -230,9 +248,11 @@ export async function refreshNativePushToken(saveToken) {
       return;
     }
     const token = await fetchToken();
-    if (token !== storedToken()) {
-      await saveToken(token);
+    // Also once after an app update that brought buttons (or lost them).
+    if (token !== storedToken() || !actionsKnown()) {
+      await saveToken(token, planRemindersSupported());
       storeToken(token);
+      storeActions();
     }
   } catch {
     // Offline at start-up, etc. - the old token usually still works.
@@ -601,7 +621,25 @@ export function syncHomeWidget(state, apiBase) {
   });
 }
 
+// The day's reminders, set on the phone itself so they come on time without the
+// server or a connection, with buttons (PlanReminders.java). An older app
+// doesn't have it and keeps getting ordinary messages.
+const PlanReminders = registerPlugin("PlanReminders");
+let lastPlanJson = null;
+export const planRemindersSupported = () => pluginAvailable("PlanReminders");
+export function syncPlanReminders(list) {
+  if (!Array.isArray(list) || !planRemindersSupported()) return;
+  const json = JSON.stringify(list);
+  if (json === lastPlanJson) return;
+  lastPlanJson = json;
+  PlanReminders.set({ reminders: json }).catch(() => {
+    lastPlanJson = null;
+  });
+}
+
 export function clearHomeWidget() {
+  lastPlanJson = null;
+  if (planRemindersSupported()) PlanReminders.clear().catch(() => {});
   lastWidgetJson = null;
   if (!pluginAvailable("HomeWidget")) return;
   HomeWidget.clear().catch(() => {});

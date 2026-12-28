@@ -116,6 +116,31 @@
             android:name=".SessionEndReceiver"
             android:exported="false" />
 
+        <!-- Pushes come here first (FocusMessagingService): Android gives them to
+             one service only, so the plugin's own is taken out. Ours extends it
+             and passes on what it doesn't handle. -->
+        <service
+            android:name="com.capacitorjs.plugins.pushnotifications.MessagingService"
+            tools:node="remove" />
+        <service
+            android:name=".FocusMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!-- The day's reminders: their alarms, their buttons, and setting them
+             again after a restart or an update (Android forgets alarms then). -->
+        <receiver
+            android:name=".PlanActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Holds the running-session timer as a foreground notification so it
              stays near the top of the shade (SessionTimerService). -->
         <service
@@ -149,6 +174,8 @@
     <!-- Only needed for saving exports to Downloads on Android 9 and older. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Setting the day's reminders again after a restart (PlanActionReceiver). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Android 13+ asks before an app may show notifications. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Android 16: lets the running-session notification be promoted to a
