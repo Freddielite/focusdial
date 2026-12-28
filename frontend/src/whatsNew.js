@@ -9,6 +9,15 @@ export const MAX_ITEMS = 3;
 
 export const RELEASES = [
   {
+    id: "2026-12-29-a",
+    items: [
+      {
+        title: "Tell the brain about today",
+        body: "Say how long you have, when you're away, or what comes first. It says back what it understood, then changes the plan.",
+      },
+    ],
+  },
+  {
     id: "2026-12-28-e",
     items: [
       {

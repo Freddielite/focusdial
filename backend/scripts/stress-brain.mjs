@@ -29,7 +29,7 @@ const quiet = console.log;
 console.log = (s, ...r) => (typeof s === "string" && s.startsWith('{"ts"') ? (/"level":"(error|warn)"/.test(s) && !/not set/.test(s) ? problems.add(s.slice(0, 300)) : null) : quiet(s, ...r));
 const problems = new Set();
 await migrateUp();
-const { step, brainState, answer, snooze, skip, undo, _setBrainCalendarForTests, _setBrainRngForTests } = await import("../src/lib/brain.js");
+const { step, brainState, answer, snooze, skip, undo, tellDay, _setBrainCalendarForTests, _setBrainRngForTests } = await import("../src/lib/brain.js");
 const { _setFcmSenderForTests } = await import("../src/lib/fcm.js");
 const { seeded } = await import("../src/brain/shared/brainLearn.js");
 
@@ -143,7 +143,7 @@ async function run(sc) {
     const h = hourOf(now, tz);
     if (b && b !== lastBrain) {
       if (!Number.isFinite(b.target) || b.target < 10 || b.target > 16 * 60) fail("aim is a sensible number", String(b.target));
-      if (settings.daily_focus_goal_seconds && !b.paused && !b.closed && !(await q(`SELECT 1 FROM sessions WHERE user_id = $1 AND ended_at IS NULL`)).length && h < settings.active_hours_end && b.target > settings.daily_focus_goal_seconds / 60 + 0.5) fail("aim never above the goal", `${b.target}`);
+      if (settings.daily_focus_goal_seconds && !b.wish?.minutes && !b.paused && !b.closed && !(await q(`SELECT 1 FROM sessions WHERE user_id = $1 AND ended_at IS NULL`)).length && h < settings.active_hours_end && b.target > settings.daily_focus_goal_seconds / 60 + 0.5) fail("aim never above the goal", `${b.target}`);
       
       const live = b.blocks.filter((x) => !x.dropped);
       for (const x of b.blocks) {
@@ -153,6 +153,8 @@ async function run(sc) {
         if (known.has(x.start) || x.dropped) continue;
         if (s < now - MIN) fail("never plans in the past", `${x.start} ${x.title}`);
         if (hourOf(s, tz) < settings.active_hours_start || (dayKey(e - 1, tz) !== dayKey(now, tz) || hourOf(e - 1, tz) > settings.active_hours_end)) fail("plans inside active hours", `${hourOf(s, tz).toFixed(1)} + ${x.minutes}m`);
+        const w = b.wish || {};
+        for (const o of [...(w.out || []), ...(w.from ? [{ start: 0, end: w.from }] : []), ...(w.to ? [{ start: w.to, end: 8.64e15 }] : [])]) if (s < +new Date(o.end) && e > +new Date(o.start)) fail("keeps to the times it was told", `${x.start} ${JSON.stringify(w)}`);
         for (const c of calendar) if (s < Date.parse(c.end) && e > Date.parse(c.start)) fail("never plans over the calendar", x.start);
         for (const y of live) if (y !== x && Date.parse(y.start) > now && s < Date.parse(y.start) + y.minutes * MIN && e > Date.parse(y.start) && Date.parse(y.start) + y.minutes * MIN > now) fail("blocks never overlap", `${x.start} ${y.start}`);
       }
@@ -294,7 +296,7 @@ async function run(sc) {
   const log = await q(`SELECT to_char(day, 'YYYY-MM-DD') AS day, kind, text, why, data FROM brain_log WHERE user_id = $1 ORDER BY at`);
   for (const e of log) if (/NaN|undefined|null\b|Infinity|\[object/.test(`${e.text} ${e.why || ""} ${JSON.stringify(e.data?.wrong || "")}${JSON.stringify(e.data?.next || "")}`)) fail("the log reads well", `${e.text} ${e.why}`);
   const replans = new Map();
-  for (const e of log) if (e.kind === "replan") replans.set(e.day, (replans.get(e.day) || 0) + 1);
+  for (const e of log) if (e.kind === "replan" && e.why !== "You told me about your day.") replans.set(e.day, (replans.get(e.day) || 0) + 1);
   const mostReplans = Math.max(0, ...replans.values());
   if (mostReplans > 10) fail("at most 10 plan changes a day", `${mostReplans}`);
   const weeksOf = (kind) => log.filter((e) => e.kind === kind).map((e) => (kind === "review" ? e.data.week : Math.floor((Date.parse(e.day) - Date.parse("2024-01-01")) / DAY / 7)));
@@ -384,6 +386,30 @@ const LIVES = [
       if (!z) return;
       c.setTz(z);
       await pool.query(`UPDATE settings SET timezone = $2 WHERE user_id = $1`, [c.uid, z]);
+    },
+  },
+  {
+    name: "tells it about the day",
+    weeks: 5,
+    follows: () => 0.6,
+    opens: 0.1,
+    setup: async (c) => { for (let i = 0; i < 8; i++) await task(c, `Job ${i}`, { due_date: iso(c, i) }); },
+    tick: async (c, { n, t, hour }) => {
+      if (hour < 7 || c.rand() > 0.08) return;
+      const clock = (h) => new Date(c.at(n, Math.floor(h))).toISOString();
+      const h = hour + 1 + c.rand() * 6;
+      const wish = [
+        () => ({ minutes: 15 + Math.floor(c.rand() * 600) }),
+        () => ({ from: clock(h) }),
+        () => ({ to: clock(h) }),
+        () => ({ out: [{ start: clock(h), end: clock(h + 1 + c.rand() * 4) }] }),
+        () => ({ easy: true }),
+        () => ({ focus: { type: "tag", id: c.tags[c.rand() < 0.5 ? 0 : 1] } }),
+        () => ({ minutes: 120, out: [{ start: clock(h), end: clock(h + 2) }], focus: { type: "tag", id: c.tags[1] } }),
+        () => null,
+      ][Math.floor(c.rand() * 8)]();
+      const settings = (await c.q(`SELECT * FROM settings WHERE user_id = $1`))[0];
+      await tellDay(c.uid, settings, wish, new Date(t));
     },
   },
   { name: "clocks go back (New York)", tz: "America/New_York", from: "2026-10-19", follows: () => 0.7, budgetHours: 15 },

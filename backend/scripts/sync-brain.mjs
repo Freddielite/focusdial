@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FROM = path.join(here, "../../frontend/src");
 const TO = path.join(here, "../src/brain/shared");
-const ROOTS = ["brainPlan.js", "brainLearn.js", "brainWeek.js", "taskGuess.js", "focusLimits.js", "profile.js"];
+const ROOTS = ["brainPlan.js", "brainLearn.js", "brainWeek.js", "taskGuess.js", "focusLimits.js", "profile.js", "tellBrain.js"];
 const NOTE = "// COPY of frontend/src - do not edit here. See backend/scripts/sync-brain.mjs.\n";
 
 export function wanted() {

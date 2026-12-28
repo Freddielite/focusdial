@@ -1,6 +1,6 @@
 import { asyncRouter } from "../lib/asyncRouter.js";
 import { pool } from "../db.js";
-import { REASONS, answer, brainState, explain, messageKey, recordAnswer, skip, snooze, step, undo } from "../lib/brain.js";
+import { REASONS, answer, brainState, cleanWish, explain, messageKey, recordAnswer, recordSaid, skip, snooze, step, tellDay, undo } from "../lib/brain.js";
 import { log } from "../lib/log.js";
 import { localDateISO, shiftToLocal } from "../lib/time.js";
 import { scheduleRetrain } from "../lib/modelTraining.js";
@@ -14,6 +14,8 @@ import { scheduleRetrain } from "../lib/modelTraining.js";
 //   POST /brain/skip       { start } "Can't now" on a reminder
 //   POST /brain/reason     { start, reason } why it didn't happen, after a no
 //   POST /brain/next       { session_id, choice, offered, reached } tapped at "What next?"
+//   POST /brain/tell       { text, wish } what they said about today; wish null: not understood;
+//                          { clear: true } takes it back
 //   POST /brain/undo/:id   put one of its changes back
 export const brainRouter = asyncRouter();
 
@@ -100,6 +102,20 @@ brainRouter.post("/brain/next", async (req, res) => {
     [req.userId, localDateISO(shiftToLocal(new Date(), { timezone, offsetMinutes })), id, JSON.stringify({ choice, offered, reached })]
   );
   res.status(204).end();
+});
+
+brainRouter.post("/brain/tell", async (req, res) => {
+  const { text, wish, clear } = req.body || {};
+  if (text !== undefined && (typeof text !== "string" || text.length > 300)) return res.status(400).json({ error: "text must be at most 300 characters" });
+  const clean = wish == null ? null : cleanWish(wish);
+  if ((wish != null && !clean) || (wish == null && clear !== true && !text?.trim())) return res.status(400).json({ error: "that isn't something the brain can use" });
+  const settings = await settingsOf(req.userId);
+  if (text?.trim()) await recordSaid(req.userId, settings, text.trim(), Boolean(clean || clear));
+  if (!clean && clear !== true) return res.json(await current(req.userId)); // kept, so it can be learned
+  await current(req.userId); // makes today's plan if there isn't one yet
+  const problem = await tellDay(req.userId, settings, clean);
+  if (problem) return res.status(409).json({ error: problem });
+  res.json(await current(req.userId));
 });
 
 brainRouter.post("/brain/undo/:id", async (req, res) => {

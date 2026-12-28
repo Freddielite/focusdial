@@ -138,9 +138,11 @@ export function reviewWeek({ monday, sessions, plans, events, budgets, tags, res
   const next = [];
 
   const hit = closed.filter((c) => c.done >= c.target * 0.95).length;
-  const aim = sum(closed.map((c) => c.target)) / closed.length;
-  const did = sum(closed.map((c) => c.done)) / closed.length;
-  if (hit / closed.length < 0.4) wrong.push(`I asked for too much: about ${dur(aim)} a day. You did about ${dur(did)}.`);
+  const mine = closed.filter((c) => !c.own); // not the targets they set themselves
+  const missed = mine.length >= REVIEW_MIN_DAYS && mine.filter((c) => c.done >= c.target * 0.95).length / mine.length < 0.4;
+  const aim = sum(mine.map((c) => c.target)) / Math.max(1, mine.length);
+  const did = sum(mine.map((c) => c.done)) / Math.max(1, mine.length);
+  if (missed) wrong.push(`I asked for too much: about ${dur(aim)} a day. You did about ${dur(did)}.`);
   else if (did > aim * 1.3) wrong.push(`I asked for too little: about ${dur(aim)} a day. You did about ${dur(did)}.`);
   if (record.days >= 3 && record.factor < 0.8) next.push("Smaller daily targets, until you reach more of them.");
   if (record.days >= 3 && record.factor > 1.2) next.push("Bigger daily targets, because you reach most of them.");

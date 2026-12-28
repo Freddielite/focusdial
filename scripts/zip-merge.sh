@@ -59,6 +59,18 @@ if git -C "$REPO" status --short | grep -q "google-services.json"; then
   echo "STOP: google-services.json shows up as changed. Do not commit. Tell Claude." >&2
 fi
 
+# This merge never deletes. Files that are in the repo but not in the zip may be
+# left over from an older version (some broke GitHub's checks in Dec 2026).
+LEFT="$(git -C "$REPO" -c core.quotepath=off ls-files | while IFS= read -r f; do
+  if [ -e "$REPO/$f" ] && [ ! -e "$TMP/focus-tracker/$f" ]; then echo "  $f"; fi
+done)"
+if [ -n "$LEFT" ]; then
+  echo
+  echo "=== In your repo but not in Claude's zip (nothing was deleted) ==="
+  echo "$LEFT"
+  echo "Send this list to Claude if it didn't mention these files."
+fi
+
 # Rename, so the same zip can't be merged again by accident. (To undo: rename it back.)
 mv "$ZIP" "$(dirname "$ZIP")/merged-$(date +%Y%m%d-%H%M%S)-$(basename "$ZIP")"
 

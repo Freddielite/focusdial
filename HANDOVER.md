@@ -4883,6 +4883,20 @@ don't start one with a tag, task or budget name. The code still says aim and blo
   `useHomeWidget.js`, `useWhys.js`, `components/PageTop.jsx`, `AppLockScreen.jsx`,
   `defaultSettings.js`.
 
+## Tell the brain (Dec 28, 2026)
+
+- **No AI.** `frontend/src/tellBrain.js` reads the sentence with rules, in the app. The
+  server gets the result (`POST /brain/tell`), checks it (`cleanWish`) and keeps it as
+  `brain.wish` on today's plan (`tellDay`); `adjust` then plans again with reason `said`.
+- **Never drop part of a sentence quietly.** What wasn't placed comes back as `missed`.
+  Add wordings to `test/tell-brain.test.js` first. `brain_events` kind `said` holds what
+  was typed, with `understood`: read those before adding a new kind.
+- Times said no to act as busy times, so nothing else needed to know. `brain.base` is the
+  target before anything was said. Days with an own target are `closed.own` and are left
+  out of `aimRecord` and the week's "I asked for too much".
+- With hours given (`longDay`), the learned limits on sessions a day don't apply.
+- Other days ("tomorrow") aren't understood yet, on purpose; it says so.
+
 ## Answers to reminders, layers, What's new (Dec 28, 2026)
 
 - **`brain_events` kind `answer`** (migration 030): `data.answer` is start, later, cant,

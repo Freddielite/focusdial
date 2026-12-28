@@ -4,6 +4,7 @@ import { spring, haptic } from "../motion.js";
 import { REASONS } from "../whys.js";
 import { formatDuration, formatTimeOfDay } from "../format.js";
 import Sheet from "./Sheet.jsx";
+import TellBrain from "./TellBrain.jsx";
 import { formatHour } from "../format.js";
 
 // The brain on Today (backend lib/brain.js), in three parts: BrainStatus at the
@@ -308,7 +309,7 @@ const NEWS_MS = 2 * 3600000;
 
 /** The brain's part of the "now" card (NextUpCard.jsx): today's target and how
  *  far you are, a question if it has one, and what it just changed. */
-export function BrainStatus({ brain, doneSeconds = 0, running = false, now, actions }) {
+export function BrainStatus({ brain, doneSeconds = 0, running = false, now, actions, tags = [], tasks = [], startHour = 7 }) {
   const [answering, setAnswering] = useState(false);
   const [missed, setMissed] = useState(null); // just answered "No": ask why, once
   if (!brain?.on) return null;
@@ -316,7 +317,7 @@ export function BrainStatus({ brain, doneSeconds = 0, running = false, now, acti
   const inCharge = today && !today.paused && !today.closed;
   const done = doneSeconds / 60;
   const reached = inCharge && (today.reached || done >= today.target);
-  const last = brain.log.find((e) => e.day === brain.day && ["replan", "move"].includes(e.kind) && now - new Date(e.at) < NEWS_MS);
+  const last = brain.log.find((e) => e.day === brain.day && ["replan", "move"].includes(e.kind) && e.why !== "You told me about your day." && now - new Date(e.at) < NEWS_MS);
   const ask = inCharge ? today.ask : null;
   const reply = async (yes) => {
     if (answering) return;
@@ -386,6 +387,7 @@ export function BrainStatus({ brain, doneSeconds = 0, running = false, now, acti
         </div>
       )}
       {last && !running && !ask && !missed && <p className="fd-now__news">{last.kind === "move" ? last.text : last.why || last.text}</p>}
+      {inCharge && !running && <TellBrain today={today} tags={tags} tasks={tasks} doneMinutes={done} startHour={startHour} actions={actions} />}
     </div>
   );
 }

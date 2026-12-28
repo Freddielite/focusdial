@@ -144,6 +144,11 @@ export default function TodayView({
         ? { title: null, tagId: suggestion.tagId, minutes: null }
         : null;
 
+  // "I want to work on Dev today", and no Dev task is open: the time set aside
+  // for it is the thing to do now, not the top task.
+  const lead = plan.blocks[0];
+  const askedFor = !hasRunningSession && plan.byBrain && lead && !lead.taskId && brain?.today?.wish?.focus?.id === lead.tagId;
+
   // "What next?" on the wrap-up screen, only while the brain runs the day.
   // taskStays: the session's task isn't finished, so one more goes on with it.
   const brainRuns = brainInCharge && brain?.today && !brain.today.paused;
@@ -153,7 +158,7 @@ export default function TodayView({
     const size = Math.round((plan.blocks[0]?.minutes || session.planned_minutes || 45) / 5) * 5;
     const tag = allTags.find((t) => t.id === session.tag_id);
     const stays = taskStays ? tasks.find((t) => t.id === session.task_id) : null;
-    const goal = Math.min(brain.today.target * 60, dailyGoalSeconds || Infinity);
+    const goal = brain.today.wish?.minutes ? brain.today.target * 60 : Math.min(brain.today.target * 60, dailyGoalSeconds || Infinity);
     const reached = Boolean(brain.today.reached) || summary.todaySeconds >= goal * 0.95;
     const next = stays
       ? { title: stays.title, tagId: session.tag_id, taskId: stays.id, minutes: size }
@@ -241,11 +246,11 @@ export default function TodayView({
           card holds, so the dial goes first then (dial.css). */}
       <div className={`fd-today-top ${hasRunningSession ? "is-running" : ""}`}>
         <NextUpCard
-          status={brain?.on ? <BrainStatus brain={brain} doneSeconds={summary.todaySeconds} running={hasRunningSession} now={planInputs.now} actions={brainActions} /> : null}
+          status={brain?.on ? <BrainStatus brain={brain} doneSeconds={summary.todaySeconds} running={hasRunningSession} now={planInputs.now} actions={brainActions} tags={allTags} tasks={tasks} startHour={planInputs.dayStartHour} /> : null}
           peakWindow={bestHours}
           weights={learned?.weights}
           onReaction={learned?.onReaction}
-          order={order}
+          order={askedFor ? [] : order}
           onSkip={() => setSkip((n) => n + 1)}
           plan={plan}
           suggestion={suggestion}

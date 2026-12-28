@@ -134,9 +134,10 @@ const LIGHT_AIM = 0.6; // on a rest day
 const AIM_UP = 1.1;
 const AIM_DOWN = 1.2;
 const LEAST_SHARE = 0.65;
-/** How the last aims went. closed: [{ target, done }], newest first. */
+/** How the last aims went. closed: [{ target, done }], newest first. A target the
+ *  person set for the day (`own`) says nothing about the brain's. */
 export function aimRecord(closed) {
-  const last = closed.filter((c) => c && c.target > 0).slice(0, 14);
+  const last = closed.filter((c) => c && c.target > 0 && !c.own).slice(0, 14);
   const reached = (c) => c.done >= c.target * 0.95;
   // What the next aim is multiplied by: a little up after each one reached, down
   // twice as far after a miss. That settles where about two in three are reached,
@@ -239,12 +240,18 @@ export function placeBlocks(blocks, { from, to, busy = [], weights }) {
  * inputs: what dayPlan.js takes (deadlines, tags, estimates, limits, now...).
  * usual:  usualSession(). Time no task covers becomes plain focus time.
  */
-export function planBlocks({ ranked, inputs, aim, done, weights, usual, blocksBehind = 0, notBefore = 0 }) {
+// first: what the person asked to start with today ({ type: "tag" | "task", id }).
+export function planBlocks({ ranked, inputs, aim, done, weights, usual, blocksBehind = 0, notBefore = 0, first = null }) {
   const need = aim - done;
   if (need < 10) return [];
+  const isFirst = (x) => first && (first.type === "task" ? x.task_id === first.id : x.tag_id === first.id);
+  if (first) {
+    ranked = [...ranked].sort((a, b) => Number(isFirst({ task_id: b.task.id, tag_id: b.task.tag_id })) - Number(isFirst({ task_id: a.task.id, tag_id: a.task.tag_id })));
+    if (first.type === "tag") usual = { ...usual, tagId: first.id };
+  }
   const local = buildDayPlan({ ...inputs, ranked, running: null, todaySeconds: done * 60, dailyGoalSeconds: aim * 60, preferredMinutes: null, openEnded: false });
   const items = local.blocks.map((b) => ({ title: b.title, kind: b.kind, task_id: b.taskId, tag_id: b.tagId, minutes: b.minutes }));
-  let max = MAX_BRAIN_BLOCKS;
+  let max = inputs.longDay ? 2 * MAX_BRAIN_BLOCKS : MAX_BRAIN_BLOCKS; // longDay: they said how long
   if (inputs.maxBlocks != null) max = Math.min(max, Math.max(1, inputs.maxBlocks - blocksBehind));
   if (inputs.sessionsBeforeDip != null) max = Math.min(max, Math.max(1, inputs.sessionsBeforeDip));
   let left = need - items.reduce((a, b) => a + b.minutes, 0);
@@ -255,10 +262,37 @@ export function planBlocks({ ranked, inputs, aim, done, weights, usual, blocksBe
     items.push({ title: tag ? tag.name : "Focus time", kind: "focus", task_id: null, tag_id: tag?.id ?? null, minutes });
     left -= minutes;
   }
+  if (first) {
+    // A tag with no task due: other work filled the day, so it gives way.
+    if (first.type === "tag" && tag && !items.some(isFirst)) {
+      const minutes = Math.min(need, usual.minutes);
+      items.unshift({ title: tag.name, kind: "focus", task_id: null, tag_id: tag.id, minutes });
+      let over = items.reduce((a, b) => a + b.minutes, 0) - need;
+      while (over > 0 && items.length > 1) {
+        const last = items.at(-1);
+        const cut = last.minutes - over >= MIN_FOCUS_MINUTES ? over : last.minutes;
+        over -= cut;
+        if (cut === last.minutes) items.pop();
+        else last.minutes -= cut;
+      }
+    }
+    items.sort((a, b) => Number(isFirst(b)) - Number(isFirst(a)));
+  }
   const now = inputs.now.getTime();
   const from = Math.max(now + 5 * MIN, notBefore, new Date(inputs.now).setHours(inputs.dayStartHour ?? 0, 0, 0, 0));
   const to = new Date(inputs.now).setHours(inputs.dayEndHour || 24, 0, 0, 0);
-  return placeBlocks(items.slice(0, max), { from, to, busy: inputs.busyBlocks || [], weights });
+  const place = (list) => placeBlocks(list, { from, to, busy: inputs.busyBlocks || [], weights });
+  const all = items.slice(0, max);
+  const placed = place(all);
+  // They said how long: a shorter last session is better than none.
+  if (inputs.longDay && placed.length < all.length) {
+    const next = all[placed.length];
+    for (let m = next.minutes - 5; m >= MIN_FOCUS_MINUTES; m -= 5) {
+      const more = place([...all.slice(0, placed.length), { ...next, minutes: m }]);
+      if (more.length > placed.length) return more;
+    }
+  }
+  return placed;
 }
 
 // ---------------------------------------------------------------------

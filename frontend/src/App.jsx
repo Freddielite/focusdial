@@ -32,7 +32,7 @@ import {
   getLearning,
   getBrain,
   pauseBrain,
-  undoBrain,
+  tellBrain, undoBrain,
   answerBrain,
   listDayPlans,
   listCheckins,
@@ -1188,6 +1188,17 @@ export default function App({ user, onLogout, onUserUpdated }) {
       return ok;
     },
     explain: (start, reason) => brainAction(() => explainMissed(start, reason), "Couldn't save that"),
+    // What was said about today. The new state, or null when it didn't work.
+    tell: async (body, { quiet = false } = {}) => {
+      try {
+        const state = await tellBrain(body);
+        setBrain(state);
+        return state;
+      } catch (err) {
+        if (!quiet) toast({ title: "Couldn't change today", body: err.message, tone: "danger" });
+        return null;
+      }
+    },
   };
 
   useHomeWidget({ loaded, history, allTags, ranked: priorityRanking.ranked, planFor, planInputs, todaySessions: todaySessionsForPlan, runningSession, peak: rankingPeak, defaultLength, todaySeconds: summary.todaySeconds, goalSeconds: settings.daily_focus_goal_seconds, dayKey });

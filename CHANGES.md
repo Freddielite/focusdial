@@ -1,5 +1,21 @@
 # FocusDial upgrade: what changed
 
+## Round 26: tell the brain about today (push only)
+
+- **"Tell the brain about today"** on the now card. It understands five kinds of sentence,
+  in any amount and many wordings: how long you have, nothing before or after a time, when
+  you're away, go easy, and what comes first. Several can go in one sentence.
+- **It says back what it understood** and what it didn't, and changes nothing until you
+  agree. The newest of each kind counts, only for today, and Undo takes it back.
+- **"Why this target?"** is answered on the spot.
+- **What it doesn't understand is saved** and is in "Everything in your account", so it
+  can be taught what you really say.
+- A target you set yourself may go over the daily goal, and doesn't change the brain's
+  next targets.
+- **`zip-merge.sh` lists files left over** from older versions. Seven of those made
+  GitHub's checks fail.
+- Migration 031 runs by itself.
+
 ## Round 25: two fixes, and reminder answers are kept (push + new APK)
 
 - **Fixed: swiping between tabs stopped after deleting a session.** The closed "All

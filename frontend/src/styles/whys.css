@@ -19,3 +19,19 @@
 /* A tab whose code didn't arrive (components/PageBoundary.jsx). */
 .fd-page-failed { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; margin-top: 40px; }
 .fd-page-failed p { margin: 0; font-size: 16px; line-height: 1.45; }
+
+/* "Tell the brain" (components/TellBrain.jsx). */
+.fd-tell { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.fd-tell__said { margin: 0; font-size: 15px; line-height: 1.45; color: var(--parchment-dim); overflow-wrap: anywhere; }
+.fd-tell__open { width: 100%; min-height: 44px; padding: 10px 14px; border: 1.5px solid var(--line); border-radius: 14px; background: transparent; color: var(--parchment-dim); font: 500 15px/1.2 var(--font-body); text-align: left; cursor: pointer; }
+.fd-tell-sheet { display: flex; flex-direction: column; gap: 14px; }
+.fd-tell-sheet__title { margin: 0; font: 500 24px/1.2 var(--font-body); }
+.fd-tell-sheet form { display: flex; gap: 8px; margin: 0; }
+.fd-tell-sheet form input { flex: 1; min-width: 0; min-height: 46px; padding: 10px 14px; border: 1.5px solid var(--line); border-radius: 14px; background: transparent; color: var(--parchment); font: 400 16px/1.3 var(--font-body); }
+.fd-tell-sheet form .fd-btn { flex: none; }
+.fd-tell-sheet__examples { display: flex; flex-wrap: wrap; gap: 8px; }
+.fd-tell-sheet__examples button { min-height: 40px; padding: 8px 14px; border: 1.5px solid var(--line); border-radius: 999px; background: transparent; color: var(--parchment); font: 500 14px/1.2 var(--font-body); cursor: pointer; }
+.fd-tell-sheet__note, .fd-tell-sheet__missed { margin: 0; font-size: 14px; line-height: 1.45; color: var(--parchment-dim); overflow-wrap: anywhere; }
+.fd-tell-sheet__reply { margin: 0; padding: 12px 14px; border-radius: 14px; background: color-mix(in srgb, var(--parchment) 7%, transparent); font-size: 16px; line-height: 1.45; }
+.fd-tell-sheet__heard { margin: 0; padding: 0; list-style: none; font-size: 18px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.fd-tell-sheet__actions { display: flex; flex-wrap: wrap; gap: 8px; }
