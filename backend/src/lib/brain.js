@@ -136,7 +136,7 @@ async function load(userId) {
     q(`SELECT model FROM quality_models WHERE user_id = $1`),
     q(`SELECT nextup, corrections FROM user_models WHERE user_id = $1`),
     q(`SELECT max(at) AS at FROM brain_log WHERE user_id = $1 AND kind = 'slump'`),
-    q(`SELECT to_char(day, 'YYYY-MM-DD') AS day, at, kind, key, data FROM brain_events WHERE user_id = $1 AND at > now() - interval '240 days' ORDER BY at`),
+    q(`SELECT to_char(day, 'YYYY-MM-DD') AS day, at, kind, key, data FROM brain_events WHERE user_id = $1 AND kind <> 'answer' AND at > now() - interval '240 days' ORDER BY at`),
     q(`SELECT * FROM budgets WHERE user_id = $1`),
     q(`SELECT kind, to_char(day, 'YYYY-MM-DD') AS day, data->>'week' AS week FROM brain_log WHERE user_id = $1 AND kind IN ('week', 'review') AND at > now() - interval '30 days'`),
     q(`SELECT 1 FROM native_push_tokens WHERE user_id = $1 AND actions LIMIT 1`),
@@ -302,6 +302,16 @@ async function record(userId, day, now, kind, key, data) {
     )
     .catch((err) => log.warn("brain: event not recorded", { userId, message: err.message }));
 }
+
+/** What was tapped on a reminder, kept beside it (same key; the first answer
+ *  counts). Only stored for now, so there's something to learn from later: a
+ *  message with `buttons` and no answer was ignored. */
+export const messageKey = (kind, start) => `${kind}:${new Date(start).toISOString()}`;
+export async function recordAnswer(userId, settings, key, data, now = new Date()) {
+  const day = localDateISO(shiftToLocal(now, { timezone: settings.timezone, offsetMinutes: settings.timezone_offset_minutes }));
+  await record(userId, day, now, "answer", key, data);
+}
+
 const localTime = (iso) => ({ hour: new Date(iso).getHours() + new Date(iso).getMinutes() / 60, weekday: new Date(iso).getDay() });
 function recordBlocks(userId, day, now, tz, rows, all) {
   const facts = inZone(tz, () =>
@@ -397,7 +407,8 @@ async function adjust({ userId, day, brain, data, mind, busy, now, tz }) {
     const { pending, behind, done } = splitBlocks(brain.blocks, mind.todaySessions, data.tasks, now);
     // Changes in a row with nothing logged in between.
     const misses = why.kind !== "late" ? 0 : brain.missed?.mark === mind.sessionMark ? brain.missed.n + 1 : 1;
-    const fresh = planBlocks({ notBefore: now.getTime() + (why.kind === "skip" ? SKIP_WAIT_MINUTES : backOff(misses)) * MIN, ranked: mind.ranked, inputs: mind.inputs, aim: brain.target, done: mind.done, weights: mind.weights, usual: mind.usual, blocksBehind: done });
+    const lates = (brain.lates || 0) + (why.kind === "late" ? 1 : 0); // today
+    const fresh = planBlocks({ notBefore: now.getTime() + (why.kind === "skip" ? SKIP_WAIT_MINUTES : backOff(misses, misses ? lates : 0)) * MIN, ranked: mind.ranked, inputs: mind.inputs, aim: brain.target, done: mind.done, weights: mind.weights, usual: mind.usual, blocksBehind: done });
     const fits = mind.done + fresh.reduce((a, b) => a + b.minutes, 0);
     const target = fits < brain.target - 15 ? Math.max(10, Math.round(fits / 10) * 10) : brain.target;
     const old = pending.map((p) => p.block);
@@ -411,11 +422,11 @@ async function adjust({ userId, day, brain, data, mind, busy, now, tz }) {
     // `dropped`: missed, or finished before its time, and dealt with.
     // Missed in silence: perhaps it was done without the timer (ask(), below).
     const missed = [...pending.filter((p) => p.logged < 60 && new Date(p.block.start) <= now), ...behind.filter((p) => p.status === "missed" && !p.block.dropped)];
-    return { misses, missed, resolved: [...behind.filter((p) => !p.block.dropped && new Date(p.block.start) <= now), ...missed.filter((m) => !behind.includes(m)).map((m) => ({ ...m, status: "missed" }))], why, changed, text, target: next || why.kind !== "late" ? target : brain.target, blocks: [...behind.map((p) => ({ ...p.block, ...(p.status === "missed" || new Date(p.block.start) > now ? { dropped: true } : {}) })), ...fresh] };
+    return { misses, lates, missed, resolved: [...behind.filter((p) => !p.block.dropped && new Date(p.block.start) <= now), ...missed.filter((m) => !behind.includes(m)).map((m) => ({ ...m, status: "missed" }))], why, changed, text, target: next || why.kind !== "late" ? target : brain.target, blocks: [...behind.map((p) => ({ ...p.block, ...(p.status === "missed" || new Date(p.block.start) > now ? { dropped: true } : {}) })), ...fresh] };
   });
   if (!result) return sessionChanged ? (await save(userId, day, brain, { ...brain, mark: mind.sessionMark })) || brain : brain;
   const waiting = [...(brain.silent || []), ...result.missed.map((m) => m.block)].slice(-3);
-  const next = await save(userId, day, brain, { ...brain, target: result.target, blocks: result.blocks, mark: mind.sessionMark, skipped: null, silent: waiting, due: mind.dueToday.map((t) => t.id), missed: result.misses ? { n: result.misses, mark: mind.sessionMark } : null });
+  const next = await save(userId, day, brain, { ...brain, target: result.target, blocks: result.blocks, mark: mind.sessionMark, skipped: null, silent: waiting, due: mind.dueToday.map((t) => t.id), missed: result.misses ? { n: result.misses, mark: mind.sessionMark } : null, lates: result.lates });
   if (!next) return brain;
   await recordBlocks(userId, day, now, tz, result.resolved, brain.blocks);
   if (result.changed) await writeLog(userId, day, now, { kind: "replan", text: result.text, why: REPLAN_WHY[result.why.kind](result.why) });
@@ -539,7 +550,7 @@ async function remind({ userId, day, settings, brain, data, mind, now, tz }) {
     if (!chosen) return brain;
     brain = chosen;
     const held = option === "held";
-    await record(userId, day, now, "message", `block:${new Date(block.start).toISOString()}`, { type: "block", held, offset: held ? null : option, ...inZone(tz, () => localTime(block.start)), minutes: block.minutes, kind: block.kind, done: Math.round(mind.done), target: brain.target });
+    await record(userId, day, now, "message", `block:${new Date(block.start).toISOString()}`, { type: "block", buttons: data.phone, held, offset: held ? null : option, ...inZone(tz, () => localTime(block.start)), minutes: block.minutes, kind: block.kind, done: Math.round(mind.done), target: brain.target });
   }
   if (option === "held" || brain.messages.includes(block.start) || since < option || since >= option + 15) return brain;
   const saved = await save(userId, day, brain, { ...brain, messages: [...brain.messages, block.start], messagedAt: now.toISOString() });
@@ -570,7 +581,7 @@ async function suggest({ userId, day, settings, brain, data, mind, now, tz }) {
     if (!chosen) return brain;
     brain = chosen;
     const held = option === "held";
-    await record(userId, day, now, "message", `more:${ended.toISOString()}`, { type: "more", held, offset: held ? null : option, ...inZone(tz, () => localTime(ended)), done: Math.round(mind.done), target: brain.target });
+    await record(userId, day, now, "message", `more:${ended.toISOString()}`, { type: "more", buttons: data.phone, held, offset: held ? null : option, ...inZone(tz, () => localTime(ended)), done: Math.round(mind.done), target: brain.target });
   }
   const { end, option, said } = brain.more;
   if (said || option === "held" || end !== last.ended_at || since < option || since >= option + 15 || spoke(brain, now, 20)) return brain;
@@ -586,7 +597,7 @@ async function suggest({ userId, day, settings, brain, data, mind, now, tz }) {
 
 // "Did you do Dev, 2:00 to 2:50 PM?" about the newest block that passed in
 // silence. One message a day; the question also waits on Today.
-async function ask({ userId, day, settings, brain, mind, now, tz }, speak) {
+async function ask({ userId, day, settings, brain, data, mind, now, tz }, speak) {
   if (mind.running) return brain;
   const silent = brain.silent || [];
   const block = [...silent].reverse().find((b) => askable(b, mind.todaySessions, now));
@@ -601,7 +612,7 @@ async function ask({ userId, day, settings, brain, mind, now, tz }, speak) {
   const when = inZone(tz, () => `${clock(block.start)} to ${clock(new Date(new Date(block.start).getTime() + block.minutes * MIN))}`);
   await tell(userId, settings, { title: `Did you do ${block.title}?`, body: `It was planned for ${when}. If you did it, tap to add it.`, tag: "brain-ask", act: { kind: "ask", id: `ask:${new Date(block.start).toISOString()}`, start: new Date(block.start).toISOString(), title: block.title } });
   await writeLog(userId, day, now, { kind: "message", text: `Asked if you did ${block.title}, ${when}.` });
-  await record(userId, day, now, "message", `ask:${new Date(block.start).toISOString()}`, { type: "ask", ...inZone(tz, () => localTime(now)) });
+  await record(userId, day, now, "message", `ask:${new Date(block.start).toISOString()}`, { type: "ask", buttons: data.phone, ...inZone(tz, () => localTime(now)) });
   return saved;
 }
 

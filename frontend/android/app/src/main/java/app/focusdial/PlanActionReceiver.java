@@ -130,6 +130,7 @@ public class PlanActionReceiver extends BroadcastReceiver {
             body.put("task_id", act.isNull("task_id") ? JSONObject.NULL : act.optString("task_id"));
             body.put("planned_minutes", act.optInt("minutes", 25));
             body.put("device_name", SessionApi.deviceName());
+            body.put("reminder", act.optString("id")); // which one was answered
             SessionApi.Result r = SessionApi.startWith(ctx, q.apiBase, body);
             if (r.ok) {
                 PlanNotifier.cancel(ctx, note); // the timer notification takes over

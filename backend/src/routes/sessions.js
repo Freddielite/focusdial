@@ -2,6 +2,7 @@ import { pool } from "../db.js";
 import { asyncRouter } from "../lib/asyncRouter.js";
 import { scheduleRetrain } from "../lib/modelTraining.js";
 import { schedulePrediction } from "../lib/predictions.js";
+import { recordAnswer } from "../lib/brain.js";
 
 export const sessionsRouter = asyncRouter();
 
@@ -73,7 +74,7 @@ function parseReplayTime(value) {
 }
 
 sessionsRouter.post("/sessions/start", async (req, res) => {
-  const { tag_id, note, task_id, device_name, planned_minutes, started_at } = req.body || {};
+  const { tag_id, note, task_id, device_name, planned_minutes, started_at, reminder } = req.body || {};
   const planned = parsePlannedMinutes(planned_minutes);
   if (planned === undefined) return res.status(400).json({ error: "planned_minutes must be a whole number from 1 to 600, or null" });
   const startedAt = parseReplayTime(started_at);
@@ -126,6 +127,13 @@ sessionsRouter.post("/sessions/start", async (req, res) => {
     res.status(201).json(rows[0]);
     // What the app expects of this session, checked against how it goes.
     schedulePrediction(req.userId, rows[0]);
+    // Start on a reminder: the phone says which one.
+    if (typeof reminder === "string" && /^(block|more):\d{4}-\d\d-\d\dT[\d:.]{8,12}Z$/.test(reminder)) {
+      pool
+        .query(`SELECT timezone, timezone_offset_minutes FROM settings WHERE user_id = $1`, [req.userId])
+        .then(({ rows: s }) => recordAnswer(req.userId, s[0] || {}, reminder, { answer: "start", session_id: rows[0].id }))
+        .catch((err) => console.error("reminder answer not recorded", err.message));
+    }
   } catch (err) {
     // The SELECT-then-INSERT above has a race window: two requests from
     // two devices, milliseconds apart, can both pass the "existing"

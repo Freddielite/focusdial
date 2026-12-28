@@ -1,16 +1,15 @@
 import { useEffect, useState } from "react";
 import Sheet from "./Sheet.jsx";
-import { WHATS_NEW } from "../whatsNew.js";
 import { enablePush } from "../push.js";
 import { getHomeWidgetStatus, pinHomeWidget, addQuickSettingsTile } from "../native.js";
 
 // Shown once after an update (see App.jsx): what changed, in a few lines.
-export function WhatsNewSheet({ onClose }) {
+export function WhatsNewSheet({ items, onClose }) {
   return (
     <Sheet onClose={onClose} className="fd-welcome" labelledBy="fd-whatsnew-title">
-      <h2 id="fd-whatsnew-title" className="fd-welcome__title">{WHATS_NEW.title}</h2>
+      <h2 id="fd-whatsnew-title" className="fd-welcome__title">What's new</h2>
       <ul className="fd-welcome__list">
-        {WHATS_NEW.items.map((it) => (
+        {items.map((it) => (
           <li key={it.title}>
             <strong>{it.title}</strong>
             <span>{it.body}</span>

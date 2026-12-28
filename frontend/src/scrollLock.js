@@ -7,6 +7,8 @@
 // session running), one restored the other's "hidden" as the normal value,
 // and nothing in the app could scroll until it was restarted (Dec 2026).
 
+import { LAYER_OPEN } from "./layers.js";
+
 let holders = 0;
 
 function apply() {
@@ -19,11 +21,10 @@ function apply() {
 // but none of these is on screen, a layer went away without letting go
 // (an animation that never finished, a remount): thaw instead of leaving
 // the app unable to scroll.
-const LAYERS = ".fd-room, .fd-lock, .fd-sheet-overlay, .fd-modal-overlay, .fd-datefield__backdrop";
 
 export function thawIfOrphaned() {
   if (typeof document === "undefined" || typeof document.querySelector !== "function") return;
-  if (holders > 0 && !document.querySelector(LAYERS)) holders = 0;
+  if (holders > 0 && !document.querySelector(LAYER_OPEN)) holders = 0;
   apply();
 }
 

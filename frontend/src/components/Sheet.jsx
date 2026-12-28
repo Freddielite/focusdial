@@ -37,7 +37,7 @@ export default function Sheet({ onClose, className = "", children, labelledBy, d
   // every tap: let touches through at once, and drop it if it lingers.
   const [gone, setGone] = useState(false);
   useEffect(() => {
-    if (isPresent) return undefined;
+    if (isPresent) return void setGone(false);
     const t = setTimeout(() => setGone(true), 900);
     return () => clearTimeout(t);
   }, [isPresent]);
@@ -70,8 +70,11 @@ export default function Sheet({ onClose, className = "", children, labelledBy, d
     controls.start(e);
   }
 
+  if (gone && !isPresent) return null;
+
   return createPortal(
     <motion.div
+      data-closing={isPresent ? undefined : ""}
       className="fd-modal-overlay fd-modal-overlay--sheet fd-sheet-overlay"
       onClick={() => dismissible && onClose?.()}
       onKeyDown={(e) => {
@@ -81,7 +84,7 @@ export default function Sheet({ onClose, className = "", children, labelledBy, d
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2 }}
-      style={isPresent ? undefined : { pointerEvents: "none", display: gone ? "none" : undefined }}
+      style={isPresent ? undefined : { pointerEvents: "none" }}
     >
       <motion.div className="fd-sheet-backdrop" aria-hidden="true" style={{ opacity: backdropOpacity }} />
       <motion.div

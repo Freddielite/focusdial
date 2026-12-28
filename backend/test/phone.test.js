@@ -185,3 +185,35 @@ test("the routes check their input and only touch your own plan", async () => {
   assert.ok(moved.body.today.blocks.some((b) => b.start === soon));
   assert.deepEqual((await other.get("/api/brain")).body.phone, []);
 });
+
+test("answers are kept beside the reminder: start, later, can't, yes; the first one counts", async () => {
+  const p = await person();
+  const { brain } = await p.run(at(14, 9));
+  const key = plans()[0][0].id;
+  await p.run(new Date(plans()[0][0].at));
+  const told = (await events(p, "message")).find((e) => e.key === key);
+  assert.equal(told.data.buttons, true, "so no answer means ignored");
+
+  const s = await p.c.post("/api/sessions/start", { tag_id: p.tag, planned_minutes: 30, reminder: key });
+  assert.equal(s.status, 201);
+  await p.c.post(`/api/sessions/${s.body.id}/stop`, {});
+  for (const reminder of ["nonsense", 5, "ask:2026-12-14T09:00:00.000Z"]) {
+    const r = await p.c.post("/api/sessions/start", { reminder });
+    assert.equal(r.status, 201, "never in the way of starting");
+    await p.c.post(`/api/sessions/${r.body.id}/stop`, {});
+  }
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual((await events(p, "answer")).map((e) => [e.key, e.data.answer]), [[key, "start"]]);
+
+  await p.c.post("/api/brain/skip", { start: key.slice(6) });
+  const later = "2026-12-14T17:00:00.000Z";
+  await p.c.post("/api/brain/snooze", { start: later, to: new Date(Date.now() + 15 * 60000).toISOString() });
+  await p.c.post("/api/brain/answer", { start: later, yes: true });
+  await p.c.post("/api/brain/answer", { start: later, yes: false, via: "app" });
+  const got = Object.fromEntries((await events(p, "answer")).map((e) => [e.key, e.data]));
+  assert.equal(got[key].answer, "start");
+  assert.equal(got[`block:${later}`].answer, "later");
+  assert.deepEqual(got[`ask:${later}`], { answer: "yes", via: "phone" });
+  assert.ok((await p.c.get("/api/account/export")).body.brain_events.some((e) => e.kind === "answer"));
+  assert.ok(brain.blocks.length);
+});

@@ -415,4 +415,4 @@ export const getBrain = () => apiFetch("/brain");
 export const pauseBrain = (paused) => apiFetch("/brain/today", { method: "PUT", body: JSON.stringify({ paused }) });
 export const undoBrain = (id) => apiFetch(`/brain/undo/${id}`, { method: "POST", body: "{}" });
 export const postNextMove = (event) => apiFetch("/brain/next", { method: "POST", body: JSON.stringify(event) });
-export const answerBrain = (start, yes) => apiFetch("/brain/answer", { method: "POST", body: JSON.stringify({ start, yes }) });
+export const answerBrain = (start, yes) => apiFetch("/brain/answer", { method: "POST", body: JSON.stringify({ start, yes, via: "app" }) });

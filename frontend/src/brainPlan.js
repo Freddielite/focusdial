@@ -304,8 +304,10 @@ export function whyReplan({ blocks, aim, done, sessions, openTasks, busy = [], d
 }
 
 /** Minutes to leave someone alone after `misses` changes in a row with nothing
- *  logged in between: chasing them every half hour gets nobody started. */
-export const backOff = (misses) => (misses < 2 ? 0 : Math.min(180, 45 * 2 ** (misses - 2)));
+ *  logged in between: chasing them every half hour gets nobody started. After
+ *  five late starts in a day it's never sooner than 45, short sessions in
+ *  between or not. */
+export const backOff = (misses, today = 0) => Math.max(today > 5 ? 45 : 0, misses < 2 ? 0 : Math.min(180, 45 * 2 ** (misses - 2)));
 
 /** Did a new plan really change anything a person would notice? */
 export function samePlan(a, b) {

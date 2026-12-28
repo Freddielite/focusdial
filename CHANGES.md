@@ -1,5 +1,23 @@
 # FocusDial upgrade: what changed
 
+## Round 25: two fixes, and reminder answers are kept (push + new APK)
+
+- **Fixed: swiping between tabs stopped after deleting a session.** The closed "All
+  sessions" window stayed on the page, unseen, and still counted as open. It is now
+  really removed, and a window that is closing no longer counts (`src/layers.js`).
+- **"What's new" shows only what's new** to you since you last saw it, three things at
+  most. A test stops the list from growing again.
+- **What you answer on a reminder is kept:** Start, In 15 min, Can't now, Yes and No.
+  No answer means you ignored it. Nothing uses this yet; it's there to learn from later,
+  and it's in "Everything in your account".
+- **The brain's stress test can imitate a phone with buttons** (`BUTTONS=1`), with a
+  person who moves and skips sessions.
+- **Fewer plan changes on a bad day.** The full stress test found a day with 11: short
+  sessions in between reset the brain's patience. After five late starts in a day it now
+  waits at least 45 minutes.
+- Migration 030 runs by itself. **Start** is only kept with a new APK; the rest works
+  without one.
+
 ## Round 24: a calmer Today, and safer releases (push only)
 
 - **Today starts with one card: what to do now.** It joins the brain's card and Next up:

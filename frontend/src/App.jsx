@@ -13,9 +13,8 @@ import TodayView from "./components/TodayView.jsx";
 import TodaySkeleton from "./components/TodaySkeleton.jsx";
 import NamePromptModal from "./components/NamePromptModal.jsx";
 import { WhatsNewSheet, FirstRunSheet } from "./components/WelcomeSheets.jsx";
-import { WHATS_NEW, whatsNewSeen, markWhatsNewSeen } from "./whatsNew.js";
+import { newSince, whatsNewSeen, markWhatsNewSeen } from "./whatsNew.js";
 
-const WHATS_NEW_ID = WHATS_NEW.id;
 import { isNativeApp } from "./native.js";
 import DailyPlanModal from "./components/DailyPlanModal.jsx";
 import { maybePushEvent, initNativePush } from "./push.js";
@@ -129,7 +128,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
   // not "never ask again." See NamePromptModal for why that's the
   // deliberate choice rather than a stored dismissal flag.
   const [namePromptDismissed, setNamePromptDismissed] = useState(false);
-  // "firstrun" (new to the Android app) or "whatsnew" (updated), decided once
+  // "firstrun" (new to the Android app) or { whatsNew: items } (updated), decided once
   // the app has loaded and nothing else is asking for attention.
   const [welcome, setWelcome] = useState(null);
   const welcomeDecided = useRef(false);
@@ -1246,15 +1245,15 @@ export default function App({ user, onLogout, onUserUpdated }) {
     if (showSplash || !loaded || dailyRitualMode || locked) return;
     if (!user?.displayName && !namePromptDismissed) return;
     welcomeDecided.current = true;
-    const seen = whatsNewSeen();
-    if (seen === WHATS_NEW_ID) return;
+    const items = newSince(whatsNewSeen());
+    if (!items.length) return;
     const brandNew = history.length === 0;
     markWhatsNewSeen();
     if (brandNew) {
       if (isNativeApp()) setWelcome("firstrun");
       return; // a new web visitor has nothing to catch up on
     }
-    setWelcome("whatsnew");
+    setWelcome({ whatsNew: items });
   }, [showSplash, loaded, dailyRitualMode, locked, user, namePromptDismissed, history]);
   useEffect(() => {
     if (!loaded || dailyRitualMode) return;
@@ -1566,7 +1565,7 @@ export default function App({ user, onLogout, onUserUpdated }) {
 
       <AnimatePresence>
         {welcome === "firstrun" && <FirstRunSheet onClose={() => setWelcome(null)} />}
-        {welcome === "whatsnew" && <WhatsNewSheet onClose={() => setWelcome(null)} />}
+        {welcome?.whatsNew && <WhatsNewSheet items={welcome.whatsNew} onClose={() => setWelcome(null)} />}
       </AnimatePresence>
 
       <AnimatePresence>

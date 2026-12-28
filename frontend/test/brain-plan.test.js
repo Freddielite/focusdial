@@ -137,3 +137,10 @@ test("a change of routine is seen within days; days that just vary, or one odd d
   assert.equal(b.routineChange([day(0, 19, 21), day(1, 9, 14), day(2, 18, 20), ...old(3)]), 0, "back to usual in between");
   assert.equal(b.routineChange(moved.slice(0, 6)), 0, "too little to compare with");
 });
+
+test("someone who keeps starting late is left alone longer, short sessions in between or not", () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map((n) => b.backOff(n)), [0, 0, 45, 90, 180, 180]);
+  assert.equal(b.backOff(1, 5), 0);
+  assert.equal(b.backOff(1, 6), 45);
+  assert.equal(b.backOff(3, 6), 90);
+});

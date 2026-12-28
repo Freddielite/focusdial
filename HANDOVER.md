@@ -4819,7 +4819,8 @@ The owner asked why this should wait 3 to 4 weeks, so it was built at once.
 simulated clock (its own schema with its own `now()`), every 15 minutes, for 33 lives.
 It needs a throwaway database; about 25 minutes in two halves (`PART=0/2`, `PART=1/2`),
 one life by name as an argument, `SHOW=40` prints messages and reviews, `REPLAY=` takes a
-real export. It checks at every look: no crash; budgets, goals, deadlines, repeating
+real export (three of the 33 need it). `BUTTONS=1` imitates a phone with reminder
+buttons and a list of its own, and a person who moves and skips. It checks at every look: no crash; budgets, goals, deadlines, repeating
 tasks and sessions untouched; blocks in the future, inside active hours, off the
 calendar, not overlapping; messages only when allowed, at most 6 a day; one review a
 week. **Run it after changing brain.js or brainPlan.js.**
@@ -4881,6 +4882,24 @@ don't start one with a tag, task or budget name. The code still says aim and blo
 - **Taken out of App.jsx as they were:** `hooks/useAlerts.js`, `useNativeShell.js`,
   `useHomeWidget.js`, `useWhys.js`, `components/PageTop.jsx`, `AppLockScreen.jsx`,
   `defaultSettings.js`.
+
+## Answers to reminders, layers, What's new (Dec 28, 2026)
+
+- **`brain_events` kind `answer`** (migration 030): `data.answer` is start, later, cant,
+  yes or no; the key is the message's own (`block:<start>`, `more:<end>`, `ask:<start>`).
+  The first answer counts. Message rows now have `buttons`: with it and no answer row,
+  the reminder was ignored. Without it the phone couldn't answer; don't count those.
+  A moved session's second reminder has no message row, only an answer row.
+  **Nothing learns from it yet**, on purpose: `load()` leaves these rows out. Look at the
+  export at the end of January 2027 first.
+- **Start** comes from the phone as `reminder` in `POST /sessions/start` (new APK). Older
+  APKs send nothing, so their Starts can't be told from ignored ones except by a session
+  starting soon after. Sleep and energy were already kept in `day_checkins`.
+- **"Is something open?" is asked only through `src/layers.js`.** A closing Sheet or
+  GrowModal has `data-closing`. The exit animation of the sheet under a confirm never
+  finishes, so Sheet draws nothing after 900 ms.
+- **What's new:** replace, don't pile up. Rules at the top of `whatsNew.js`, checked by
+  `test/whats-new.test.js`.
 
 ## Reminders on the phone (Dec 28, 2026)
 

@@ -9,6 +9,7 @@ import { App } from "@capacitor/app";
 import { Browser } from "@capacitor/browser";
 import { Haptics, ImpactStyle, NotificationType } from "@capacitor/haptics";
 import { PushNotifications } from "@capacitor/push-notifications";
+import { MENU_OPEN, OVERLAY_OPEN } from "./layers.js";
 
 export const isNativeApp = () => {
   try {
@@ -582,11 +583,11 @@ export function initBackGesture({ isLocked, notOnHome, goHome }) {
       return;
     }
     const escape = (target) => target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    if (document.querySelector('[role="menu"], [role="listbox"]')) {
+    if (document.querySelector(MENU_OPEN)) {
       escape(document);
       return;
     }
-    const overlays = document.querySelectorAll(".fd-modal-overlay");
+    const overlays = document.querySelectorAll(OVERLAY_OPEN);
     const top = overlays[overlays.length - 1];
     if (top) {
       if (top.classList.contains("fd-sheet-overlay")) escape(top);

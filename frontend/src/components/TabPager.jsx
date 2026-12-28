@@ -4,6 +4,7 @@ import { animate, useInstantLayoutTransition } from "framer-motion";
 import { haptic, prefersReducedMotion } from "../motion.js";
 import { axisOf, follow, goesOn, velocityOf } from "../pagerMath.js";
 import { PageActive } from "../hooks/usePageActive.js";
+import { LAYER_OPEN, MENU_OPEN } from "../layers.js";
 
 // The tabs as pages lying side by side. Drag sideways and the page follows
 // the finger 1:1 with the next one right behind it; let go and it carries on
@@ -27,7 +28,6 @@ const EASE = [0.22, 0.8, 0.24, 1];
 // Things with a sideways gesture of their own, and layers above the page.
 const NO_SWIPE =
   '.fd-tabnav, .fd-swipe-row, .fd-week__item, .fd-cal__viewport, .fd-toast, input, textarea, select, [contenteditable="true"], [data-no-swipe], .fd-room, .fd-lock, .fd-modal-overlay, .fd-datefield__backdrop, [role="dialog"], [role="menu"], [role="listbox"]';
-const LAYER_OPEN = '.fd-room, .fd-lock, .fd-modal-overlay, .fd-datefield__backdrop, [role="menu"], [role="listbox"]';
 
 // A sideways-scrolling box under the finger keeps the gesture until it is at
 // its own end.
@@ -225,7 +225,7 @@ const TabPager = forwardRef(function TabPager({ order, active, onActive, renderP
       const t = e.touches[0];
       const target = e.target instanceof Element ? e.target : null;
       start = null;
-      if (!target || !rootRef.current?.contains(target) || target.closest(NO_SWIPE) || document.querySelector(LAYER_OPEN)) return;
+      if (!target || !rootRef.current?.contains(target) || target.closest(NO_SWIPE) || document.querySelector(`${LAYER_OPEN}, ${MENU_OPEN}`)) return;
       start = { x: t.clientX, y: t.clientY, target, id: t.identifier };
     };
     const onMove = (e) => {

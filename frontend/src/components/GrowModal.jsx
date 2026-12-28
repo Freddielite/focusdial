@@ -43,6 +43,7 @@ export default function GrowModal({ from, onClose, label, className = "", childr
 
   return createPortal(
     <motion.div
+      data-closing={isPresent ? undefined : ""}
       className="fd-modal-overlay"
       onClick={onClose}
       initial={{ opacity: 0 }}

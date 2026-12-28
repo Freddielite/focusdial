@@ -3,6 +3,8 @@
 // the calendar and the phone: real code, real Postgres.
 //
 //   TEST_DATABASE_URL=postgres://…/an_empty_throwaway_db node scripts/stress-brain.mjs [part of a name]
+//   BUTTONS=1   the phone has the newest app: reminders with buttons, a list it
+//               keeps itself, and a person who sometimes moves or skips one
 //   REPLAY=focus-sessions-only.json   also replays a real export
 //
 // The database must be a throwaway: it gets its own schema and a now() that
@@ -27,7 +29,7 @@ const quiet = console.log;
 console.log = (s, ...r) => (typeof s === "string" && s.startsWith('{"ts"') ? (/"level":"(error|warn)"/.test(s) && !/not set/.test(s) ? problems.add(s.slice(0, 300)) : null) : quiet(s, ...r));
 const problems = new Set();
 await migrateUp();
-const { step, brainState, answer, undo, _setBrainCalendarForTests, _setBrainRngForTests } = await import("../src/lib/brain.js");
+const { step, brainState, answer, snooze, skip, undo, _setBrainCalendarForTests, _setBrainRngForTests } = await import("../src/lib/brain.js");
 const { _setFcmSenderForTests } = await import("../src/lib/fcm.js");
 const { seeded } = await import("../src/brain/shared/brainLearn.js");
 
@@ -35,6 +37,7 @@ const MIN = 60000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const only = process.argv[2] || "";
+const buttons = Boolean(process.env.BUTTONS);
 
 // ---- Time in someone's zone ------------------------------------------
 const parts = (t, tz) => Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", weekday: "short", hourCycle: "h23" }).formatToParts(t).map((p) => [p.type, p.value]));
@@ -55,9 +58,12 @@ const when = (from, n, hour, tz) => {
 const phone = [];
 let clock = 0;
 let calendar = [];
+let held = []; // the reminders the phone was told to give by itself
 _setBrainCalendarForTests(async () => calendar);
 _setFcmSenderForTests(async (m) => {
-  phone.push({ t: clock, ...m.notification });
+  if (m.data?.fd === "plan") held = JSON.parse(m.data.reminders);
+  else if (m.data?.fd === "note") phone.push({ t: clock, title: m.data.title, body: m.data.body, act: JSON.parse(m.data.act) });
+  else phone.push({ t: clock, ...m.notification });
   return { successCount: m.tokens.length, responses: m.tokens.map(() => ({ success: true })) };
 });
 const setClock = async (t) => {
@@ -70,6 +76,7 @@ async function run(sc) {
   const rand = seeded(sc.name);
   _setBrainRngForTests(seeded(`brain ${sc.name}`));
   phone.length = 0;
+  held = [];
   calendar = [];
   problems.clear();
   let tz = sc.tz || "Africa/Lagos";
@@ -80,7 +87,7 @@ async function run(sc) {
   const cols = Object.keys(base);
   await pool.query(`INSERT INTO settings (user_id) VALUES ($1) ON CONFLICT DO NOTHING`, [uid]);
   await pool.query(`UPDATE settings SET ${cols.map((c, i) => `${c} = $${i + 2}`).join(", ")} WHERE user_id = $1`, [uid, ...cols.map((c) => base[c])]);
-  await pool.query(`INSERT INTO native_push_tokens (user_id, token) VALUES ($1, $2)`, [uid, `t-${uid}`]);
+  await pool.query(`INSERT INTO native_push_tokens (user_id, token, actions) VALUES ($1, $2, $3)`, [uid, `t-${uid}`, buttons]);
   const tag = async (name, budget = null) => (await pool.query(`INSERT INTO tags (user_id, name, color, budget_id) VALUES ($1, $2, '#123456', $3) RETURNING id`, [uid, name, budget])).rows[0].id;
   const budget = sc.budgetHours ? (await pool.query(`INSERT INTO budgets (user_id, name, weekly_target_seconds) VALUES ($1, $2, $3) RETURNING id`, [uid, "Work", Math.round(sc.budgetHours * 3600)])).rows[0].id : null;
   const tags = [await tag("Dev", budget), await tag("Admin", null)];
@@ -159,6 +166,18 @@ async function run(sc) {
       if (dow(now, tz) === settings.rest_day_of_week) fail("no messages on a rest day", m.title);
       if ((await q(`SELECT 1 FROM sessions WHERE user_id = $1 AND ended_at IS NULL`)).length) fail("no messages during a session", m.title);
     }
+    // What the phone would do on its own if the server went away now.
+    // Times that have passed are ignored there (PlanReminders.arm).
+    const list = held.filter((x) => Date.parse(x.at) > now);
+    if (list.length && b) {
+      if (b.closed || b.paused || b.reached) fail("the phone's list is empty when there's nothing to remind of", `${list.length}`);
+      if (list.length > 2 + Object.keys(b.arms || {}).length) fail("the phone never holds more than the day's messages", `${list.length}`);
+      for (const x of list) {
+        if (!b.blocks.some((y) => !y.dropped && Date.parse(y.start) === Date.parse(x.start))) fail("the phone only holds what's in the plan", x.id);
+        if (/NaN|undefined|null/.test(`${x.title} ${x.minutes}`)) fail("the phone's reminders read well", JSON.stringify(x));
+      }
+      if ((await q(`SELECT 1 FROM sessions WHERE user_id = $1 AND ended_at IS NULL`)).length) fail("the phone holds nothing during a session", list[0].id);
+    }
     return r;
   }
 
@@ -169,7 +188,8 @@ async function run(sc) {
   const decided = new Set();
   const didIt = new Set();
   const todo = [];
-  const byWeek = [];
+  const asked = new Set(); // moved by hand: those reminders come on top
+  const answers = { later: 0, cant: 0, refused: 0 };
   for (let n = 0; n < days; n++) {
     await setClock(ctx.at(n, 0) || start + n * DAY);
     await sc.day?.(ctx, n);
@@ -200,6 +220,7 @@ async function run(sc) {
         }
       }
       if (sc.down?.(n, hourOf(t, tz))) continue;
+      const heard = phone.length;
       const open = rand() < (sc.opens ?? 0.05) && hourOf(t, tz) > 7;
       let r;
       if (sc.race && rand() < 0.3) {
@@ -213,6 +234,23 @@ async function run(sc) {
       }
       if (open) await look(t, "app");
       r = await look(t);
+      // Someone who answers their reminders: some moved, some skipped.
+      const told = buttons && sc.follows ? phone.slice(heard).find((m) => m.act?.kind === "block") : null;
+      if (told && rand() < 0.5) {
+        const settings = (await q(`SELECT * FROM settings WHERE user_id = $1`))[0];
+        try {
+          const later = rand() < 0.5;
+          const to = new Date(t + 15 * MIN).toISOString();
+          const done = later ? await snooze(uid, settings, told.act.start, to, new Date(t)) : await skip(uid, settings, told.act.start, new Date(t));
+          answers[done ? (later ? "later" : "cant") : "refused"] += 1;
+          if (done) decided.add(told.act.start);
+          if (done && later) asked.add(to);
+        } catch (err) {
+          fail("never crashes", `button: ${err.message}`);
+        }
+        await catchUp();
+        r = await look(t);
+      }
       // What the person sees, whoever made it.
       const b = r?.brain || (sc.follows ? (await q(`SELECT brain FROM day_plans WHERE user_id = $1 AND day = $2`, dayKey(t, tz)))[0]?.brain : null);
       // Twice in a row: nothing left to do the second time.
@@ -250,7 +288,7 @@ async function run(sc) {
 
   // ---- What came of it ------------------------------------------------
   const perDay = new Map();
-  for (const m of phone) perDay.set(dayKey(m.t, tz), (perDay.get(dayKey(m.t, tz)) || 0) + 1);
+  for (const m of phone) if (!asked.has(m.act?.start)) perDay.set(dayKey(m.t, tz), (perDay.get(dayKey(m.t, tz)) || 0) + 1);
   const busiest = Math.max(0, ...perDay.values());
   if (busiest > 3) fail("at most 3 messages a day", `${busiest}`);
   const log = await q(`SELECT to_char(day, 'YYYY-MM-DD') AS day, kind, text, why, data FROM brain_log WHERE user_id = $1 ORDER BY at`);
@@ -273,7 +311,7 @@ async function run(sc) {
   const rate = (l) => { const pl = l.reduce((a, c) => a + c.c.blocks, 0); return pl ? Math.round((l.reduce((a, c) => a + c.c.blocksDone, 0) / pl) * 100) : null; };
   const avg = (l, f) => (l.length ? Math.round(l.reduce((a, c) => a + f(c), 0) / l.length) : null);
   quiet(
-    `${broken.size ? "✗" : "✓"} ${sc.name.padEnd(34)} days closed ${String(closed.length).padStart(3)} | aim ${thirds.map((l) => avg(l, (c) => c.c.target)).join(">")}m, done ${thirds.map((l) => avg(l, (c) => c.c.done)).join(">")}m | aims reached ${closed.filter((c) => c.c.done >= c.c.target * 0.95).length}/${closed.length} | blocks done ${thirds.map(rate).join(">")}% | right hour ${hits.join(">")}% | messages ${(phone.length / days).toFixed(1)}/day, most ${busiest} | plan changes most ${mostReplans} | ${Math.round(slowest)}ms`
+    `${broken.size ? "✗" : "✓"} ${sc.name.padEnd(34)} days closed ${String(closed.length).padStart(3)} | aim ${thirds.map((l) => avg(l, (c) => c.c.target)).join(">")}m, done ${thirds.map((l) => avg(l, (c) => c.c.done)).join(">")}m | aims reached ${closed.filter((c) => c.c.done >= c.c.target * 0.95).length}/${closed.length} | blocks done ${thirds.map(rate).join(">")}% | right hour ${hits.join(">")}% | messages ${(phone.length / days).toFixed(1)}/day, most ${busiest} | plan changes most ${mostReplans} ${buttons ? `| moved ${answers.later}, skipped ${answers.cant}${answers.refused ? `, refused ${answers.refused}` : ""} ` : ""}| ${Math.round(slowest)}ms`
   );
   for (const [rule, b] of broken) quiet(`    ✗ ${rule}: ${b.n}x, first ${b.first}`);
   if (process.env.SHOW) {
