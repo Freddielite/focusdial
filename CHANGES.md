@@ -1,5 +1,22 @@
 # FocusDial upgrade: what changed
 
+## Round 27: it asks, answers and remembers (push + new APK)
+
+- **It asks before giving up on the day.** After two missed sessions: "Still want 3h today,
+  or should I make it smaller?" Once a day. The plan goes on if you don't answer.
+- **Ask about your own data:** "How was last week?", "How long did I spend on Dev?", "When
+  do I focus best?", your best day, longest session, daily average. In the same box.
+- **Tell it about other days:** "out tomorrow from 2 to 5", "never before 10 on Mondays",
+  "I'm off on Friday". It keeps to it; the list is in the box, with Remove.
+- **Type a reply in a notification** (new APK): "Tell me…" takes the same sentences and
+  questions, and what it changed can be undone there.
+- What you told it can also be undone under "What I did".
+- **Fixed:** after asking "Did you do it?", it could change the plan and say you had told it
+  about your day.
+- **Fixed:** GitHub's checks would have started failing at the end of January, because the
+  tests have fixed dates. The app itself wasn't affected.
+- Migration 032 runs by itself.
+
 ## Round 26: tell the brain about today (push only)
 
 - **"Tell the brain about today"** on the now card. It understands five kinds of sentence,

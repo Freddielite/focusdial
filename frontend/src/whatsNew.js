@@ -9,6 +9,23 @@ export const MAX_ITEMS = 3;
 
 export const RELEASES = [
   {
+    id: "2026-12-29-b",
+    items: [
+      {
+        title: "Ask the brain",
+        body: "“How was last week?”, “How long did I spend on Dev?”, “When do I focus best?” It answers from your own sessions.",
+      },
+      {
+        title: "Tell it about other days",
+        body: "“Out tomorrow from 2 to 5” or “never before 10 on Mondays”. It keeps to it until you remove it.",
+      },
+      {
+        title: "It asks before giving up on the day",
+        body: "After two missed sessions: keep today's target, or make it smaller? With the newest Android app you can also type a reply in a notification.",
+      },
+    ],
+  },
+  {
     id: "2026-12-29-a",
     items: [
       {
@@ -23,19 +40,6 @@ export const RELEASES = [
       {
         title: "Swiping works after a delete",
         body: "Deleting a session used to stop you swiping between tabs. That's fixed.",
-      },
-    ],
-  },
-  {
-    id: "2026-12-28-d",
-    items: [
-      {
-        title: "A calmer Today",
-        body: "One card tells you what to do now. The dial and your tasks follow, and the rest is under More about today.",
-      },
-      {
-        title: "Reminders you can answer",
-        body: "On Android, with the newest app: start, move or skip a session right from its reminder. They come on time, even offline.",
       },
     ],
   },

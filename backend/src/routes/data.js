@@ -28,6 +28,7 @@ const CATEGORY_SQL = {
     `DELETE FROM brain_log WHERE user_id = $1`,
     `DELETE FROM brain_events WHERE user_id = $1`,
     `DELETE FROM day_checkins WHERE user_id = $1`,
+    `DELETE FROM brain_rules WHERE user_id = $1`,
   ],
   tags: `DELETE FROM tags WHERE user_id = $1`,
   budgets: `DELETE FROM budgets WHERE user_id = $1`,

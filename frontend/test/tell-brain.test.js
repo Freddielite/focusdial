@@ -2,7 +2,7 @@
 // pretend to.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mergeWish, readWish, whyTarget, wishWords } from "../src/tellBrain.js";
+import { dayWish, mergeRule, mergeWish, outcome, readWish, ruleWords, toRule, whenWords, whyTarget, wishOn, wishWords } from "../src/tellBrain.js";
 
 const now = new Date(2026, 11, 29, 9, 10);
 const tags = [{ id: "d", name: "Dev" }, { id: "r", name: "Research" }, { id: "s", name: "Dev Stuff" }];
@@ -72,7 +72,7 @@ test("several at once", () => {
 
 test("it doesn't pretend", () => {
   all("unknown", ["my cousin is visiting so today is weird", "", "hello", "I did 2 hours", "I worked 3 hours", "I don't have 2 hours", "call mum in 2 hours", "what's the weather", "don't go easy on me"]);
-  all("unknown: I can only change today for now.", ["2 hours tomorrow", "nothing before 2pm on Friday", "I never work on Sundays"]);
+  all("unknown: I can do today, another day, or a rule like “never before 10 on Mondays”.", ["next week I'm away", "I did 2 hours yesterday", "3 hours by friday", "busy until tomorrow"]);
   assert.equal(words("2 hours today, my cousin is visiting"), "2h today [cousin visiting]");
   assert.equal(words("nothing before 8am"), "unknown: That time has already passed.");
   assert.equal(words("I have 20 hours"), "unknown: Give me something between 15 minutes and 12 hours.");
@@ -99,4 +99,74 @@ test("why this target", () => {
   assert.equal(whyTarget({ today: { target: 120, why: "A little more than you usually do." } }), "Today's target is 2h. A little more than you usually do.");
   assert.equal(whyTarget({ today: { target: 180, wish: { minutes: 180 } } }), "Today's target is 3h. That's what you told me.");
   assert.match(whyTarget({ today: { target: 60, wish: { minutes: 180 } } }), /You said 3h, but only this much still fits/);
+});
+
+// What's kept, as the sheet says it back: "Mondays: nothing before 10 AM".
+const kept = (text, o) => {
+  const r = read(text, o);
+  if (r.kind !== "wish") return r.kind + (r.problem ? `: ${r.problem}` : "");
+  return `${whenWords(r.when, now)}: ${ruleWords(toRule(r.wish, r.when, now), now).join(", ")}${r.missed ? ` [${r.missed}]` : ""}`;
+};
+const each = (want, list, o) => {
+  for (const t of list) assert.equal(kept(t, o), want, t);
+};
+
+test("another day", () => {
+  each("Tomorrow: away 2 PM to 5 PM", ["I'm out tomorrow from 2 to 5", "tomorrow I'm busy 2-5pm", "I can't work from 2 to 5 tomorrow", "meeting tomorrow 14:00 to 17:00"]);
+  each("Tomorrow: nothing before 7 AM", ["nothing before 7 tomorrow", "tomorrow not before 7am"]);
+  each("Tomorrow: 2h of focus", ["2 hours tomorrow", "tomorrow I only have 2 hours"], { doneMinutes: 90 });
+  each("Tomorrow: nothing planned", ["I'm off tomorrow", "tomorrow is a day off", "I'm away tomorrow", "no work tomorrow", "I can't work tomorrow", "don't plan anything tomorrow", "I'm out all day tomorrow"]);
+  each("Friday, Jan 1: nothing before 2 PM", ["nothing before 2pm on Friday", "this friday nothing before 2", "on 1 january nothing before 2", "nothing before 2pm on Jan 1st"]);
+  assert.equal(kept("next friday 4 hours"), "Friday, Jan 8: 4h of focus");
+  assert.equal(kept("the day after tomorrow I'm busy until noon"), "Thursday, Dec 31: nothing before 12 PM");
+  assert.equal(kept("go easy this weekend"), "Saturday, Jan 2 and Sunday, Jan 3: an easier day");
+  assert.equal(kept("I want to work on Dev tomorrow"), "Tomorrow: Dev first");
+  assert.equal(kept("nothing before 2 on tuesday"), "Tuesday, Jan 5: nothing before 2 PM", "today is Tuesday: the next one, said back with its date");
+});
+
+test("every such day", () => {
+  each("Mondays: nothing before 10 AM", ["never before 10 on Mondays", "I'm not free before 10 on Mondays", "every monday nothing before 10am", "Mondays: nothing before 10"]);
+  each("Every day: nothing before 10 AM", ["never before 10", "from now on nothing before 10", "every day nothing before 10"]);
+  each("Every day: nothing after 9 PM", ["never after 9", "I never work after 9"]);
+  each("Sundays: nothing planned", ["I never work on Sundays", "Sundays off", "keep Sundays free", "every sunday is a day off"]);
+  assert.equal(kept("on mondays and wednesdays I have class from 2 to 4"), "Mondays and Wednesdays: away 2 PM to 4 PM");
+  assert.equal(kept("only 3 hours on weekends"), "Weekends: 3h of focus");
+  assert.equal(kept("weekdays nothing after 10pm"), "Weekdays: nothing after 10 PM");
+  assert.equal(kept("4 hours a day"), "Every day: 4h of focus");
+  assert.equal(words("never before 2 today"), "nothing before 2 PM");
+  assert.deepEqual(read("forget what I said about mondays").when, { weekdays: [1] });
+});
+
+test("two days in one sentence are never mixed up", () => {
+  for (const t of ["nothing before 10 tomorrow and 2 hours today", "out tomorrow 2 to 5 and out friday 3 to 4", "2 hours tomorrow, nothing before 10 on mondays"]) assert.match(kept(t), /One day at a time/, t);
+  assert.match(kept("every day except sunday nothing before 9"), /which days you do mean/);
+  assert.equal(kept("my cousin comes tomorrow"), "unknown");
+  assert.equal(kept("I'm out tomorrow afternoon"), "unknown", "it can't place the afternoon, so not the whole day either");
+  const names = { tags: [{ id: "f", name: "Friday report" }] };
+  assert.equal(words("work on friday report today", names), "Friday report first");
+});
+
+test("what's kept fits any day, and the more exact one counts", () => {
+  const monday = new Date(2027, 0, 4);
+  const rule = (text) => {
+    const r = read(text);
+    return { day: r.when.dates?.[0] || null, weekdays: r.when.weekdays || null, wish: toRule(r.wish, r.when, now) };
+  };
+  const rules = [rule("never before 10 on Mondays"), rule("never before 9"), rule("out on 4 january from 2 to 4"), rule("I never work on Sundays")];
+  assert.deepEqual(wishWords(dayWish(rules, monday), false), ["nothing before 10 AM", "away 2 PM to 4 PM"]);
+  assert.deepEqual(wishWords(dayWish(rules, new Date(2027, 0, 5)), false), ["nothing before 9 AM"]);
+  assert.deepEqual(dayWish(rules, new Date(2027, 0, 3)), { off: true });
+  assert.deepEqual(dayWish([...rules, rule("3 hours on 3 january")], new Date(2027, 0, 3)).off, undefined, "that Sunday he does work");
+  assert.equal(dayWish(rules.slice(0, 1), new Date(2027, 0, 5)), null);
+  assert.equal(new Date(wishOn({ from: 600 }, monday).from).getHours(), 10);
+  assert.deepEqual(mergeRule({ from: 600, out: [{ start: 840, end: 900 }] }, { from: 660, to: 1440 }), { from: 660, to: 1440, out: [{ start: 840, end: 900 }] });
+  assert.deepEqual(mergeRule({ from: 600 }, { off: true }), { off: true });
+  assert.deepEqual(mergeRule({ off: true }, { from: 600 }), { from: 600 });
+});
+
+test("what came of it", () => {
+  const at = (h) => new Date(2026, 11, 29, h).toISOString();
+  const blocks = [{ title: "Old", start: at(8) }, { title: "Dev", start: at(14) }];
+  assert.equal(outcome({ target: 120, blocks }, null, now), "Today's target is 2h. Next: Dev at 2 PM.");
+  assert.equal(outcome({ target: 60, blocks: [] }, { minutes: 180 }, now), "Only 1h still fits today, so that's the target. Nothing more is planned.");
 });

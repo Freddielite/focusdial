@@ -50,9 +50,10 @@ function open(budgets, tags) {
  * closed at now. null without a budget that has a tag.
  * @returns { name, target, done, need, today, days: [{ done, share, rest }],
  *            perDay, daysLeft, chance, expected, tagId }, in minutes.
+ * off: is this date a day they said they don't work?
  * today: today's share as it stood this morning. tagId: what to put focus time on.
  */
-export function planWeek({ sessions, budgets, tags, now, restDay = null, skipBreaks = true }) {
+export function planWeek({ sessions, budgets, tags, now, restDay = null, off = () => false, skipBreaks = true }) {
   const list = open(budgets, tags);
   if (list.length === 0) return null;
   const monday = mondayOf(now);
@@ -63,7 +64,7 @@ export function planWeek({ sessions, budgets, tags, now, restDay = null, skipBre
     b.need = Math.max(0, b.target - b.done);
     b.dawn = Math.max(0, b.target - (b.done - b.days[t]));
   }
-  const days = Array.from({ length: 7 }, (_, i) => ({ done: Math.round(sum(list.map((b) => b.days[i]))), share: 0, rest: (i + 1) % 7 === restDay }));
+  const days = Array.from({ length: 7 }, (_, i) => ({ done: Math.round(sum(list.map((b) => b.days[i]))), share: 0, rest: (i + 1) % 7 === restDay || Boolean(off(plusDays(monday, i))) }));
   const dawn = sum(list.map((b) => b.dawn));
   const need = sum(list.map((b) => b.need));
   const ahead = days.map((d, i) => i).filter((i) => i > t && !days[i].rest);

@@ -23,12 +23,16 @@ const FALLBACK_HOUR = 18;
 const dayNumber = (date, tz) => Date.parse(`${localDateISO(shiftToLocal(date, tz))}T00:00:00Z`) / DAY_MS;
 
 /** Whole local days without a session between the last one and today (today
- *  itself isn't over, so it doesn't count). The weekly rest day isn't quiet. */
-export function quietDays(lastSessionEnd, now, tz, restDay = null) {
+ *  itself isn't over, so it doesn't count). The weekly rest day isn't quiet, nor
+ *  is a day they said they'd be off (off: "2026-12-30", its weekday). */
+export function quietDays(lastSessionEnd, now, tz, restDay = null, off = () => false) {
   const from = dayNumber(new Date(lastSessionEnd), tz) + 1;
   const today = dayNumber(now, tz);
   let n = 0;
-  for (let d = from; d < today; d++) if (new Date(d * DAY_MS).getUTCDay() !== restDay) n += 1;
+  for (let d = from; d < today; d++) {
+    const at = new Date(d * DAY_MS);
+    if (at.getUTCDay() !== restDay && !off(at.toISOString().slice(0, 10), at.getUTCDay())) n += 1;
+  }
   return n;
 }
 

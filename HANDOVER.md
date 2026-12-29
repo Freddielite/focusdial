@@ -11,6 +11,40 @@ Running log for whoever picks this up next, same convention as the other
 projects in this series. README.md is "what this is and how to run it";
 this file is "why it's built this way and what to watch for."
 
+## START HERE: where we continue (written Dec 29, 2026, after Round 27)
+
+Round 27 ("It asks, answers and remembers") was the last thing built: all four of the
+"more interactive" list (sections "It asks before giving up on the day", "Questions about
+your own data", "Other days and rules", "Replies in a notification"). **The plan now is to
+leave the app alone until the end of January 2027**, then look at his data and pick from B.
+No paid AI: he turned it down for good.
+
+**Look at first, with his next export:** `said` rows with `understood: false`, and the ones
+with `asked`; `answer` rows with a key `shrink:<day>` (smaller or keep; a `shrink` message
+row without one was ignored); `brain_rules`.
+
+**B. More intelligent. Wait for data: end of January 2027.**
+
+He sends "Everything in your account" around then. Look at it before writing anything,
+and guard every claim with `clearDifference`, so luck isn't taken for a habit.
+
+5. **What he says against what he does:** "You said 4 hours, but on days like this you
+   usually do 2h 40m. Plan 3?" From `brain_events` kind `said`, `brain.wish` and the
+   day's `closed`.
+6. **Sleep and energy in the target:** smaller after a bad night, only if his own days
+   show that it matters. From `day_checkins`; nothing uses them for planning yet.
+7. **Learning from reminder answers:** stop planning at an hour where he always taps
+   "Can't now". From kind `answer`; saved since Round 25.
+8. **New kinds of sentence** for the box: whatever `said` rows with `understood: false`
+   show he really types.
+
+**Still open:** asked on Dec 29 about Rounds 23 to 26, he said "Nothing broke". Not
+confirmed in so many words: a backup of his real database with `scripts/backup.sh`. Not yet
+seen: the Round 27 APK (replies) on his phone. The three stress-test lives that
+replay his real export haven't been run lately. The "chaos" life slips now and then (a
+late evening message; a plan that needs a second look to settle). It uses SQL `random()`,
+so it differs each run. The cause wasn't looked into.
+
 ## Session 1 — full build (backend + frontend)
 
 Built end-to-end in one session, applying lessons already learned from
@@ -4895,7 +4929,64 @@ don't start one with a tag, task or budget name. The code still says aim and blo
   target before anything was said. Days with an own target are `closed.own` and are left
   out of `aimRecord` and the week's "I asked for too much".
 - With hours given (`longDay`), the learned limits on sessions a day don't apply.
-- Other days ("tomorrow") aren't understood yet, on purpose; it says so.
+- Other days: see "Other days and rules" below.
+
+## It asks before giving up on the day (Dec 29, 2026)
+
+- `adjust` counts sessions missed today in `brain.slips`, "Can't now" included. From the
+  second on it sets `brain.offer` ({ from, to }), once a day (`offered`), and **goes on
+  planning as before**: nobody has to answer. `offerSmaller` drops the question when it no
+  longer fits. `smallerTarget` in brainPlan.js: half of what's left.
+- "Smaller" goes through `setToday`, so it can be undone. `brain.eased` keeps the target as
+  it was: `closed.asked`. **`aimRecord` learns from that one**, or shrinking the day would
+  hide that it was too much. The week's "reached" counts the smaller one.
+- Aloud only if the day's two messages aren't used up, and after "Did you do it?". Often it
+  just waits on Today. That's meant: he asked for fewer messages.
+- **Fixed on the way:** `brain.asked` meant two things, so asking "Did you do it?" made the
+  next look plan again with "You told me about your day." The other one is `brain.heard`.
+
+## Questions about your own data (Dec 29, 2026)
+
+- `frontend/src/askData.js`, asked before `readWish`. Sums and counts of all sessions (the
+  app loads up to 20,000). Best hours are the same `peakWindow` as on You, corrections
+  included. Weekdays are compared over whole weeks.
+- **A word it can't place means no answer**, and says which word. Add wordings to
+  `test/ask-data.test.js` first, and to the list there of things that must *not* be read as
+  a question.
+
+## Other days and rules (Dec 29, 2026)
+
+- `takeDay` in tellBrain.js finds the day; the rest of the sentence is read as for today.
+  Two days in one sentence are refused, not guessed at. "Never" and "always" without a day
+  mean every day. "By Friday" is a deadline, so refused.
+- **`brain_rules`** (migration 032, `lib/brainRules.js`): one row per date or set of
+  weekdays, times in minutes after midnight. `dayWish` adds up what holds on a day: a date
+  over a weekday over every day.
+- On the day it's `brain.rules`, next to `brain.wish` (said today, which wins). **Always
+  read both, with `told(brain)`.** A rule changed today: `followRules`.
+- **A day off** is treated as a rest day, also for moving tasks, the week's shares and the
+  come-back reminder (`daysOff`). Said about today it counts from the next time. Hours said
+  for the weekly rest day make it a working day, once.
+
+## Replies in a notification (Dec 29, 2026)
+
+- "Tell me…" (`PlanNotifier.tellMe`) sends the text to `POST /brain/say`; `lib/say.js` reads
+  it with the same code as the app, carries it out and answers. No "Is this right?" there,
+  so it says what it understood and what not, with Undo (`brain_log.undo`, types `wish` and
+  `rule`, also under "What I did").
+- **Android shows three buttons at most.** A session's reminder already has three, so there
+  it comes after "Can't now", in place of "Don't feel like it"; typing that still counts as
+  the reason. Also on "One more?", "Did you do it?", "Still 3h today?" and the morning plan
+  (after sleep and energy, or at once if those aren't asked).
+- The text box needs a mutable PendingIntent; the other buttons stay immutable.
+- **Older APKs** show the new kinds without buttons; tapping opens the app.
+- **Checked here:** the Java compiled and ran on stand-ins for Android, every new button
+  against the real server. **Not verified:** the Gradle build, a real phone.
+- **Limits kept in the stress test** (new life "rules, other days, and answers when asked"):
+  after seven late starts in a day it now waits 90 minutes (`backOff`). When Sunday is off,
+  the week's review comes on Monday and takes the place of that evening's message.
+- **The brain never uses the database's `now()` to read** (`load`, `brainState`): the tests
+  have fixed dates in December, and 35 would have failed from the end of January.
 
 ## Answers to reminders, layers, What's new (Dec 28, 2026)
 
@@ -5022,4 +5113,4 @@ Suggested order; none of it has a running cost:
    fallback. Speed in the Android WebView is unknown; try that before the rest.
 
 **Rules for all of it:** every finding on You stays correctable, nothing is
-claimed below its minimum data, and new tables start at migration 030.
+claimed below its minimum data, and new tables start at migration 033.

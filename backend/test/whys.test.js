@@ -3,7 +3,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { startServer, signUp, pool } from "./helpers.js";
-import { _setBrainRngForTests, step, undo } from "../src/lib/brain.js";
+import { _setBrainRngForTests, step, undo, brainState } from "../src/lib/brain.js";
 import { qualityLabel } from "../src/lib/qualityModel.js";
 import { down, up } from "../src/migrations/028_why.js";
 
@@ -84,7 +84,9 @@ test("the brain's moves count, undo takes one off, and a missed session gets its
   assert.equal((await c.post("/api/brain/reason", { start: at(1, 1).toISOString(), reason: "tired" })).status, 409);
   const r = await c.post("/api/brain/reason", { start: first.start, reason: "tired" });
   assert.equal(r.status, 200);
-  assert.deepEqual(r.body.reasons.map((x) => [x.reason, x.day]), [["tired", "2026-12-14"]]);
+  // As of that evening: the route itself looks back from the real today.
+  const { reasons } = await brainState(user.id, settings, { now: at(14, 21, 10) });
+  assert.deepEqual(reasons.map((x) => [x.reason, x.day]), [["tired", "2026-12-14"]]);
   assert.equal((await (await signUp(srv.base)).c.post("/api/brain/reason", { start: first.start, reason: "busy" })).status, 409, "somebody else's");
   _setBrainRngForTests(null);
 });

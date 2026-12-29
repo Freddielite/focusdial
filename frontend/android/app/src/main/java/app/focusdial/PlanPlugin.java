@@ -24,7 +24,7 @@ public class PlanPlugin extends Plugin {
     @PluginMethod
     public void clear(PluginCall call) {
         PlanReminders.clear(getContext());
-        for (int id : new int[] {PlanNotifier.BLOCK_ID, PlanNotifier.ASK_ID, PlanNotifier.MORNING_ID}) PlanNotifier.cancel(getContext(), id);
+        for (int id : PlanNotifier.ALL_IDS) PlanNotifier.cancel(getContext(), id);
         call.resolve();
     }
 }

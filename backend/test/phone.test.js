@@ -165,8 +165,9 @@ test("the morning question isn't asked when it's answered or switched off", asyn
   const done = await person();
   await pool.query(`INSERT INTO day_checkins (user_id, day, sleep) VALUES ($1, '2026-12-14', 2)`, [done.user.id]);
   await done.run(at(14, 9));
-  assert.equal(notes().length, 0);
-  assert.equal(plainOnes().length, 2);
+  // Still one message each, without the question but with room for a reply.
+  assert.deepEqual(notes().map((n) => [n.act.kind, n.act.id]), [["plan", "plan:2026-12-14"], ["plan", "plan:2026-12-14"]]);
+  assert.equal(plainOnes().length, 0);
 });
 
 test("the routes check their input and only touch your own plan", async () => {

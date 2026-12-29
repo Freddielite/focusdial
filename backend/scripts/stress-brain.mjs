@@ -29,8 +29,11 @@ const quiet = console.log;
 console.log = (s, ...r) => (typeof s === "string" && s.startsWith('{"ts"') ? (/"level":"(error|warn)"/.test(s) && !/not set/.test(s) ? problems.add(s.slice(0, 300)) : null) : quiet(s, ...r));
 const problems = new Set();
 await migrateUp();
-const { step, brainState, answer, snooze, skip, undo, tellDay, _setBrainCalendarForTests, _setBrainRngForTests } = await import("../src/lib/brain.js");
+const { step, brainState, answer, snooze, skip, undo, tellDay, shrink, _setBrainCalendarForTests, _setBrainRngForTests } = await import("../src/lib/brain.js");
 const { _setFcmSenderForTests } = await import("../src/lib/fcm.js");
+const { say } = await import("../src/lib/say.js");
+const { mergeWish } = await import("../src/brain/shared/tellBrain.js");
+const told = (b) => mergeWish(b?.rules || null, b?.wish || null) || {};
 const { seeded } = await import("../src/brain/shared/brainLearn.js");
 
 const MIN = 60000;
@@ -143,7 +146,7 @@ async function run(sc) {
     const h = hourOf(now, tz);
     if (b && b !== lastBrain) {
       if (!Number.isFinite(b.target) || b.target < 10 || b.target > 16 * 60) fail("aim is a sensible number", String(b.target));
-      if (settings.daily_focus_goal_seconds && !b.wish?.minutes && !b.paused && !b.closed && !(await q(`SELECT 1 FROM sessions WHERE user_id = $1 AND ended_at IS NULL`)).length && h < settings.active_hours_end && b.target > settings.daily_focus_goal_seconds / 60 + 0.5) fail("aim never above the goal", `${b.target}`);
+      if (settings.daily_focus_goal_seconds && !told(b).minutes && !b.paused && !b.closed && !(await q(`SELECT 1 FROM sessions WHERE user_id = $1 AND ended_at IS NULL`)).length && h < settings.active_hours_end && b.target > settings.daily_focus_goal_seconds / 60 + 0.5) fail("aim never above the goal", `${b.target}`);
       
       const live = b.blocks.filter((x) => !x.dropped);
       for (const x of b.blocks) {
@@ -153,7 +156,7 @@ async function run(sc) {
         if (known.has(x.start) || x.dropped) continue;
         if (s < now - MIN) fail("never plans in the past", `${x.start} ${x.title}`);
         if (hourOf(s, tz) < settings.active_hours_start || (dayKey(e - 1, tz) !== dayKey(now, tz) || hourOf(e - 1, tz) > settings.active_hours_end)) fail("plans inside active hours", `${hourOf(s, tz).toFixed(1)} + ${x.minutes}m`);
-        const w = b.wish || {};
+        const w = told(b);
         for (const o of [...(w.out || []), ...(w.from ? [{ start: 0, end: w.from }] : []), ...(w.to ? [{ start: w.to, end: 8.64e15 }] : [])]) if (s < +new Date(o.end) && e > +new Date(o.start)) fail("keeps to the times it was told", `${x.start} ${JSON.stringify(w)}`);
         for (const c of calendar) if (s < Date.parse(c.end) && e > Date.parse(c.start)) fail("never plans over the calendar", x.start);
         for (const y of live) if (y !== x && Date.parse(y.start) > now && s < Date.parse(y.start) + y.minutes * MIN && e > Date.parse(y.start) && Date.parse(y.start) + y.minutes * MIN > now) fail("blocks never overlap", `${x.start} ${y.start}`);
@@ -182,6 +185,9 @@ async function run(sc) {
     }
     return r;
   }
+
+  ctx.fail = fail;
+  ctx.catchUp = catchUp;
 
   // ---- Living it ------------------------------------------------------
   const every = (sc.every || 15) * MIN;
@@ -298,7 +304,10 @@ async function run(sc) {
   const replans = new Map();
   for (const e of log) if (e.kind === "replan" && e.why !== "You told me about your day.") replans.set(e.day, (replans.get(e.day) || 0) + 1);
   const mostReplans = Math.max(0, ...replans.values());
-  if (mostReplans > 10) fail("at most 10 plan changes a day", `${mostReplans}`);
+  // Being told something starts a new plan, and its patience with it.
+  const spoken = (day) => log.filter((e) => e.day === day && e.kind === "you").length;
+  const restless = [...replans].find(([day, n]) => n > 10 + spoken(day));
+  if (restless) fail("at most 10 plan changes a day", `${restless[0]}: ${restless[1]}`);
   const weeksOf = (kind) => log.filter((e) => e.kind === kind).map((e) => (kind === "review" ? e.data.week : Math.floor((Date.parse(e.day) - Date.parse("2024-01-01")) / DAY / 7)));
   for (const k of ["review", "week"]) if (new Set(weeksOf(k)).size !== weeksOf(k).length) fail(`one ${k} a week`, "");
   const closed = (await q(`SELECT to_char(day, 'YYYY-MM-DD') AS day, brain->'closed' AS c, brain->>'target' AS target FROM day_plans WHERE user_id = $1 AND brain ? 'closed' ORDER BY day`));
@@ -410,6 +419,26 @@ const LIVES = [
       ][Math.floor(c.rand() * 8)]();
       const settings = (await c.q(`SELECT * FROM settings WHERE user_id = $1`))[0];
       await tellDay(c.uid, settings, wish, new Date(t));
+    },
+  },
+  {
+    name: "rules, other days, and answers when asked",
+    weeks: 6,
+    follows: () => 0.45,
+    opens: 0.1,
+    setup: async (c) => { for (let i = 0; i < 8; i++) await task(c, `Job ${i}`, { due_date: iso(c, i) }); },
+    tick: async (c, { t, hour, brain }) => {
+      if (hour < 7) return;
+      const settings = (await c.q(`SELECT * FROM settings WHERE user_id = $1`))[0];
+      if (brain?.offer && c.rand() < 0.3) await shrink(c.uid, settings, c.rand() < 0.6, "app", new Date(t));
+      if (c.rand() > 0.05) return;
+      const h = 8 + Math.floor(c.rand() * 11);
+      const day = ["tomorrow", "on friday", "on mondays", "on weekdays", "on weekends", "every day", "on tuesdays and thursdays", "today", "next saturday"][Math.floor(c.rand() * 9)];
+      const text = [`nothing before ${h}:00 ${day}`, `nothing after ${h + 4}:00 ${day}`, `out ${day} from ${h}:00 to ${h + 2}:00`, `${1 + Math.floor(c.rand() * 6)} hours ${day}`, `go easy ${day}`, `I'm off ${day}`, `forget what I said about ${day.replace("on ", "")}`, "forget that", "how was last week?", "my cousin is visiting", "only 1 hour left"][Math.floor(c.rand() * 11)];
+      const r = await say(c.uid, settings, text, null, new Date(t));
+      if (!r.title || !r.text || /NaN|undefined|null|\[object/.test(`${r.title} ${r.text}`)) c.fail("replies read well", `${text}: ${r.title} ${r.text}`);
+      if (r.undo && c.rand() < 0.3 && !(await undo(c.uid, r.undo, settings, new Date(t)))) c.fail("what was just said can be undone", text);
+      await c.catchUp(); // planned while answering, out of look()'s sight
     },
   },
   { name: "clocks go back (New York)", tz: "America/New_York", from: "2026-10-19", follows: () => 0.7, budgetHours: 15 },

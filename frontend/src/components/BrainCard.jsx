@@ -309,7 +309,7 @@ const NEWS_MS = 2 * 3600000;
 
 /** The brain's part of the "now" card (NextUpCard.jsx): today's target and how
  *  far you are, a question if it has one, and what it just changed. */
-export function BrainStatus({ brain, doneSeconds = 0, running = false, now, actions, tags = [], tasks = [], startHour = 7 }) {
+export function BrainStatus({ brain, doneSeconds = 0, running = false, now, actions, tags = [], tasks = [], startHour = 7, history = [], peakWindow = null }) {
   const [answering, setAnswering] = useState(false);
   const [missed, setMissed] = useState(null); // just answered "No": ask why, once
   if (!brain?.on) return null;
@@ -319,6 +319,15 @@ export function BrainStatus({ brain, doneSeconds = 0, running = false, now, acti
   const reached = inCharge && (today.reached || done >= today.target);
   const last = brain.log.find((e) => e.day === brain.day && ["replan", "move"].includes(e.kind) && e.why !== "You told me about your day." && now - new Date(e.at) < NEWS_MS);
   const ask = inCharge ? today.ask : null;
+  // One question at a time: what happened comes before what to do about it.
+  const offer = inCharge && !reached && !ask && !missed ? today.offer : null;
+  const decide = async (smaller) => {
+    if (answering) return;
+    haptic("light");
+    setAnswering(smaller ? "smaller" : "keep");
+    await actions.shrink(smaller);
+    setAnswering(false);
+  };
   const reply = async (yes) => {
     if (answering) return;
     haptic("light");
@@ -386,8 +395,23 @@ export function BrainStatus({ brain, doneSeconds = 0, running = false, now, acti
           </div>
         </div>
       )}
-      {last && !running && !ask && !missed && <p className="fd-now__news">{last.kind === "move" ? last.text : last.why || last.text}</p>}
-      {inCharge && !running && <TellBrain today={today} tags={tags} tasks={tasks} doneMinutes={done} startHour={startHour} actions={actions} />}
+      {offer && !running && (
+        <div className="fd-brain__ask" role="group" aria-label="Keep today's target?">
+          <p>
+            Still want <strong>{formatDuration(offer.from * 60)}</strong> today, or should I make it smaller?
+          </p>
+          <div className="fd-brain__actions">
+            <button type="button" className="fd-btn fd-btn--start fd-btn--sm" onClick={() => decide(true)} disabled={!!answering}>
+              {answering === "smaller" ? "Changing…" : `Make it ${formatDuration(offer.to * 60)}`}
+            </button>
+            <button type="button" className="fd-btn fd-btn--stop fd-btn--sm" onClick={() => decide(false)} disabled={!!answering}>
+              {answering === "keep" ? "Saving…" : `Keep ${formatDuration(offer.from * 60)}`}
+            </button>
+          </div>
+        </div>
+      )}
+      {last && !running && !ask && !offer && !missed && <p className="fd-now__news">{last.kind === "move" ? last.text : last.why || last.text}</p>}
+      {!running && <TellBrain today={inCharge ? today : null} kept={brain.kept || []} {...{ tags, tasks, startHour, history, peakWindow, actions }} doneMinutes={done} />}
     </div>
   );
 }

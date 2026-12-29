@@ -3,8 +3,11 @@ package app.focusdial;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+
+import androidx.core.app.RemoteInput;
 
 import org.json.JSONObject;
 
@@ -29,6 +32,13 @@ public class PlanActionReceiver extends BroadcastReceiver {
     static final String ACTION_NO = "app.focusdial.plan.NO";
     static final String ACTION_SLEEP = "app.focusdial.plan.SLEEP";
     static final String ACTION_ENERGY = "app.focusdial.plan.ENERGY";
+    static final String ACTION_SAY = "app.focusdial.plan.SAY";
+    static final String ACTION_UNDO = "app.focusdial.plan.UNDO";
+    static final String ACTION_SMALLER = "app.focusdial.plan.SMALLER";
+    static final String ACTION_KEEP = "app.focusdial.plan.KEEP";
+    /** What was typed at "Tell me…". The server takes this much at most. */
+    static final String KEY_TEXT = "text";
+    private static final int MAX_TEXT = 300;
     static final String EXTRA_ID = "id";
     static final String EXTRA_ACT = "act";
     static final String EXTRA_VALUE = "value";
@@ -60,8 +70,7 @@ public class PlanActionReceiver extends BroadcastReceiver {
         }
         final String value = intent.getStringExtra(EXTRA_VALUE);
         final QuickStart q = QuickStart.load(ctx);
-        final boolean about = act.optString("id").startsWith("ask:");
-        final int note = ACTION_SLEEP.equals(action) || ACTION_ENERGY.equals(action) ? PlanNotifier.MORNING_ID : about ? PlanNotifier.ASK_ID : PlanNotifier.BLOCK_ID;
+        final int note = PlanNotifier.noteFor(act.optString("id"));
         if (q.apiBase == null || !q.signedIn) {
             PlanNotifier.result(ctx, note, "You're signed out", "Open FocusDial to sign in.", false);
             return;
@@ -109,13 +118,74 @@ public class PlanActionReceiver extends BroadcastReceiver {
         } else if (ACTION_SLEEP.equals(action) || ACTION_ENERGY.equals(action)) {
             final boolean sleep = ACTION_SLEEP.equals(action);
             if (sleep) PlanNotifier.energy(ctx, act);
-            else PlanNotifier.result(ctx, note, "Thanks", "Have a good day.", true);
+            else PlanNotifier.answer(ctx, note, act, "Thanks", "Anything I should know about today?", null);
             work(ctx, note, () -> {
                 JSONObject body = new JSONObject().put(sleep ? "sleep" : "energy", Integer.parseInt(value));
                 SessionApi.Response r = SessionApi.send("PUT", q.apiBase + "/checkins/" + act.optString("day"), body.toString(), SessionApi.cookieFor(q.apiBase));
                 if (r.code >= 400) failed(ctx, note, r.code);
             });
+        } else if (ACTION_SAY.equals(action)) {
+            Bundle typed = RemoteInput.getResultsFromIntent(intent);
+            CharSequence words = typed == null ? null : typed.getCharSequence(KEY_TEXT);
+            say(ctx, q, act, note, words == null ? "" : words.toString().trim());
+        } else if (ACTION_UNDO.equals(action)) {
+            PlanNotifier.result(ctx, note, "Undoing…", "", false);
+            work(ctx, note, () -> {
+                SessionApi.Response r = post(q, "/brain/undo/" + value, new JSONObject());
+                if (r.code == 200) {
+                    PlanNotifier.result(ctx, note, "Undone", "It's as it was before.", true);
+                    refreshApp();
+                } else if (r.code == 409) {
+                    PlanNotifier.result(ctx, note, "Too late to undo", "Something changed since. Open FocusDial to change it.", false);
+                } else {
+                    failed(ctx, note, r.code);
+                }
+            });
+        } else if (ACTION_SMALLER.equals(action) || ACTION_KEEP.equals(action)) {
+            final boolean smaller = ACTION_SMALLER.equals(action);
+            PlanNotifier.result(ctx, note, smaller ? "Making it smaller…" : "Keeping " + act.optString("from"), "", !smaller);
+            work(ctx, note, () -> {
+                SessionApi.Response r = post(q, "/brain/shrink", new JSONObject().put("smaller", smaller));
+                if (r.code == 200 && smaller) {
+                    PlanNotifier.result(ctx, note, "Today is " + act.optString("to") + " now", "The plan has changed with it.", true);
+                    refreshApp();
+                } else if (r.code == 409) {
+                    PlanNotifier.result(ctx, note, "Already changed", "Your day has moved on since I asked.", true);
+                } else if (r.code >= 400) {
+                    failed(ctx, note, r.code);
+                }
+            });
         }
+    }
+
+    /** "only 1 hour left", typed in the notification. The server reads it, changes
+     *  the plan and says what it understood (backend lib/say.js). Android shows a
+     *  spinner until the notification is posted again, so every way out does that. */
+    private void say(Context ctx, QuickStart q, JSONObject act, int note, String typed) {
+        if (typed.isEmpty()) {
+            PlanNotifier.answer(ctx, note, act, "I didn't get that", "Nothing was typed.", null);
+            return;
+        }
+        final String text = typed.length() > MAX_TEXT ? typed.substring(0, MAX_TEXT) : typed;
+        PlanNotifier.result(ctx, note, "One moment…", text, false);
+        work(ctx, note, () -> {
+            try {
+                JSONObject body = new JSONObject().put("text", text);
+                String id = act.optString("id");
+                if ((id.startsWith("block:") || id.startsWith("ask:")) && act.has("start")) body.put("about", act.optString("start"));
+                SessionApi.Response r = post(q, "/brain/say", body);
+                if (r.code != 200) {
+                    failed(ctx, note, r.code);
+                    return;
+                }
+                JSONObject j = r.json();
+                PlanNotifier.answer(ctx, note, act, j.optString("title", "Done"), j.optString("text"), j.isNull("undo") ? null : j.optString("undo"));
+                refreshApp();
+            } catch (java.io.IOException e) {
+                // It may have arrived even so: don't claim it didn't.
+                PlanNotifier.answer(ctx, note, act, "No answer", "I can't tell if this was saved: “" + text + "”. Check in FocusDial, or send it again.", null);
+            }
+        });
     }
 
     private void start(Context ctx, QuickStart q, JSONObject act, int note) {

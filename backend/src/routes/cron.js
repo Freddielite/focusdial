@@ -14,6 +14,7 @@ export function _setNudgeRngForTests(fn) {
 import { shiftToLocal, localToUtc, localDateISO, localHour, localWeekKey, nextOccurrenceLocal } from "../lib/time.js";
 import { computePeakHours } from "../lib/habitModel.js";
 import { step } from "../lib/brain.js";
+import { daysOff, loadRules } from "../lib/brainRules.js";
 import { comebackDue, comebackHour, comebackMessage, quietDays } from "../lib/comeback.js";
 import { fetchHabitHistory } from "../lib/habitData.js";
 import { activeDaySet, activeHistoryDayKeys, yesterdayKey } from "../lib/breaks.js";
@@ -537,6 +538,8 @@ export async function checkComeback(userId, tz, settings, now = new Date()) {
   if (hour < start || hour >= end) return false;
   const restDay = settings.rest_day_of_week ?? null;
   if (restDay !== null && nowLocal.getUTCDay() === restDay) return false;
+  const off = settings.brain_enabled ? daysOff(await loadRules(userId, now)) : () => false;
+  if (off(localDateISO(nowLocal), nowLocal.getUTCDay())) return false;
 
   const { rows } = await pool.query(
     `SELECT max(COALESCE(ended_at, 'infinity')) = 'infinity' AS running, max(ended_at) AS last_end FROM sessions WHERE user_id = $1`,
@@ -544,7 +547,7 @@ export async function checkComeback(userId, tz, settings, now = new Date()) {
   );
   if (!rows[0].last_end || rows[0].running) return false;
   const lastEnd = rows[0].last_end;
-  const quiet = quietDays(lastEnd, now, tz, restDay);
+  const quiet = quietDays(lastEnd, now, tz, restDay, off);
   const { rows: nudges } = await pool.query(`SELECT kind, sent_at FROM habit_nudges WHERE user_id = $1 AND sent_at > $2 AND NOT skipped`, [userId, lastEnd]);
   const stage = comebackDue(quiet, nudges.filter((n) => n.kind === "comeback").map((n) => n.sent_at), now);
   if (stage === null) return false;

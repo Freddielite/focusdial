@@ -13,6 +13,7 @@ import { MIN_DAYS, NIGHT_ENDS_MINUTE, todayOdds } from "./dayOdds.js";
 
 const MIN = 60000;
 const GRID = 15; // minutes
+const dateKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 export const MAX_BRAIN_BLOCKS = 6;
 export const MIN_FOCUS_MINUTES = 15;
 const WORKED_MINUTES = 20;
@@ -135,14 +136,17 @@ const AIM_UP = 1.1;
 const AIM_DOWN = 1.2;
 const LEAST_SHARE = 0.65;
 /** How the last aims went. closed: [{ target, done }], newest first. A target the
- *  person set for the day (`own`) says nothing about the brain's. */
+ *  person set for the day (`own`) says nothing about the brain's. One that was
+ *  made smaller after missed sessions (`asked`: what it was before) does: it was
+ *  too much, whatever became of the smaller one. */
 export function aimRecord(closed) {
   const last = closed.filter((c) => c && c.target > 0 && !c.own).slice(0, 14);
   const reached = (c) => c.done >= c.target * 0.95;
   // What the next aim is multiplied by: a little up after each one reached, down
   // twice as far after a miss. That settles where about two in three are reached,
   // whoever it is.
-  const factor = Math.exp(last.reduce((a, c) => a + (reached(c) ? Math.log(AIM_UP) : -Math.log(AIM_DOWN)), 0));
+  const asked = (c) => (c.asked > c.target ? { ...c, target: c.asked } : c);
+  const factor = Math.exp(last.reduce((a, c) => a + (reached(asked(c)) ? Math.log(AIM_UP) : -Math.log(AIM_DOWN)), 0));
   return { days: last.length, hit: last.filter(reached).length, factor: Math.min(1.4, Math.max(0.5, factor)) };
 }
 
@@ -340,9 +344,9 @@ export function whyReplan({ blocks, aim, done, sessions, openTasks, busy = [], d
 
 /** Minutes to leave someone alone after `misses` changes in a row with nothing
  *  logged in between: chasing them every half hour gets nobody started. After
- *  five late starts in a day it's never sooner than 45, short sessions in
- *  between or not. */
-export const backOff = (misses, today = 0) => Math.max(today > 5 ? 45 : 0, misses < 2 ? 0 : Math.min(180, 45 * 2 ** (misses - 2)));
+ *  five late starts in a day it's never sooner than 45, after seven than 90,
+ *  short sessions in between or not. */
+export const backOff = (misses, today = 0) => Math.max(today > 7 ? 90 : today > 5 ? 45 : 0, misses < 2 ? 0 : Math.min(180, 45 * 2 ** (misses - 2)));
 
 /** Did a new plan really change anything a person would notice? */
 export function samePlan(a, b) {
@@ -350,20 +354,34 @@ export function samePlan(a, b) {
 }
 
 // ---------------------------------------------------------------------
+// Still this much today?
+// ---------------------------------------------------------------------
+/** Planned sessions missed today before it asks whether to make the day smaller. */
+export const MISSES_BEFORE_ASKING = 2;
+/** The smaller target to offer: half of what's left, to the quarter of an hour,
+ *  or null when that's hardly smaller or hardly worth starting. */
+export function smallerTarget(target, done) {
+  const left = target - done;
+  const to = Math.round((done + Math.max(MIN_FOCUS_MINUTES, left / 2)) / 15) * 15;
+  return to >= done + 10 && target - to >= 20 ? to : null;
+}
+
+// ---------------------------------------------------------------------
 // Unfinished work
 // ---------------------------------------------------------------------
 /** The first of the next seven days with room for `minutes` more, or tomorrow
- *  if none has. load: Map day key -> minutes already due that day. */
-export function dayWithRoom({ tomorrow, minutes, load, usualDay, restDay = null }) {
+ *  if none has. load: Map day key -> minutes already due that day. off: is this
+ *  date a day they said they don't work? */
+export function dayWithRoom({ tomorrow, minutes, load, usualDay, restDay = null, off = () => false }) {
   let fallback = null;
   for (let i = 0; i < 7; i++) {
     const d = new Date(tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate() + i);
-    if (d.getDay() === restDay) continue;
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    if (d.getDay() === restDay || off(d)) continue;
+    const key = dateKey(d);
     fallback ||= key;
     if ((load.get(key) || 0) + minutes <= usualDay) return key;
   }
-  return fallback;
+  return fallback || dateKey(tomorrow); // every day off: still not lost
 }
 
 // ---------------------------------------------------------------------

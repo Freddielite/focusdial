@@ -414,6 +414,8 @@ export const unpauseSession = (id) => apiFetch(`/sessions/${id}/unpause`, { meth
 export const getBrain = () => apiFetch("/brain");
 export const pauseBrain = (paused) => apiFetch("/brain/today", { method: "PUT", body: JSON.stringify({ paused }) });
 export const tellBrain = (body) => apiFetch("/brain/tell", { method: "POST", body: JSON.stringify(body) });
+export const forgetBrainRule = (id) => apiFetch(`/brain/rules/${id}`, { method: "DELETE" });
+export const shrinkDay = (smaller) => apiFetch("/brain/shrink", { method: "POST", body: JSON.stringify({ smaller, via: "app" }) });
 export const undoBrain = (id) => apiFetch(`/brain/undo/${id}`, { method: "POST", body: "{}" });
 export const postNextMove = (event) => apiFetch("/brain/next", { method: "POST", body: JSON.stringify(event) });
 export const answerBrain = (start, yes) => apiFetch("/brain/answer", { method: "POST", body: JSON.stringify({ start, yes, via: "app" }) });

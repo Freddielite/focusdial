@@ -245,6 +245,7 @@ accountRouter.get("/account/export", async (req, res) => {
     ),
     day_checkins: await q(`SELECT to_char(day, 'YYYY-MM-DD') AS day, sleep, energy, at FROM day_checkins WHERE user_id = $1 ORDER BY day`),
     brain_events: await q(`SELECT day, at, kind, key, data FROM brain_events WHERE user_id = $1 ORDER BY at`),
+    brain_rules: await q(`SELECT to_char(day, 'YYYY-MM-DD') AS day, weekdays, wish, updated_at FROM brain_rules WHERE user_id = $1 ORDER BY updated_at`),
     brain_log: await q(`SELECT day, at, kind, text, why, data, undone_at FROM brain_log WHERE user_id = $1 ORDER BY at`),
     learning_events: await q(`SELECT kind, payload, created_at FROM learning_events WHERE user_id = $1 ORDER BY created_at`),
   };
